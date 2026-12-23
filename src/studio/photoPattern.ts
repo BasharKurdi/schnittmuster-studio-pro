@@ -1,0 +1,755 @@
+import { polylineLength, Pt, sampleCubic, sampleQuad } from './geometry';
+
+export interface CustomPhotoPieceSpec {
+  name: string;
+  cutQty: number;
+  onFold: boolean;
+  points: Pt[];
+}
+
+export interface ExtractedPatternPlan {
+  garmentTitle: string;
+  category: 'jacket' | 'coat' | 'vest' | 'hoodie' | 'tshirt' | 'shirt' | 'dress' | 'skirt' | 'pants' | 'abaya' | 'other';
+  baseGarment: 'tshirt' | 'shirt' | 'dress' | 'skirt' | 'pants' | 'abaya';
+  useTailoredDraft: boolean;
+  fabric: 'woven' | 'woven_stretch' | 'jersey' | 'rib_stretch';
+  fit: 'slim' | 'regular' | 'oversized';
+  closure: 'buttons' | 'zipper' | 'open' | 'pullover';
+  buttonCount: number;
+  isDoubleBreasted: boolean;
+  lengthCm: number;
+  easeBustCm: number;
+  easeWaistCm: number;
+  easeHipCm: number;
+  sleeveType: 'twoPiece' | 'setIn' | 'short' | 'threequarter' | 'sleeveless';
+  collarType: 'none' | 'lapel' | 'shirt' | 'stand' | 'hood' | 'shawl';
+  lapelWidthCm: number;
+  neckline: 'crew' | 'vneck' | 'boat' | 'square';
+  hasPrincessSeam: boolean;
+  hasBackYoke: boolean;
+  hasChestPocket: boolean;
+  hasHipPocket: boolean;
+  hasPocketFlap: boolean;
+  hasCuff: boolean;
+  hasHemBand: boolean;
+  hasBelt: boolean;
+  skirtStyle: 'aline' | 'pencil' | 'flared' | 'straight';
+  pantsFit: 'slim' | 'straight' | 'wide';
+  detectedDetails: string[];
+  constructionNotes: string[];
+  customPieces?: CustomPhotoPieceSpec[];
+}
+
+function dedupePts(pts: Pt[]): Pt[] {
+  const out: Pt[] = [];
+  for (const pt of pts) {
+    if (!out.length || Math.hypot(pt[0] - out[out.length - 1][0], pt[1] - out[out.length - 1][1]) > 0.08) {
+      out.push([Math.round(pt[0] * 100) / 100, Math.round(pt[1] * 100) / 100]);
+    }
+  }
+  if (out.length >= 2 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) <= 0.08) {
+    out.pop();
+  }
+  return out;
+}
+
+function normalizeDraftPiece(p: any) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const pt of p.sewPts as Pt[]) {
+    if (pt[0] < minX) minX = pt[0];
+    if (pt[1] < minY) minY = pt[1];
+    if (pt[0] > maxX) maxX = pt[0];
+    if (pt[1] > maxY) maxY = pt[1];
+  }
+  const shift = (pt: Pt): Pt => [pt[0] - minX, pt[1] - minY];
+  const sewPts = dedupePts((p.sewPts as Pt[]).map(shift));
+  const w = Math.max(2, maxX - minX);
+  const h = Math.max(2, maxY - minY);
+  const notches = (p.notches || []).map((n: any) => ({ ...n, p: shift(n.p) }));
+  const darts = (p.darts || []).map((d: Pt[]) => d.map(shift));
+  const buttons = (p.buttons || []).map((b: any) => ({ ...b, p: shift(b.p) }));
+  const annotations = (p.annotations || []).map((a: any) => ({ ...a, p: shift(a.p) }));
+  const grainline = p.grainline
+    ? [shift(p.grainline[0]), shift(p.grainline[1])]
+    : [[w * 0.5, Math.min(4, h * 0.18)], [w * 0.5, Math.max(h - 4, h * 0.82)]];
+  const foldEdge = p.foldEdge ? [shift(p.foldEdge[0]), shift(p.foldEdge[1])] : null;
+  const dims = [
+    { a: [0, h - 1.5] as Pt, b: [w, h - 1.5] as Pt, label: `${w.toFixed(1)} cm` },
+    { a: [1.5, 0] as Pt, b: [1.5, h] as Pt, label: `${h.toFixed(1)} cm` },
+  ];
+  return {
+    ...p,
+    sewPts,
+    notches,
+    darts,
+    buttons,
+    annotations,
+    grainline,
+    foldEdge,
+    dims,
+    w,
+    h,
+    isCustom: true,
+    segLengths: [],
+    seams: {},
+  };
+}
+
+function layoutPiecesOnSheet(pieces: any[]) {
+  const margin = 3;
+  const gap = 4.5;
+  const maxRowW = 122;
+  let cx = margin;
+  let cy = margin + 15;
+  let rowH = 0;
+
+  return pieces.map((p) => {
+    if (cx > margin && cx + p.w + margin > maxRowW) {
+      cx = margin;
+      cy += rowH + gap;
+      rowH = 0;
+    }
+    const placed = { ...p, x: cx, y: cy };
+    cx += p.w + gap;
+    if (p.h > rowH) rowH = p.h;
+    return placed;
+  });
+}
+
+export function summarizeExtractedPieces(plan: ExtractedPatternPlan, lang: 'ar' | 'de'): string[] {
+  const ar = lang === 'ar';
+  if (!plan.useTailoredDraft) {
+    const map: Record<string, string[]> = {
+      tshirt: ar ? ['الأمام', 'الخلف', 'الكم', 'شريط الرقبة'] : ['Vorderteil', 'Rückenteil', 'Ärmel', 'Halsbündchen'],
+      shirt: ar ? ['أمام القميص', 'خلف القميص', 'السفرة', 'الكم', 'الياقة والأساور'] : ['Vorderteil', 'Rückenteil', 'Rückenpasse', 'Hemdsärmel', 'Kragen & Manschetten'],
+      dress: ar ? ['أمام الفستان', 'خلف الفستان', 'الأكمام / التنورة'] : ['Vorderteil', 'Rückenteil', 'Rock / Ärmel'],
+      skirt: ar ? ['أمام التنورة', 'خلف التنورة', 'حزام الخصر'] : ['Rock Vorne', 'Rock Hinten', 'Bund'],
+      pants: ar ? ['أمام البنطال', 'خلف البنطال', 'حزام البنطال'] : ['Vorderhose', 'Hinterhose', 'Hosenbund'],
+      abaya: ar ? ['أمام العباية', 'خلف العباية', 'الحزام / البطانة'] : ['Abaya Vorne', 'Abaya Hinten', 'Gürtel / Beleg'],
+    };
+    return map[plan.baseGarment] || map.tshirt;
+  }
+
+  if (plan.category === 'other' && plan.customPieces && plan.customPieces.length > 0) {
+    return plan.customPieces.map((cp) => `${cp.name} (${cp.cutQty}×)`);
+  }
+
+  const list: string[] = [];
+  if (plan.hasPrincessSeam) {
+    list.push(ar ? 'أمام منتصف (2×)' : 'Vorderes Mittelteil (2×)');
+    list.push(ar ? 'أمام جانبي (2×)' : 'Vorderes Seitenteil (2×)');
+  } else {
+    list.push(ar ? (plan.closure === 'pullover' ? 'الأمام (1× طية)' : 'الأمام (2× متقابلان)') : (plan.closure === 'pullover' ? 'Vorderteil (1× Bruch)' : 'Vorderteil (2× gegengleich)'));
+  }
+  if (plan.closure !== 'pullover') {
+    list.push(ar ? 'بطانة الأمام / المرد (2×)' : 'Vorderer Beleg / Revers (2×)');
+  }
+  if (plan.hasBackYoke) {
+    list.push(ar ? 'السفرة الخلفية (2×)' : 'Rückenpasse (2×)');
+  }
+  list.push(ar ? 'الخلف (1× طية / 2×)' : 'Rückenteil (1× Bruch / 2×)');
+
+  if (plan.sleeveType === 'twoPiece') {
+    list.push(ar ? 'الكم العلوي (2×)' : 'Oberärmel (2×)');
+    list.push(ar ? 'الكم السفلي (2×)' : 'Unterärmel (2×)');
+  } else if (plan.sleeveType !== 'sleeveless') {
+    list.push(ar ? 'الكم (2×)' : 'Ärmel (2×)');
+  }
+
+  if (plan.collarType === 'lapel' || plan.collarType === 'shawl') {
+    list.push(ar ? 'ياقة الريفير (2×)' : 'Reverskragen (2×)');
+  } else if (plan.collarType === 'shirt') {
+    list.push(ar ? 'ياقة القميص + القاعدة' : 'Hemdkragen + Steg');
+  } else if (plan.collarType === 'stand') {
+    list.push(ar ? 'ياقة واقفة (2×)' : 'Stehkragen (2×)');
+  } else if (plan.collarType === 'hood') {
+    list.push(ar ? 'القبعة / الهودي (2×)' : 'Kapuze (2×)');
+  }
+
+  if (plan.hasChestPocket) list.push(ar ? 'جيب الصدر (2×)' : 'Brusttasche (2×)');
+  if (plan.hasHipPocket) list.push(ar ? 'جيب جانبي / سفلي (2×)' : 'Hüfttasche (2×)');
+  if (plan.hasPocketFlap && (plan.hasChestPocket || plan.hasHipPocket)) list.push(ar ? 'غطاء الجيب (2×)' : 'Taschenpatte (2×)');
+  if (plan.hasCuff && plan.sleeveType !== 'sleeveless') list.push(ar ? 'أسورة الكم (2×)' : 'Ärmelmanschette (2×)');
+  if (plan.hasHemBand) list.push(ar ? 'شريط الذيل السفلي (1×)' : 'Saumbund (1×)');
+  if (plan.hasBelt) list.push(ar ? 'حزام الربط (1×)' : 'Taillengürtel (1×)');
+  return list;
+}
+
+export function buildTailoredPiecesFromPlan(
+  plan: ExtractedPatternPlan,
+  m: Record<string, number>,
+  lang: 'ar' | 'de',
+): any[] {
+  const ar = lang === 'ar';
+  const uid = Date.now();
+  let seq = 1;
+  const nextId = (slug: string) => `ai_${slug}_${uid}_${seq++}`;
+
+  // Pure custom shapes (cape, apron, bag, poncho, etc.)
+  if (plan.category === 'other' && plan.customPieces && plan.customPieces.length > 0) {
+    const rawPieces = plan.customPieces.map((cp) => {
+      const pts = dedupePts(cp.points);
+      const foldEdge = cp.onFold && pts.length >= 2 ? [pts[0], pts[pts.length - 1]] : null;
+      return normalizeDraftPiece({
+        id: nextId('custom'),
+        name: cp.name,
+        pdfName: cp.name,
+        cutLabel: cp.onFold
+          ? (ar ? '1× على طية القماش' : '1× im Stoffbruch')
+          : (ar ? `${cp.cutQty}× من القماش` : `${cp.cutQty}× zuschneiden`),
+        pdfCutLabel: cp.onFold ? '1x on fold' : `${cp.cutQty}x cut`,
+        cutQty: cp.cutQty,
+        onFold: cp.onFold,
+        foldEdge,
+        note: plan.garmentTitle,
+        sewPts: pts,
+      });
+    });
+    return layoutPiecesOnSheet(rawPieces);
+  }
+
+  const bust = m.bust || 94;
+  const waist = m.waist || 76;
+  const hip = m.hip || 100;
+  const shoulder = m.shoulder || 41;
+  const backLen = m.backLength || 42;
+  const sleeveLenBase = m.sleeveLength || 60;
+
+  const isOpen = plan.closure !== 'pullover';
+  const isLapel = plan.collarType === 'lapel' || plan.collarType === 'shawl';
+  const overlap = !isOpen ? 0 : plan.closure === 'zipper' ? 0.5 : plan.isDoubleBreasted ? 6.5 : 2.5;
+  const lapelW = isLapel ? Math.max(5.5, Math.min(11, plan.lapelWidthCm || 7.5)) : 0;
+
+  const totalLen = Math.max(42, Math.min(138, plan.lengthCm || (plan.category === 'coat' ? 102 : 66)));
+  const hemBandH = plan.hasHemBand ? 5.5 : 0;
+  const bodyLen = Math.max(36, totalLen - hemBandH);
+
+  const qBust = (bust + plan.easeBustCm) / 4;
+  const qWaist = (waist + plan.easeWaistCm) / 4;
+  const qHip = (hip + plan.easeHipCm) / 4;
+  const halfSh = shoulder / 2 + (plan.category === 'coat' ? 1.4 : plan.category === 'jacket' ? 1.0 : 0.4);
+  const neckW = Math.max(6.8, bust * 0.075 + (plan.category === 'coat' ? 0.8 : 0.4));
+  const frontNeckD = isLapel ? Math.min(bodyLen * 0.48, 22) : (plan.neckline === 'vneck' ? 16 : 8.5);
+  const backNeckD = 2.6;
+  const shDrop = 2.6;
+  const armDepth = Math.max(19.5, bust * 0.195 + (plan.category === 'coat' ? 3.2 : 2.2));
+  const waistY = Math.min(bodyLen - 6, backLen);
+
+  // Subtle front vs back width balance (+0.8 cm front, -0.8 cm back)
+  const frontW = qBust + 0.8;
+  const backW = Math.max(16, qBust - 0.8);
+  const frontWaistX = plan.fit === 'oversized' ? frontW : Math.min(frontW, qWaist + 2.2);
+  const backWaistX = plan.fit === 'oversized' ? backW : Math.min(backW, qWaist + 1.2);
+  const frontHemX = Math.max(frontWaistX, qHip + 0.6);
+  const backHemX = Math.max(backWaistX, qHip - 0.6);
+
+  const pieces: any[] = [];
+
+  // Shared front armhole curve (from shoulder tip down to underarm)
+  const fArmPts = sampleCubic(
+    [halfSh, shDrop],
+    [halfSh - 0.5, armDepth * 0.48],
+    [frontW - 4.2, armDepth - 0.5],
+    [frontW, armDepth],
+    12,
+  );
+  const frontArmLen = polylineLength(fArmPts);
+
+  // Front neckline curve
+  const fNeckPts = isLapel
+    ? [[neckW, 0] as Pt, [-overlap - lapelW * 0.65, frontNeckD * 0.38] as Pt, [-overlap, frontNeckD] as Pt]
+    : sampleQuad([neckW, 0], [neckW * 0.45, frontNeckD * 0.92], [-overlap, frontNeckD], 10);
+  const frontNeckArc = isLapel ? Math.hypot(neckW, frontNeckD * 0.35) + 4 : polylineLength(fNeckPts);
+
+  // Buttonhole positions along CF (x = 0)
+  const frontButtons: Array<{ p: Pt; angle: number }> = [];
+  if (plan.closure === 'buttons' && plan.buttonCount > 0) {
+    const startY = Math.max(frontNeckD + 2.5, 11);
+    const endY = Math.min(bodyLen - 6, startY + Math.max(18, (bodyLen - startY) * 0.78));
+    const count = Math.min(10, Math.max(1, plan.buttonCount));
+    for (let i = 0; i < count; i++) {
+      const u = count === 1 ? 0.5 : i / (count - 1);
+      const by = startY + (endY - startY) * u;
+      frontButtons.push({ p: [0, by], angle: 0 });
+      if (plan.isDoubleBreasted) {
+        frontButtons.push({ p: [-overlap * 0.6, by], angle: 0 });
+      }
+    }
+  }
+
+  const frontAnnotations: Array<{ p: Pt; text: string }> = [];
+  if (plan.closure === 'zipper') {
+    frontAnnotations.push({ p: [-overlap + 1.2, (frontNeckD + bodyLen) * 0.48], text: ar ? 'سحاب أمامي' : 'Reißverschluss' });
+  }
+  if (isLapel) {
+    frontAnnotations.push({ p: [neckW * 0.35, frontNeckD * 0.58], text: ar ? 'خط طي الريفير' : 'Bruchlinie Revers' });
+  }
+
+  // 1. FRONT PIECE (or Princess-split Center Front + Side Front)
+  if (plan.hasPrincessSeam) {
+    const prinX = Math.max(8.5, frontW * 0.46);
+    const midArmIdx = Math.floor(fArmPts.length * 0.52);
+    const prinTop = fArmPts[midArmIdx];
+    const cfSideCurve = sampleCubic(
+      prinTop,
+      [prinX + 1.4, armDepth + 4],
+      [prinX - 0.8, waistY],
+      [prinX, bodyLen],
+      12,
+    );
+    const sfInnerCurve = sampleCubic(
+      prinTop,
+      [prinX + 2.6, armDepth + 4],
+      [prinX + 1.2, waistY],
+      [prinX + 1.0, bodyLen],
+      12,
+    );
+
+    const cfPts: Pt[] = [
+      ...fNeckPts.slice().reverse(),
+      [halfSh, shDrop],
+      ...fArmPts.slice(1, midArmIdx + 1),
+      ...cfSideCurve.slice(1),
+      [-overlap, bodyLen],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('center_front'),
+      name: ar ? 'أمام منتصف' : 'Vorderes Mittelteil',
+      pdfName: 'Center Front',
+      cutLabel: isOpen ? (ar ? '2× متقابلان' : '2× gegengleich') : (ar ? '1× على طية القماش' : '1× im Stoffbruch'),
+      pdfCutLabel: isOpen ? '2x mirrored' : '1x on fold',
+      cutQty: isOpen ? 2 : 1,
+      onFold: !isOpen,
+      foldEdge: !isOpen ? [[0, frontNeckD], [0, bodyLen]] : null,
+      buttons: frontButtons,
+      annotations: frontAnnotations,
+      notches: [{ p: cfSideCurve[Math.floor(cfSideCurve.length * 0.55)], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
+      note: `${plan.garmentTitle} — ${ar ? 'جزء أمامي أوسط بقصة برنسيس' : 'Vorderes Mittelteil mit Teilungsnaht'}`,
+      sewPts: cfPts,
+    }));
+
+    const sfSideCurve = sampleQuad([frontW, armDepth], [frontWaistX, waistY], [frontHemX, bodyLen], 10);
+    const sfPts: Pt[] = [
+      ...fArmPts.slice(midArmIdx),
+      ...sfSideCurve.slice(1),
+      ...sfInnerCurve.slice().reverse(),
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('side_front'),
+      name: ar ? 'أمام جانبي' : 'Vorderes Seitenteil',
+      pdfName: 'Side Front',
+      cutLabel: ar ? '2× متقابلان' : '2× gegengleich',
+      pdfCutLabel: '2x mirrored',
+      cutQty: 2,
+      onFold: false,
+      notches: [{ p: sfInnerCurve[Math.floor(sfInnerCurve.length * 0.55)], dir: [-1, 0], label: ar ? 'خصر' : 'Taille' }],
+      note: `${plan.garmentTitle} — ${ar ? 'الجزء الجانبي للأمام' : 'Vorderes Seitenteil'}`,
+      sewPts: sfPts,
+    }));
+  } else {
+    const fSideCurve = sampleQuad([frontW, armDepth], [frontWaistX, waistY], [frontHemX, bodyLen], 10);
+    const frontPts: Pt[] = [
+      ...fNeckPts.slice().reverse(),
+      [halfSh, shDrop],
+      ...fArmPts.slice(1),
+      ...fSideCurve.slice(1),
+      [-overlap, bodyLen],
+    ];
+    const frontDarts: Pt[][] = plan.fit !== 'oversized' && waistY < bodyLen - 8
+      ? [[[frontW * 0.46 - 1.1, waistY], [frontW * 0.46, armDepth + 5], [frontW * 0.46 + 1.1, waistY], [frontW * 0.46, Math.min(bodyLen - 4, waistY + 11)]]]
+      : [];
+
+    pieces.push(normalizeDraftPiece({
+      id: nextId('front'),
+      name: ar ? 'أمام القطعة' : 'Vorderteil',
+      pdfName: 'Front',
+      cutLabel: isOpen ? (ar ? '2× متقابلان' : '2× gegengleich') : (ar ? '1× على طية القماش' : '1× im Stoffbruch'),
+      pdfCutLabel: isOpen ? '2x mirrored' : '1x on fold',
+      cutQty: isOpen ? 2 : 1,
+      onFold: !isOpen,
+      foldEdge: !isOpen ? [[0, frontNeckD], [0, bodyLen]] : null,
+      darts: frontDarts,
+      buttons: frontButtons,
+      annotations: frontAnnotations,
+      notches: [{ p: [frontWaistX, waistY], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
+      note: `${plan.garmentTitle} — ${ar ? 'قطعة الأمام المعايرة لمقاساتك' : 'Auf deine Maße skaliertes Vorderteil'}`,
+      sewPts: frontPts,
+    }));
+  }
+
+  // 2. FRONT FACING (for open-front jackets, coats, blazers, vests)
+  if (isOpen) {
+    const facingShW = 4.5;
+    const facingHemW = 6.5;
+    const facingPts: Pt[] = [
+      ...fNeckPts.slice().reverse(),
+      [neckW + facingShW, shDrop * (facingShW / Math.max(1, halfSh - neckW))],
+      [facingHemW, bodyLen],
+      [-overlap, bodyLen],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('facing'),
+      name: ar ? 'بطانة الأمام (Beleg)' : 'Vorderer Beleg',
+      pdfName: 'Front Facing',
+      cutLabel: ar ? '2× قماش + 2× فازلين' : '2× Stoff + 2× Vlieseline',
+      pdfCutLabel: '2x fabric + interfacing',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'بطانة داخلية لتقوية فتحة الأزرار والياقة.' : 'Innerer Besatz für saubere Vorderkante und Revers.',
+      sewPts: facingPts,
+    }));
+  }
+
+  // 3. BACK PIECE (with optional Back Yoke split)
+  const bNeckPts = sampleQuad([0, backNeckD], [neckW * 0.55, backNeckD], [neckW, 0], 8);
+  const backNeckArc = polylineLength(bNeckPts);
+  const bArmPts = sampleCubic(
+    [halfSh, shDrop],
+    [halfSh - 0.2, armDepth * 0.5],
+    [backW - 3.6, armDepth - 0.4],
+    [backW, armDepth],
+    12,
+  );
+  const backArmLen = polylineLength(bArmPts);
+  const bSideCurve = sampleQuad([backW, armDepth], [backWaistX, waistY], [backHemX, bodyLen], 10);
+
+  if (plan.hasBackYoke) {
+    const yokeY = Math.max(10, armDepth * 0.46);
+    const yokeArmIdx = Math.max(2, Math.floor(bArmPts.length * 0.45));
+    const yokeArmPt = bArmPts[yokeArmIdx];
+    const yokePts: Pt[] = [
+      ...bNeckPts,
+      [halfSh, shDrop],
+      ...bArmPts.slice(1, yokeArmIdx + 1),
+      [0, Math.max(yokeY, yokeArmPt[1])],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('back_yoke'),
+      name: ar ? 'السفرة الخلفية' : 'Rückenpasse (Yoke)',
+      pdfName: 'Back Yoke',
+      cutLabel: ar ? '2× على طية القماش' : '2× im Stoffbruch',
+      pdfCutLabel: '2x on fold',
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, backNeckD], [0, Math.max(yokeY, yokeArmPt[1])]],
+      note: ar ? 'سفرة الكتف الخلفية المزدوجة.' : 'Gedoppelte Schulterpasse am Rücken.',
+      sewPts: yokePts,
+    }));
+
+    const lowerBackPts: Pt[] = [
+      [0, Math.max(yokeY, yokeArmPt[1])],
+      ...bArmPts.slice(yokeArmIdx),
+      ...bSideCurve.slice(1),
+      [0, bodyLen],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('back_lower'),
+      name: ar ? 'الخلف السفلي' : 'Rückenteil (unten)',
+      pdfName: 'Lower Back',
+      cutLabel: ar ? '1× على طية القماش' : '1× im Stoffbruch',
+      pdfCutLabel: '1x on fold',
+      cutQty: 1,
+      onFold: true,
+      foldEdge: [[0, Math.max(yokeY, yokeArmPt[1])], [0, bodyLen]],
+      notches: [{ p: [backWaistX, waistY], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
+      note: `${plan.garmentTitle} — ${ar ? 'الجزء السفلي للخلف' : 'Unteres Rückenteil'}`,
+      sewPts: lowerBackPts,
+    }));
+  } else {
+    const backPts: Pt[] = [
+      ...bNeckPts,
+      [halfSh, shDrop],
+      ...bArmPts.slice(1),
+      ...bSideCurve.slice(1),
+      [0, bodyLen],
+    ];
+    const backDarts: Pt[][] = plan.fit !== 'oversized' && waistY < bodyLen - 8
+      ? [[[backW * 0.44 - 1.2, waistY], [backW * 0.44, armDepth + 3], [backW * 0.44 + 1.2, waistY], [backW * 0.44, Math.min(bodyLen - 4, waistY + 12)]]]
+      : [];
+    const cbSeam = plan.fit === 'slim' && (plan.category === 'jacket' || plan.category === 'coat');
+    pieces.push(normalizeDraftPiece({
+      id: nextId('back'),
+      name: ar ? 'خلف القطعة' : 'Rückenteil',
+      pdfName: 'Back',
+      cutLabel: cbSeam ? (ar ? '2× متقابلان (خياطة وسط)' : '2× gegengleich (Mittelnaht)') : (ar ? '1× على طية القماش' : '1× im Stoffbruch'),
+      pdfCutLabel: cbSeam ? '2x center-back seam' : '1x on fold',
+      cutQty: cbSeam ? 2 : 1,
+      onFold: !cbSeam,
+      foldEdge: cbSeam ? null : [[0, backNeckD], [0, bodyLen]],
+      darts: backDarts,
+      notches: [{ p: [backWaistX, waistY], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
+      note: `${plan.garmentTitle} — ${ar ? 'قطعة الخلف المعايرة لمقاساتك' : 'Auf deine Maße skaliertes Rückenteil'}`,
+      sewPts: backPts,
+    }));
+  }
+
+  // 4. SLEEVE (2-piece tailored jacket sleeve or 1-piece set-in sleeve)
+  const cuffH = plan.hasCuff ? 6.0 : 0;
+  const effSlLen = plan.sleeveType === 'short'
+    ? Math.max(18, sleeveLenBase * 0.42)
+    : plan.sleeveType === 'threequarter'
+      ? Math.max(34, sleeveLenBase * 0.72)
+      : Math.max(46, sleeveLenBase - cuffH);
+
+  const armCirc = frontArmLen + backArmLen;
+  const bicepW = Math.max(30, armCirc * 0.78 + (plan.category === 'coat' ? 4 : 2));
+  const wristW = Math.max(22, bicepW * (plan.sleeveType === 'short' ? 0.84 : 0.68));
+  const capH = Math.max(12, Math.min(18, armDepth * 0.66));
+
+  if (plan.sleeveType === 'twoPiece') {
+    const topW = bicepW * 0.64;
+    const underW = bicepW * 0.40;
+    const topWrist = wristW * 0.62;
+    const underWrist = wristW * 0.42;
+    const elbowY = capH + (effSlLen - capH) * 0.52;
+
+    const topCap = [
+      ...sampleCubic([0, capH], [topW * 0.16, capH * 0.85], [topW * 0.28, 0], [topW * 0.5, 0], 8),
+      ...sampleCubic([topW * 0.5, 0], [topW * 0.74, 0], [topW * 0.86, capH * 0.85], [topW, capH], 8).slice(1),
+    ];
+    const topSleevePts: Pt[] = [
+      ...topCap,
+      [topW + 1.0, elbowY],
+      [topWrist + 2.0, effSlLen],
+      [1.2, effSlLen],
+      [0.8, elbowY],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('top_sleeve'),
+      name: ar ? 'الكم العلوي (جاكيت)' : 'Oberärmel (2-teilig)',
+      pdfName: 'Top Sleeve',
+      cutLabel: ar ? '2× متقابلان' : '2× gegengleich',
+      pdfCutLabel: '2x mirrored',
+      cutQty: 2,
+      onFold: false,
+      notches: [
+        { p: [topW * 0.5, 0], dir: [0, -1], label: ar ? 'كتف' : 'Schulter' },
+        { p: [topW + 1.0, elbowY], dir: [1, 0], label: ar ? 'كوع' : 'Ellbogen' },
+      ],
+      note: ar ? 'الجزء العلوي لكم الجاكيت الاحترافي ذي القطعتين.' : 'Klassischer Oberärmel eines 2-teiligen Jackenärmels.',
+      sewPts: topSleevePts,
+    }));
+
+    const underCap = sampleQuad([0, capH * 0.45], [underW * 0.5, capH * 0.85], [underW, capH * 0.35], 10);
+    const underSleevePts: Pt[] = [
+      ...underCap,
+      [underW + 0.6, elbowY],
+      [underWrist + 1.0, effSlLen],
+      [0.8, effSlLen],
+      [0.4, elbowY],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('under_sleeve'),
+      name: ar ? 'الكم السفلي (جاكيت)' : 'Unterärmel (2-teilig)',
+      pdfName: 'Under Sleeve',
+      cutLabel: ar ? '2× متقابلان' : '2× gegengleich',
+      pdfCutLabel: '2x mirrored',
+      cutQty: 2,
+      onFold: false,
+      notches: [{ p: [underW + 0.6, elbowY], dir: [1, 0], label: ar ? 'كوع' : 'Ellbogen' }],
+      note: ar ? 'الجزء السفلي لكم الجاكيت ذي القطعتين.' : 'Passender Unterärmel zum Oberärmel.',
+      sewPts: underSleevePts,
+    }));
+  } else if (plan.sleeveType !== 'sleeveless') {
+    const halfBicep = bicepW / 2;
+    const halfWrist = wristW / 2;
+    const slCap = [
+      ...sampleCubic([0, capH], [halfBicep * 0.35, capH * 0.92], [halfBicep * 0.6, 0], [halfBicep, 0], 10),
+      ...sampleCubic([halfBicep, 0], [halfBicep * 1.4, 0], [halfBicep * 1.65, capH * 0.92], [bicepW, capH], 10).slice(1),
+    ];
+    const slPts: Pt[] = [
+      ...slCap,
+      [halfBicep + halfWrist, effSlLen],
+      [halfBicep - halfWrist, effSlLen],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('sleeve'),
+      name: ar ? 'الكم' : 'Ärmel',
+      pdfName: 'Sleeve',
+      cutLabel: ar ? '2× متقابلان' : '2× gegengleich',
+      pdfCutLabel: '2x mirrored',
+      cutQty: 2,
+      onFold: false,
+      notches: [
+        { p: [halfBicep, 0], dir: [0, -1], label: ar ? 'كتف' : 'Schulter' },
+        { p: [halfBicep * 0.35, capH * 0.55], dir: [-1, 0], label: ar ? 'أمام' : 'V' },
+      ],
+      note: ar ? 'كم قطعة واحدة متطابق مع حفرة الإبط.' : 'Eingesetzter Ärmel, passend zur Armlochkurve.',
+      sewPts: slPts,
+    }));
+  }
+
+  // 5. COLLAR / HOOD
+  const halfNeckTotal = backNeckArc + Math.min(frontNeckArc, 14);
+  if (plan.collarType === 'lapel' || plan.collarType === 'shawl') {
+    const colH = Math.max(7.0, lapelW + 0.8);
+    const colPts: Pt[] = [
+      ...sampleQuad([0, colH], [halfNeckTotal * 0.5, colH - 1.2], [halfNeckTotal, colH - 2.6], 8),
+      [halfNeckTotal + 1.8, 0.8],
+      ...sampleQuad([halfNeckTotal + 1.8, 0.8], [halfNeckTotal * 0.5, 0], [0, 0], 8).slice(1),
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('collar_lapel'),
+      name: ar ? 'ياقة الريفير' : 'Reverskragen',
+      pdfName: 'Lapel Collar',
+      cutLabel: ar ? '2× على طية القماش + فازلين' : '2× im Stoffbruch + Vlieseline',
+      pdfCutLabel: '2x on fold + interfacing',
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, 0], [0, colH]],
+      note: ar ? 'ياقة الريفير العلوية والسفلية.' : 'Ober- und Unterkragen für das Revers.',
+      sewPts: colPts,
+    }));
+  } else if (plan.collarType === 'shirt' || plan.collarType === 'stand') {
+    const standH = plan.collarType === 'stand' ? 4.8 : 3.4;
+    const standPts: Pt[] = [
+      [0, standH],
+      [halfNeckTotal + 1.5, standH - 0.6],
+      [halfNeckTotal + 1.5, 0],
+      [0, 0],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('collar_stand'),
+      name: plan.collarType === 'stand' ? (ar ? 'ياقة واقفة' : 'Stehkragen') : (ar ? 'قاعدة الياقة' : 'Kragensteg'),
+      pdfName: 'Collar Stand',
+      cutLabel: ar ? '2× على طية القماش + فازلين' : '2× im Stoffbruch + Vlieseline',
+      pdfCutLabel: '2x on fold + interfacing',
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, 0], [0, standH]],
+      note: ar ? 'قاعدة الياقة / الياقة الواقفة.' : 'Kragensteg / Stehkragen exakt auf die Halsweite abgestimmt.',
+      sewPts: standPts,
+    }));
+    if (plan.collarType === 'shirt') {
+      const leafH = 6.2;
+      const leafPts: Pt[] = [
+        [0, leafH],
+        [halfNeckTotal + 1.2, leafH + 1.0],
+        [halfNeckTotal, 0.5],
+        [0, 0],
+      ];
+      pieces.push(normalizeDraftPiece({
+        id: nextId('collar_leaf'),
+        name: ar ? 'الياقة العلوية' : 'Oberkragen',
+        pdfName: 'Collar Leaf',
+        cutLabel: ar ? '2× على طية القماش + فازلين' : '2× im Stoffbruch + Vlieseline',
+        pdfCutLabel: '2x on fold + interfacing',
+        cutQty: 2,
+        onFold: true,
+        foldEdge: [[0, 0], [0, leafH]],
+        note: ar ? 'جزء الياقة العلوي.' : 'Klassischer Oberkragen.',
+        sewPts: leafPts,
+      }));
+    }
+  } else if (plan.collarType === 'hood') {
+    const hoodW = 26;
+    const hoodH = 36;
+    const hoodPts: Pt[] = [
+      [0, hoodH],
+      ...sampleQuad([0, hoodH], [hoodW * 0.45, hoodH - 1.5], [hoodW, hoodH - 4], 8).slice(1),
+      ...sampleCubic([hoodW, hoodH - 4], [hoodW + 1.5, hoodH * 0.45], [hoodW * 0.75, 0], [hoodW * 0.2, 0], 10).slice(1),
+      [0, 4],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('hood'),
+      name: ar ? 'القبعة (هودي)' : 'Kapuze',
+      pdfName: 'Hood',
+      cutLabel: ar ? '2× قماش (+ 2× بطانة)' : '2× Außenstoff (+ 2× Futter)',
+      pdfCutLabel: '2x fabric (+ 2x lining)',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'قبعة متصلة بحفرة الرقبة.' : 'Zweiteilige Kapuze passend zum Halsausschnitt.',
+      sewPts: hoodPts,
+    }));
+  }
+
+  // 6. POCKETS, FLAPS, CUFFS, HEM BAND, BELT
+  if (plan.hasChestPocket) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('chest_pocket'),
+      name: ar ? 'جيب الصدر' : 'Brusttasche',
+      pdfName: 'Chest Pocket',
+      cutLabel: ar ? '2× من القماش' : '2× aus Stoff',
+      pdfCutLabel: '2x cut',
+      cutQty: 2,
+      onFold: false,
+      annotations: [{ p: [2, 2.5], text: ar ? 'ثنية علوية' : 'Umschlag' }],
+      note: ar ? 'جيب صدر خارجي كلاسيكي.' : 'Aufgesetzte Brusttasche.',
+      sewPts: [[0, 0], [12, 0], [12, 13.5], [6, 15], [0, 13.5]],
+    }));
+  }
+  if (plan.hasHipPocket) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('hip_pocket'),
+      name: ar ? 'جيب سفلي' : 'Hüfttasche',
+      pdfName: 'Hip Pocket',
+      cutLabel: ar ? '2× من القماش' : '2× aus Stoff',
+      pdfCutLabel: '2x cut',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'جيب جانبي / سفلي للجاكيت.' : 'Untere Jacken- / Manteltasche.',
+      sewPts: [[0, 0], [16, 0], [16, 18], [0, 18]],
+    }));
+  }
+  if (plan.hasPocketFlap && (plan.hasChestPocket || plan.hasHipPocket)) {
+    const fw = plan.hasHipPocket ? 16 : 12.5;
+    pieces.push(normalizeDraftPiece({
+      id: nextId('pocket_flap'),
+      name: ar ? 'غطاء الجيب' : 'Taschenpatte',
+      pdfName: 'Pocket Flap',
+      cutLabel: ar ? '4× قماش + 2× فازلين' : '4× Stoff + 2× Vlieseline',
+      pdfCutLabel: '4x fabric + 2x interfacing',
+      cutQty: 4,
+      onFold: false,
+      note: ar ? 'غطاء علوي للجيب.' : 'Gedoppelte Taschenpatte.',
+      sewPts: [[0, 0], [fw, 0], [fw, 4.5], [fw * 0.5, 6.2], [0, 4.5]],
+    }));
+  }
+  if (plan.hasCuff && plan.sleeveType !== 'sleeveless') {
+    const cw = Math.max(22, wristW + 2);
+    pieces.push(normalizeDraftPiece({
+      id: nextId('cuff'),
+      name: ar ? 'أسورة الكم' : 'Ärmelmanschette',
+      pdfName: 'Sleeve Cuff',
+      cutLabel: ar ? '2× قماش + 2× فازلين' : '2× Stoff + 2× Vlieseline',
+      pdfCutLabel: '2x fabric + interfacing',
+      cutQty: 2,
+      onFold: false,
+      buttons: [{ p: [cw - 2, cuffH * 0.5], angle: 0 }],
+      note: ar ? 'أسورة مبطنة لنهاية الكم.' : 'Gedoppelte Manschette für den Ärmelabschluss.',
+      sewPts: [[0, 0], [cw, 0], [cw, cuffH * 2], [0, cuffH * 2]],
+    }));
+  }
+  if (plan.hasHemBand) {
+    const bw = Math.max(42, (frontHemX + backHemX) + overlap);
+    pieces.push(normalizeDraftPiece({
+      id: nextId('hem_band'),
+      name: ar ? 'شريط الذيل السفلي' : 'Saumbund',
+      pdfName: 'Hem Band',
+      cutLabel: ar ? '1× على طية القماش' : '1× im Stoffbruch',
+      pdfCutLabel: '1x on fold',
+      cutQty: 1,
+      onFold: true,
+      foldEdge: [[0, 0], [0, hemBandH * 2]],
+      note: ar ? 'كمر / شريط الذيل السفلي للجاكيت.' : 'Abschlussbund am Jackensaum.',
+      sewPts: [[0, 0], [bw, 0], [bw, hemBandH * 2], [0, hemBandH * 2]],
+    }));
+  }
+  if (plan.hasBelt) {
+    const beltLen = Math.round(Math.min(95, (waist + 55) / 2));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('belt'),
+      name: ar ? 'حزام الخصر' : 'Taillengürtel',
+      pdfName: 'Waist Belt',
+      cutLabel: ar ? '1× على طية القماش' : '1× im Stoffbruch',
+      pdfCutLabel: '1x on fold',
+      cutQty: 1,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 10]],
+      note: ar ? 'حزام ربط للخصر.' : 'Bindegürtel für die Taille.',
+      sewPts: [[0, 0], [beltLen, 0], [beltLen, 10], [0, 10]],
+    }));
+  }
+
+  return layoutPiecesOnSheet(pieces);
+}

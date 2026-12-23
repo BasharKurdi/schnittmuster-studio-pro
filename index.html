@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ar" dir="rtl" class="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>استوديو الباترون برو — Schnittmuster-Studio Pro</title>
+    <meta name="description" content="Parametrisches 1:1 Schnittmuster-CAD-Studio (AR/DE) mit automatischem Auflegeplan, Live-Beamer-Kalibrierung sowie PDF-Ebenen-, SVG- und DXF-Export." />
+    <meta property="og:title" content="استوديو الباترون برو — Schnittmuster-Studio Pro" />
+    <meta property="og:description" content="Parametrisches 1:1 Schnittmuster-CAD-Studio (AR/DE) mit automatischem Auflegeplan, Live-Beamer-Kalibrierung sowie PDF-Ebenen-, SVG- und DXF-Export." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style id="dynamicPrintPageStyle">@page { size: A4 portrait; margin: 0; }</style>
+  </head>
+  <body class="bg-[var(--background)] text-[var(--foreground)] antialiased flex flex-col h-[100dvh] overflow-hidden">
+    <div id="root" class="flex-1 flex flex-col min-h-0 h-full overflow-hidden"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

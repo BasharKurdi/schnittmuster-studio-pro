@@ -1,0 +1,8 @@
+{
+  "name": "Schnittmuster-Studio Pro",
+  "description": "Parametrisches 1:1 Schnittmuster-CAD-Studio (AR/DE) mit automatischem Auflegeplan, Live-Beamer-Kalibrierung sowie PDF-Ebenen-, SVG- und DXF-Export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

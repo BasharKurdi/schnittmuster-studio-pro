@@ -1,0 +1,460 @@
+import React, { useRef, useState } from 'react';
+import { ExtractedPatternPlan, summarizeExtractedPieces } from '../studio/photoPattern';
+
+interface PhotoPatternModalProps {
+  open: boolean;
+  lang: 'ar' | 'de';
+  measurements: Record<string, number>;
+  activeSize: string;
+  onClose: () => void;
+  onApplyPlan: (plan: ExtractedPatternPlan) => void;
+}
+
+const COPY = {
+  ar: {
+    title: 'استخراج الباترون من صورة (AI)',
+    subtitle: 'ارفع صورة لأي جاكيت أو معطف أو فستان أو قطعة ملابس لتحويلها إلى قطع باترون 1:1 بمعايرة مقاساتك.',
+    dropTitle: 'اختر صورة أو اسحبها هنا',
+    dropHint: 'JPG · PNG · WebP — يفضل صورة واضحة للأمام بالكامل',
+    changePhoto: 'تغيير الصورة',
+    noteLabel: 'ملاحظة اختيارية للخياطة',
+    notePlaceholder: 'مثلاً: جاكيت جينز قصير، معطف بياقة عريضة، فستان واسع...',
+    sizeNotice: (sz: string, b: number, w: number, h: number) =>
+      `سيتم رسم الباترون بمقياس 1:1 حسب مقاساتك الحالية (${sz} · الصدر ${b} · الخصر ${w} · الورك ${h} سم).`,
+    analyzeBtn: 'تحليل الصورة واستخراج الباترون',
+    analyzing: 'جارٍ تحليل القصّات والياقة والأكمام والجيوب…',
+    detailsTitle: 'التفاصيل المكتشفة في الصورة',
+    piecesTitle: 'قطع الباترون الجاهزة للرسم (1:1)',
+    notesTitle: 'ملاحظات التفصيل والخياطة',
+    easeLabel: 'زيادة الراحة (الصدر / الخصر)',
+    lengthLabel: 'الطول المقترح',
+    applyBtn: 'تطبيق الباترون على اللوحة 2D',
+    reanalyze: 'تحليل صورة أخرى',
+    close: 'إغلاق',
+    disclaimer: 'ملاحظة مهنية: الصورة تحدد التصميم والقصّات والقطع تلقائياً، بينما تُحسب الأبعاد بدقة 1:1 من مقاساتك الحالية — ويمكنك تعديل أي منحنى أو نقطة فوراً بأدوات CAD.',
+  },
+  de: {
+    title: 'Foto → Schnittmuster (KI-Analyse)',
+    subtitle: 'Lade ein Foto einer Jacke, eines Mantels oder eines beliebigen Kleidungsstücks hoch — die KI erkennt Schnittführung, Kragen, Ärmel & Details und erstellt echte 1:1-Schnittteile.',
+    dropTitle: 'Foto hier ablegen oder auswählen',
+    dropHint: 'JPG · PNG · WebP — ideal ist eine klare Frontalansicht',
+    changePhoto: 'Anderes Foto wählen',
+    noteLabel: 'Optionaler Hinweis zum Schnitt',
+    notePlaceholder: 'z. B. taillierte Jeansjacke, hüftlanger Blazer, Oversized-Mantel...',
+    sizeNotice: (sz: string, b: number, w: number, h: number) =>
+      `Der 1:1-Schnitt wird auf deine aktuellen Maße kalibriert (${sz} · Brust ${b} · Taille ${w} · Hüfte ${h} cm).`,
+    analyzeBtn: 'Foto analysieren & Schnitt erstellen',
+    analyzing: 'Analysiere Schnittführung, Kragen, Ärmel & Nähte…',
+    detailsTitle: 'Erkannte Schnitt-Details',
+    piecesTitle: 'Generierte 1:1-Schnittteile',
+    notesTitle: 'Schneiderei- & Nähhinweise',
+    easeLabel: 'Zugabe (Brust / Taille)',
+    lengthLabel: 'Länge',
+    applyBtn: 'Auf 2D-Schnittbogen übertragen',
+    reanalyze: 'Anderes Foto analysieren',
+    close: 'Schließen',
+    disclaimer: 'Hinweis: Das Foto liefert Design, Teilungsnähte und Bauteile; die exakten Zentimetermaße stammen aus deinen Körpermaßen — jedes Teil lässt sich anschließend frei mit den CAD-Werkzeugen verfeinern.',
+  },
+} as const;
+
+async function compressImageToJpeg(file: File): Promise<{ dataUrl: string; base64: string; mimeType: string }> {
+  const bitmapUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image load failed'));
+      el.src = bitmapUrl;
+    });
+    const maxDim = 1400;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    const base64 = dataUrl.split(',')[1] || '';
+    return { dataUrl, base64, mimeType: 'image/jpeg' };
+  } finally {
+    URL.revokeObjectURL(bitmapUrl);
+  }
+}
+
+export function PhotoPatternModal({
+  open,
+  lang,
+  measurements,
+  activeSize,
+  onClose,
+  onApplyPlan,
+}: PhotoPatternModalProps) {
+  const t = COPY[lang];
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>('');
+  const [imageB64, setImageB64] = useState<string>('');
+  const [mimeType, setMimeType] = useState<string>('image/jpeg');
+  const [notes, setNotes] = useState<string>('');
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string>('');
+  const [plan, setPlan] = useState<ExtractedPatternPlan | null>(null);
+  const [dragActive, setDragActive] = useState<boolean>(false);
+
+  if (!open) return null;
+
+  const handleFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    setError('');
+    setPlan(null);
+    try {
+      const prepared = await compressImageToJpeg(file);
+      setPreviewUrl(prepared.dataUrl);
+      setImageB64(prepared.base64);
+      setMimeType(prepared.mimeType);
+    } catch {
+      setError(lang === 'ar' ? 'تعذر قراءة ملف الصورة.' : 'Die Bilddatei konnte nicht gelesen werden.');
+    }
+  };
+
+  const handleAnalyze = async () => {
+    if (!imageB64 || loading) return;
+    setLoading(true);
+    setError('');
+    try {
+      const resp = await fetch('/api/extract-pattern', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: imageB64,
+          mimeType,
+          lang,
+          measurements,
+          notes: notes.trim(),
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.plan) {
+        setError(
+          data.error ||
+            (lang === 'ar' ? 'تعذر تحليل الصورة حالياً.' : 'Die Bildanalyse konnte nicht abgeschlossen werden.'),
+        );
+        return;
+      }
+      setPlan(data.plan as ExtractedPatternPlan);
+    } catch {
+      setError(
+        lang === 'ar'
+          ? 'تعذر الاتصال بالخادم. يرجى المحاولة مرة أخرى.'
+          : 'Verbindung zum Server fehlgeschlagen. Bitte versuche es erneut.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleReset = () => {
+    setPlan(null);
+    setError('');
+    setPreviewUrl('');
+    setImageB64('');
+    setNotes('');
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const pieceSummary = plan ? summarizeExtractedPieces(plan, lang) : [];
+
+  return (
+    <div
+      dir={lang === 'ar' ? 'rtl' : 'ltr'}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !loading) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.title}
+    >
+      <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-[var(--border)] flex items-start justify-between gap-3 shrink-0">
+          <div className="space-y-1 min-w-0">
+            <h2 className="text-base font-semibold text-[var(--foreground)] flex items-center gap-2">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--primary)] shrink-0">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+              <span>{t.title}</span>
+            </h2>
+            <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">{t.subtitle}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={loading}
+            aria-label={t.close}
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] cursor-pointer shrink-0 disabled:opacity-40"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto custom-scroll p-5 space-y-4">
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => handleFile(e.target.files?.[0])}
+          />
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+            {/* Upload / Preview column */}
+            <div className="md:col-span-5 space-y-3">
+              {!previewUrl ? (
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragActive(true);
+                  }}
+                  onDragLeave={() => setDragActive(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragActive(false);
+                    handleFile(e.dataTransfer.files?.[0]);
+                  }}
+                  className={`w-full min-h-[240px] rounded-xl border-2 border-dashed p-6 flex flex-col items-center justify-center text-center gap-2.5 transition-colors cursor-pointer ${
+                    dragActive
+                      ? 'border-[var(--primary)] bg-[var(--primary)]/5'
+                      : 'border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)]/60'
+                  }`}
+                >
+                  <div className="w-11 h-11 rounded-xl bg-[var(--secondary)] text-[var(--foreground)] flex items-center justify-center">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="17 8 12 3 7 8" />
+                      <line x1="12" y1="3" x2="12" y2="15" />
+                    </svg>
+                  </div>
+                  <div className="text-sm font-medium text-[var(--foreground)]">{t.dropTitle}</div>
+                  <div className="text-[11px] text-[var(--muted-foreground)]">{t.dropHint}</div>
+                </button>
+              ) : (
+                <div className="space-y-2">
+                  <div className="relative rounded-xl overflow-hidden border border-[var(--border)] bg-[var(--background)]">
+                    <img
+                      src={previewUrl}
+                      alt="Uploaded garment"
+                      className="w-full max-h-[300px] object-contain mx-auto block"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => fileRef.current?.click()}
+                    className="w-full py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {t.changePhoto}
+                  </button>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-medium text-[var(--muted-foreground)]">{t.noteLabel}</label>
+                <input
+                  type="text"
+                  value={notes}
+                  maxLength={240}
+                  disabled={loading}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder={t.notePlaceholder}
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]"
+                />
+              </div>
+
+              <p className="text-[11px] text-[var(--muted-foreground)] leading-relaxed">
+                {t.sizeNotice(
+                  activeSize || 'M',
+                  Math.round(measurements.bust || 94),
+                  Math.round(measurements.waist || 76),
+                  Math.round(measurements.hip || 100),
+                )}
+              </p>
+            </div>
+
+            {/* Analysis / Results column */}
+            <div className="md:col-span-7 space-y-3">
+              {error && (
+                <div className="p-3 rounded-xl border border-red-500/30 bg-red-500/8 text-xs text-red-600 dark:text-red-400">
+                  {error}
+                </div>
+              )}
+
+              {loading && (
+                <div className="min-h-[240px] rounded-xl border border-[var(--border)] bg-[var(--background)] p-6 flex flex-col items-center justify-center text-center gap-3">
+                  <div className="w-8 h-8 rounded-full border-2 border-[var(--primary)] border-t-transparent animate-spin" />
+                  <div className="text-xs font-medium text-[var(--foreground)]">{t.analyzing}</div>
+                </div>
+              )}
+
+              {!loading && !plan && (
+                <div className="min-h-[240px] rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-5 flex flex-col justify-between gap-4">
+                  <div className="space-y-2.5 text-xs text-[var(--muted-foreground)] leading-relaxed">
+                    <p className="text-sm font-medium text-[var(--foreground)]">
+                      {lang === 'ar'
+                        ? 'كيف يعمل استخراج الباترون؟'
+                        : 'So funktioniert die Foto-Extraktion'}
+                    </p>
+                    <ol className="space-y-1.5 list-decimal list-inside">
+                      <li>
+                        {lang === 'ar'
+                          ? 'ارفع صورة واضحة لجاكيت أو معطف أو فستان أو أي قطعة ملابس.'
+                          : 'Lade ein klares Foto deiner Jacke, deines Mantels oder Kleidungsstücks hoch.'}
+                      </li>
+                      <li>
+                        {lang === 'ar'
+                          ? 'يحلل النظام القصّات (برنسيس، ياقة ريفير، كم من قطعتين، جيوب، أزرار، مرونة القماش).'
+                          : 'Die KI erkennt Schnittführung, Revers/Kragen, 2-teilige Ärmel, Taschen, Knöpfe & Stoffart.'}
+                      </li>
+                      <li>
+                        {lang === 'ar'
+                          ? 'تُنشأ قطع الباترون 1:1 مباشرة على اللوحة ويمكنك تعديلها وتصديرها PDF وDXF فوراً.'
+                          : 'Alle 1:1-Schnittteile landen direkt auf deinem 2D-Bogen — sofort editierbar & als PDF/DXF exportierbar.'}
+                      </li>
+                    </ol>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!imageB64 || loading}
+                    onClick={handleAnalyze}
+                    className="w-full py-2.5 px-4 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-92 transition-opacity disabled:opacity-40 cursor-pointer"
+                  >
+                    {t.analyzeBtn}
+                  </button>
+                </div>
+              )}
+
+              {!loading && plan && (
+                <div className="rounded-xl border border-[var(--border)] bg-[var(--background)] p-4 space-y-3.5 text-xs">
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
+                    <div>
+                      <div className="text-sm font-semibold text-[var(--foreground)]">{plan.garmentTitle}</div>
+                      <div className="text-[11px] text-[var(--muted-foreground)] mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+                        <span>
+                          {t.lengthLabel}: <strong className="font-mono text-[var(--foreground)]">{Math.round(plan.lengthCm)} cm</strong>
+                        </span>
+                        <span>
+                          {t.easeLabel}:{' '}
+                          <strong className="font-mono text-[var(--foreground)]" dir="ltr">
+                            +{Math.round(plan.easeBustCm)} / +{Math.round(plan.easeWaistCm)} cm
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {plan.detectedDetails.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-[var(--muted-foreground)]">{t.detailsTitle}</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {plan.detectedDetails.map((d, idx) => (
+                          <span
+                            key={idx}
+                            className="px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-[11px] text-[var(--foreground)]"
+                          >
+                            {d}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-[var(--muted-foreground)]">{t.piecesTitle}</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {pieceSummary.map((name, idx) => (
+                        <div
+                          key={idx}
+                          className="px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-[11px] font-medium text-[var(--foreground)]"
+                        >
+                          {name}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {plan.constructionNotes.length > 0 && (
+                    <div className="space-y-1 pt-2 border-t border-[var(--border)]">
+                      <div className="text-[11px] font-medium text-[var(--muted-foreground)]">{t.notesTitle}</div>
+                      <ul className="space-y-1 text-[11px] text-[var(--muted-foreground)] list-disc list-inside leading-relaxed">
+                        {plan.constructionNotes.map((n, idx) => (
+                          <li key={idx}>{n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <p className="text-[11px] text-[var(--muted-foreground)] leading-relaxed border-t border-[var(--border)] pt-3">
+            {t.disclaimer}
+          </p>
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 py-3.5 border-t border-[var(--border)] bg-[var(--surface-subtle)]/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          {plan ? (
+            <>
+              <button
+                type="button"
+                onClick={handleReset}
+                className="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] cursor-pointer"
+              >
+                {t.reanalyze}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onApplyPlan(plan);
+                  onClose();
+                }}
+                className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-92 transition-opacity cursor-pointer"
+              >
+                {t.applyBtn}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={loading}
+                className="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] cursor-pointer disabled:opacity-40"
+              >
+                {t.close}
+              </button>
+              <button
+                type="button"
+                disabled={!imageB64 || loading}
+                onClick={handleAnalyze}
+                className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-92 transition-opacity disabled:opacity-40 cursor-pointer"
+              >
+                {t.analyzeBtn}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
