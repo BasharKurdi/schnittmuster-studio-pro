@@ -751,6 +751,26 @@ export function buildTailoredPiecesFromPlan(
     }));
   }
 
+  if (Array.isArray(plan.customPieces) && plan.customPieces.length > 0) {
+    for (const cp of plan.customPieces) {
+      if (!Array.isArray(cp.points) || cp.points.length < 3) continue;
+      const qty = Math.max(1, Math.min(8, Math.round(cp.cutQty || 2)));
+      pieces.push(normalizeDraftPiece({
+        id: nextId('trim'),
+        name: cp.name || (ar ? 'شريط تزيين إضافي' : 'Zusatz-Zierstreifen'),
+        pdfName: cp.name || 'Trim Piece',
+        cutLabel: cp.onFold
+          ? (ar ? `${qty}× على طية القماش` : `${qty}× im Stoffbruch`)
+          : `${qty}×`,
+        pdfCutLabel: cp.onFold ? `${qty}x on fold` : `${qty}x`,
+        cutQty: qty,
+        onFold: Boolean(cp.onFold),
+        note: ar ? 'قطعة تزيين / فرو / تفصيل مستخرجة من الصورة.' : 'Aus dem Foto extrahiertes Detail-/Besatzteil.',
+        sewPts: cp.points as [number, number][],
+      }));
+    }
+  }
+
   return layoutPiecesOnSheet(pieces);
 }
 
