@@ -423,24 +423,6 @@ export default function App() {
                 )}
                 <span>{dark ? ui.themeLight : ui.themeDark}</span>
               </button>
-
-              <div className="border-t border-[var(--border)] my-1.5" />
-
-              <div className="px-2 py-1 flex items-center justify-between gap-2">
-                <span className="text-[var(--muted-foreground)] font-medium">{ui.langLabel}</span>
-                <div
-                  className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-xs"
-                  role="group"
-                  aria-label="Language"
-                >
-                  <button id="langAr" type="button" className="px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer">
-                    العربية
-                  </button>
-                  <button id="langDe" type="button" className="px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer">
-                    DE
-                  </button>
-                </div>
-              </div>
             </div>
           </div>
         </div>

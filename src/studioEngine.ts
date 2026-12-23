@@ -1333,10 +1333,6 @@ export function initStudio(): () => void {
         }`;
       }
     });
-
-    const btnAr = document.getElementById('langAr'), btnDe = document.getElementById('langDe');
-    if (btnAr) btnAr.className = `px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${state.lang === 'ar' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}`;
-    if (btnDe) btnDe.className = `px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${state.lang === 'de' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}`;
   }
 
   function renderControls() {
@@ -1727,9 +1723,6 @@ export function initStudio(): () => void {
   const on = (id: string, ev: string, fn: EventListener, opts?: AddEventListenerOptions) => {
     document.getElementById(id)?.addEventListener(ev, fn, { ...opts, signal });
   };
-
-  on('langAr', 'click', () => { state.lang = 'ar'; renderAll(); });
-  on('langDe', 'click', () => { state.lang = 'de'; renderAll(); });
 
   document.querySelectorAll<HTMLElement>('.garment-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
