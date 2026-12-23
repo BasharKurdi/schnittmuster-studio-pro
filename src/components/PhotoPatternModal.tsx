@@ -189,14 +189,14 @@ export function PhotoPatternModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !loading) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label={t.title}
     >
-      <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="bg-[var(--card)] border-0 sm:border border-[var(--border)] rounded-none sm:rounded-2xl shadow-2xl w-full max-w-3xl h-[100dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[var(--border)] flex items-start justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-5 py-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] border-b border-[var(--border)] flex items-start justify-between gap-3 shrink-0">
           <div className="space-y-1 min-w-0">
             <h2 className="text-base font-semibold text-[var(--foreground)] flex items-center gap-2">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--primary)] shrink-0">
@@ -267,7 +267,7 @@ export function PhotoPatternModal({
                     <img
                       src={previewUrl}
                       alt="Uploaded garment"
-                      className="w-full max-h-[300px] object-contain mx-auto block"
+                      className="w-full max-h-[200px] sm:max-h-[280px] object-contain mx-auto block"
                     />
                   </div>
                   <button
@@ -472,7 +472,7 @@ export function PhotoPatternModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-[var(--border)] bg-[var(--surface-subtle)]/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="px-4 sm:px-5 py-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] border-t border-[var(--border)] bg-[var(--surface-subtle)]/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
           {plan ? (
             <>
               <button

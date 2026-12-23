@@ -218,7 +218,7 @@ export function createExportManager(
     if (activeExport.previewSvg) {
       body.innerHTML = `<div class="w-full max-w-5xl bg-white rounded-lg p-4 shadow-2xl">${activeExport.previewSvg}</div>`;
     } else if (activeExport.rawText) {
-      body.innerHTML = `<pre class="w-full max-w-5xl bg-zinc-900 text-zinc-100 p-4 rounded-lg text-xs font-mono overflow-auto max-h-[85vh]">${escHtml(activeExport.rawText)}</pre>`;
+      body.innerHTML = `<pre class="w-full max-w-5xl bg-zinc-900 text-zinc-100 p-4 rounded-lg text-xs font-mono overflow-auto max-h-[85dvh]">${escHtml(activeExport.rawText)}</pre>`;
     }
     ov.classList.remove('hidden');
   }

@@ -736,7 +736,7 @@ export default function App() {
               <div
                 id="seamCheckPanel"
                 dir={lang === 'ar' ? 'rtl' : 'ltr'}
-                className="hidden absolute top-14 end-3 z-25 w-[min(360px,calc(100vw-24px))] max-h-[60vh] overflow-y-auto custom-scroll glass-panel rounded-xl border border-[var(--border)] p-3 text-xs space-y-2"
+                className="hidden absolute top-14 end-3 z-25 w-[min(360px,calc(100vw-24px))] max-h-[60dvh] overflow-y-auto custom-scroll glass-panel rounded-xl border border-[var(--border)] p-3 text-xs space-y-2"
               >
                 <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--border)]">
                   <span id="lblSeamCheckHeader" className="font-semibold text-[var(--foreground)]" />
