@@ -278,7 +278,7 @@ export default async (req: Request) => {
     };
 
     const ai = new GoogleGenAI({});
-    const model = (Netlify.env.get('GEMINI_MODEL') || 'gemini-flash-latest').trim();
+    const model = (Netlify.env.get('GEMINI_MODEL') || 'gemini-3.8-flash').trim();
 
     const systemInstruction =
       `You are a master bespoke tailor and 2D sewing-pattern CAD drafter (Müller & Sohn / Burda standard). ` +
