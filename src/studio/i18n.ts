@@ -1,7 +1,7 @@
 export const I18N: Record<string, any> = {
   ar: {
     dir: 'rtl',
-    appTitle: 'استوديو الباترون برو',
+    appTitle: 'الكردي للخياطة',
     appSubtitle: 'تصميم 1:1 · مخطط قص · بروجكتور وDXF',
     btnProjects: 'المشاريع',
     btnShare: 'مشاركة',

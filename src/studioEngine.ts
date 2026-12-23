@@ -94,7 +94,7 @@ export function initStudio(): () => void {
     checkedSteps: {} as Record<string, boolean>,
     view: { scale: 1, tx: 0, ty: 0, initialized: false },
     calc: { currency: 'EUR', fabricPrice: 14, notions: 6, hours: 3.5, hourly: 25, overhead: 15, margin: 35 },
-    brand: { name: '', tag: '', logoDataUrl: '' },
+    brand: { name: 'الكردي للخياطة', tag: 'تفصيل وباترون 1:1', logoDataUrl: '/icons/logo.jpg' },
     liveBeamer: { open: false, pxPerCm: 37.8, tx: 40, ty: 40, rot: 0, mirror: false, invert: false, color: '#22d3ee', pieceId: 'ALL' },
     cad: {
       tool: 'pan', showGrid: true, snapGrid: true, blankMode: false,

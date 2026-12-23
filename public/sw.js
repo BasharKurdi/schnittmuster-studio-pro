@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pattern-studio-pro-v1';
+const CACHE_NAME = 'pattern-studio-pro-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
