@@ -753,3 +753,57 @@ export function buildTailoredPiecesFromPlan(
 
   return layoutPiecesOnSheet(pieces);
 }
+
+export function buildExtraAccessoryPiecesFromPlan(
+  plan: ExtractedPatternPlan,
+  m: Record<string, number>,
+  lang: 'ar' | 'de' = 'ar',
+): any[] {
+  const ar = lang === 'ar';
+  const waist = m.waist || 76;
+  const pieces: any[] = [];
+  let seq = 1;
+  const nextId = (prefix: string) => `photo_extra_${prefix}_${seq++}`;
+
+  if (Array.isArray(plan.customPieces) && plan.customPieces.length > 0) {
+    for (const cp of plan.customPieces) {
+      if (!Array.isArray(cp.points) || cp.points.length < 3) continue;
+      const qty = Math.max(1, Math.min(8, Math.round(cp.cutQty || 2)));
+      pieces.push(normalizeDraftPiece({
+        id: nextId('custom'),
+        name: cp.name || (ar ? 'قطعة إضافية' : 'Zusatzteil'),
+        pdfName: cp.name || 'Extra Piece',
+        cutLabel: cp.onFold
+          ? (ar ? `${qty}× على طية القماش` : `${qty}× im Stoffbruch`)
+          : `${qty}×`,
+        pdfCutLabel: cp.onFold ? `${qty}x on fold` : `${qty}x`,
+        cutQty: qty,
+        onFold: Boolean(cp.onFold),
+        note: ar ? 'قطعة تفصيلية مستخرجة من الصورة.' : 'Aus dem Foto extrahiertes Detailteil.',
+        sewPts: cp.points as [number, number][],
+      }));
+    }
+  }
+
+  if (plan.hasBelt) {
+    const beltLen = Math.round(Math.min(95, (waist + 55) / 2));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('belt'),
+      name: ar ? 'حزام الخصر' : 'Taillengürtel',
+      pdfName: 'Waist Belt',
+      cutLabel: ar ? '1× على طية القماش' : '1× im Stoffbruch',
+      pdfCutLabel: '1x on fold',
+      cutQty: 1,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 10]],
+      note: ar ? 'حزام ربط للخصر.' : 'Bindegürtel für die Taille.',
+      sewPts: [[0, 0], [beltLen, 0], [beltLen, 10], [0, 10]],
+    }));
+  }
+
+  if (pieces.length === 0) return [];
+  const laid = layoutPiecesOnSheet(pieces);
+  // Shift below the base garment pieces so they never overlap on the 2D canvas
+  return laid.map((p: any) => ({ ...p, y: (p.y || 0) + 125 }));
+}
+

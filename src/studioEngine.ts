@@ -28,7 +28,7 @@ import {
   renderNesting,
 } from './studio/renderers';
 import { createExportManager, isFramedEnv, pdfEscape } from './studio/exports';
-import { buildTailoredPiecesFromPlan, ExtractedPatternPlan } from './studio/photoPattern';
+import { buildExtraAccessoryPiecesFromPlan, buildTailoredPiecesFromPlan, ExtractedPatternPlan } from './studio/photoPattern';
 
 const STORAGE_PROFILES_KEY = 'pattern_studio_profiles_v2';
 const STORAGE_PROJECTS_KEY = 'pattern_studio_projects_v2';
@@ -2705,7 +2705,7 @@ export function initStudio(): () => void {
         state.m.topLength = Math.max(45, Math.min(95, Math.round(plan.lengthCm)));
       }
       state.cad.blankMode = false;
-      state.cad.customPieces = [];
+      state.cad.customPieces = buildExtraAccessoryPiecesFromPlan(plan, state.m, state.lang);
       state.cad.overrides = {};
     }
 

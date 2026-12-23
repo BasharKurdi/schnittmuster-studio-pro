@@ -100,7 +100,7 @@ const PATTERN_RESPONSE_SCHEMA = {
     },
     customPieces: {
       type: 'array',
-      description: 'Only populate when category is "other" (e.g., cape, apron, tote bag, poncho) with 1-4 simple clean closed polygon pieces in cm.',
+      description: 'Populate for category "other" OR whenever ANY garment (dress, top, skirt, etc.) has visible extra detail pieces not in a plain block — such as shoulder tie straps/ribbons (أربطة الكتف), bows (فيونكة), ruffles/flounces (كشكشة), or sashes — with 1-5 clean closed polygon pieces in cm (e.g. a 6x65 cm tie strap rectangle [[0,0],[65,0],[65,6],[0,6]]).',
       items: {
         type: 'object',
         properties: {
