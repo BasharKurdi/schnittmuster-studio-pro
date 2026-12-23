@@ -303,12 +303,11 @@ export default async (req: Request) => {
             data: cleanedB64,
           },
         },
-        promptText,
+        promptText + '\nJSON Schema:\n' + JSON.stringify(PATTERN_RESPONSE_SCHEMA),
       ],
       config: {
         systemInstruction,
         responseMimeType: 'application/json',
-        responseJsonSchema: PATTERN_RESPONSE_SCHEMA,
       },
     });
 
