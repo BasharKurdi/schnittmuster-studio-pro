@@ -277,16 +277,8 @@ export default async (req: Request) => {
       rise: clampNum(rawM.rise, 15, 40, 26),
     };
 
-    const apiKey = (Netlify.env.get('GEMINI_API_KEY') || '').trim();
-    if (!apiKey) {
-      return Response.json(
-        { error: 'مفتاح Gemini API غير مهيأ على الخادم. يرجى إضافة GEMINI_API_KEY في إعدادات Netlify.' },
-        { status: 503 },
-      );
-    }
-
-    const ai = new GoogleGenAI({ apiKey });
-    const model = (Netlify.env.get('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
+    const ai = new GoogleGenAI({});
+    const model = (Netlify.env.get('GEMINI_MODEL') || 'gemini-flash-latest').trim();
 
     const systemInstruction =
       `You are a master bespoke tailor and 2D sewing-pattern CAD drafter (Müller & Sohn / Burda standard). ` +
