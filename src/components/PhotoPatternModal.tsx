@@ -96,9 +96,13 @@ export function PhotoPatternModal({
 }: PhotoPatternModalProps) {
   const t = COPY[lang];
   const fileRef = useRef<HTMLInputElement>(null);
+  const backFileRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [imageB64, setImageB64] = useState<string>('');
   const [mimeType, setMimeType] = useState<string>('image/jpeg');
+  const [backPreviewUrl, setBackPreviewUrl] = useState<string>('');
+  const [backImageB64, setBackImageB64] = useState<string>('');
+  const [backMimeType, setBackMimeType] = useState<string>('image/jpeg');
   const [notes, setNotes] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
@@ -117,7 +121,21 @@ export function PhotoPatternModal({
       setImageB64(prepared.base64);
       setMimeType(prepared.mimeType);
     } catch {
-      setError(lang === 'ar' ? 'تعذر قراءة ملف الصورة.' : 'Die Bilddatei konnte nicht gelesen werden.');
+      setError('تعذر قراءة ملف الصورة.');
+    }
+  };
+
+  const handleBackFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    setError('');
+    setPlan(null);
+    try {
+      const prepared = await compressImageToJpeg(file);
+      setBackPreviewUrl(prepared.dataUrl);
+      setBackImageB64(prepared.base64);
+      setBackMimeType(prepared.mimeType);
+    } catch {
+      setError('تعذر قراءة ملف الصورة الخلفية.');
     }
   };
 
@@ -132,6 +150,7 @@ export function PhotoPatternModal({
         body: JSON.stringify({
           imageBase64: imageB64,
           mimeType,
+          ...(backImageB64 ? { backImageBase64: backImageB64, backMimeType } : {}),
           lang,
           measurements,
           notes: notes.trim(),
@@ -139,19 +158,12 @@ export function PhotoPatternModal({
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok || !data.plan) {
-        setError(
-          data.error ||
-            (lang === 'ar' ? 'تعذر تحليل الصورة حالياً.' : 'Die Bildanalyse konnte nicht abgeschlossen werden.'),
-        );
+        setError(data.error || 'تعذر تحليل الصورة حالياً.');
         return;
       }
       setPlan(data.plan as ExtractedPatternPlan);
     } catch {
-      setError(
-        lang === 'ar'
-          ? 'تعذر الاتصال بالخادم. يرجى المحاولة مرة أخرى.'
-          : 'Verbindung zum Server fehlgeschlagen. Bitte versuche es erneut.',
-      );
+      setError('تعذر الاتصال بالخادم. يرجى المحاولة مرة أخرى.');
     } finally {
       setLoading(false);
     }
@@ -162,8 +174,11 @@ export function PhotoPatternModal({
     setError('');
     setPreviewUrl('');
     setImageB64('');
+    setBackPreviewUrl('');
+    setBackImageB64('');
     setNotes('');
     if (fileRef.current) fileRef.current.value = '';
+    if (backFileRef.current) backFileRef.current.value = '';
   };
 
   const pieceSummary = plan ? summarizeExtractedPieces(plan, lang) : [];
@@ -263,6 +278,51 @@ export function PhotoPatternModal({
                   >
                     {t.changePhoto}
                   </button>
+                </div>
+              )}
+
+              {/* Optional Back-View Photo Upload */}
+              <input
+                ref={backFileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleBackFile(e.target.files?.[0])}
+              />
+              {!backPreviewUrl ? (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => backFileRef.current?.click()}
+                  className="w-full py-2.5 px-3 rounded-xl border border-dashed border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)]/60 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <span>+ إضافة صورة خلفية (اختياري — للسحاب، الظهر، الفتحات)</span>
+                </button>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+                    <span className="font-medium">الصورة الخلفية</span>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setBackPreviewUrl('');
+                        setBackImageB64('');
+                        setPlan(null);
+                        if (backFileRef.current) backFileRef.current.value = '';
+                      }}
+                      className="text-red-500 hover:underline cursor-pointer"
+                    >
+                      إزالة
+                    </button>
+                  </div>
+                  <div className="relative rounded-xl overflow-hidden border border-[var(--border)] bg-[var(--background)]">
+                    <img
+                      src={backPreviewUrl}
+                      alt="Uploaded garment back view"
+                      className="w-full max-h-[160px] object-contain mx-auto block"
+                    />
+                  </div>
                 </div>
               )}
 

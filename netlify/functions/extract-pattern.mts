@@ -277,34 +277,64 @@ export default async (req: Request) => {
       rise: clampNum(rawM.rise, 15, 40, 26),
     };
 
+    const backMimeType = typeof body.backMimeType === 'string' ? body.backMimeType.toLowerCase().trim() : '';
+    const rawBackB64 = typeof body.backImageBase64 === 'string' ? body.backImageBase64.trim() : '';
+    let cleanedBackB64 = '';
+    if (rawBackB64 && ALLOWED_MIMES.has(backMimeType)) {
+      const candidate = rawBackB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+      if (candidate && /^[A-Za-z0-9+/=]+$/.test(candidate) && Math.floor((candidate.length * 3) / 4) <= MAX_IMAGE_BYTES) {
+        cleanedBackB64 = candidate;
+      }
+    }
+
     const ai = new GoogleGenAI({});
     const model = (Netlify.env.get('GEMINI_MODEL') || 'gemini-3.8-flash').trim();
 
     const systemInstruction =
       `You are a master bespoke tailor and 2D sewing-pattern CAD drafter (Müller & Sohn / Burda standard). ` +
-      `Analyze the garment shown in the photo carefully and return ONLY valid JSON matching the requested schema. ` +
-      `Write garmentTitle, detectedDetails, constructionNotes, and any customPieces names in Arabic (العربية). ` +
-      `Be accurate about whether it is a jacket, coat, vest, hoodie, shirt, dress, skirt, pants, tshirt, abaya, or other garment. ` +
-      `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true and accurately identify closure type, lapel/collar style, princess seams, back yoke, chest/hip pockets, flaps, cuffs, hem band, sleeve construction (twoPiece for structured jackets/blazers/coats, setIn for casual jackets/hoodies), and realistic tailoring ease in cm calibrated to the user's measurements. ` +
-      `For standard t-shirts, shirts, dresses, skirts, pants, or abayas with no specialized jacket lapels/princess panels, set useTailoredDraft=false unless special tailored panels are clearly visible.`;
+      `Inspect the ENTIRE garment photo(s) with extreme precision — do NOT miss ANY visible construction detail. ` +
+      (cleanedBackB64
+        ? `You are given TWO photos of the SAME garment: Image 1 is the FRONT view and Image 2 is the BACK view. Combine all front AND back construction details (such as back zipper, back cutout/neckline, back yoke, back slit/vent, back darts, tie-back straps, buttons). `
+        : '') +
+      `Check and report EVERY detail: ` +
+      `1) Closure: visible or invisible zipper (front/back/side -> closure="zipper"), buttons & exact buttonCount & placket (closure="buttons"), open front, or pullover. ` +
+      `2) Neckline & collar: crew, vneck, boat, square, lapel, shirt, stand, hood, shawl. ` +
+      `3) Straps, sleeves & cuffs: shoulder tie straps/ribbons, spaghetti straps, sleeveless, short, threequarter, setIn, twoPiece, cuffs, elastic. ` +
+      `4) Waist & silhouette: belt/sash (hasBelt=true), princess seams, gathers/pleats, tiers/ruffles, slits, hem band, back yoke. ` +
+      `5) Pockets: chest pockets (hasChestPocket), hip/side/patch pockets (hasHipPocket), pocket flaps (hasPocketFlap). ` +
+      `6) customPieces: ALWAYS populate customPieces (up to 5 pieces in cm) for ANY extra visible pattern pieces not in a plain base block — such as shoulder tie straps/ribbons (أربطة الكتف), bows (فيونكة), ruffles/tiers (كشكشة), neck/armhole facings (سجاف الرقبة), zipper facing (سجاف السحاب), or decorative sashes. ` +
+      `Return ONLY valid JSON matching the requested schema. Write garmentTitle, detectedDetails (6 to 8 thorough Arabic bullet points covering every detail), constructionNotes (4 to 6 practical Arabic sewing steps including zipper/buttons/straps/belt installation), and customPieces names in Arabic (العربية). ` +
+      `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true. ` +
+      `For dresses, skirts, pants, shirts, t-shirts, or abayas, set useTailoredDraft=false unless it has structured jacket lapels/princess panels.`;
 
     const promptText =
-      `Analyze this garment photo and extract its complete sewing-pattern construction blueprint.\n` +
+      `Analyze the garment photo${cleanedBackB64 ? 's (Image 1 = FRONT, Image 2 = BACK)' : ''} and extract its complete sewing-pattern construction blueprint without missing any detail.\n` +
       `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
       (userNotes ? `Additional user tailoring note: ${userNotes}\n` : '') +
-      `Return the structured JSON specification.`;
+      `Return the structured JSON specification.\nJSON Schema:\n` +
+      JSON.stringify(PATTERN_RESPONSE_SCHEMA);
+
+    const contents: any[] = [
+      {
+        inlineData: {
+          mimeType,
+          data: cleanedB64,
+        },
+      },
+    ];
+    if (cleanedBackB64) {
+      contents.push({
+        inlineData: {
+          mimeType: backMimeType,
+          data: cleanedBackB64,
+        },
+      });
+    }
+    contents.push(promptText);
 
     const response = await ai.models.generateContent({
       model,
-      contents: [
-        {
-          inlineData: {
-            mimeType,
-            data: cleanedB64,
-          },
-        },
-        promptText + '\nJSON Schema:\n' + JSON.stringify(PATTERN_RESPONSE_SCHEMA),
-      ],
+      contents,
       config: {
         systemInstruction,
         responseMimeType: 'application/json',

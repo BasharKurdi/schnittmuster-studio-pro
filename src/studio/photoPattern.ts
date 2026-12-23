@@ -785,7 +785,9 @@ export function buildExtraAccessoryPiecesFromPlan(
     }
   }
 
-  if (plan.hasBelt) {
+  const existingNames = new Set(pieces.map((p) => String(p.name || '').toLowerCase()));
+
+  if (plan.hasBelt && !Array.from(existingNames).some((n) => n.includes('حزام') || n.includes('belt'))) {
     const beltLen = Math.round(Math.min(95, (waist + 55) / 2));
     pieces.push(normalizeDraftPiece({
       id: nextId('belt'),
@@ -798,6 +800,64 @@ export function buildExtraAccessoryPiecesFromPlan(
       foldEdge: [[0, 0], [0, 10]],
       note: ar ? 'حزام ربط للخصر.' : 'Bindegürtel für die Taille.',
       sewPts: [[0, 0], [beltLen, 0], [beltLen, 10], [0, 10]],
+    }));
+  }
+
+  if (plan.closure === 'zipper' && !Array.from(existingNames).some((n) => n.includes('سحاب') || n.includes('zip'))) {
+    const zipLen = Math.min(55, Math.max(22, Math.round((plan.lengthCm || 64) * 0.45)));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('zipper'),
+      name: ar ? 'سجاف السحاب' : 'Reißverschluss-Beleg',
+      pdfName: 'Zipper Facing',
+      cutLabel: ar ? '2× (مع فازلين)' : '2× (mit Einlage)',
+      pdfCutLabel: '2x (interfaced)',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? `بطانة تثبيت السحاب بطول ${zipLen} سم.` : `Beleg für Reißverschluss (${zipLen} cm).`,
+      sewPts: [[0, 0], [5, 0], [5, zipLen], [0, zipLen]],
+    }));
+  }
+
+  if (plan.closure === 'buttons' && !Array.from(existingNames).some((n) => n.includes('مرد') || n.includes('أزرار'))) {
+    const placketLen = Math.min(90, Math.max(30, Math.round((plan.lengthCm || 64) * 0.85)));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('placket'),
+      name: ar ? `مرد الأزرار (${plan.buttonCount || 5} أزرار)` : 'Knopfleiste',
+      pdfName: 'Button Placket',
+      cutLabel: ar ? '2× (مع فازلين)' : '2× (mit Einlage)',
+      pdfCutLabel: '2x (interfaced)',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'يُقوى بالفازلين ويُطوى لتركيب الأزرار والعراوي.' : 'Mit Einlage verstärken.',
+      sewPts: [[0, 0], [6, 0], [6, placketLen], [0, placketLen]],
+    }));
+  }
+
+  if (plan.hasChestPocket && !Array.from(existingNames).some((n) => n.includes('جيب الصدر'))) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('chest_pocket'),
+      name: ar ? 'جيب الصدر' : 'Brusttasche',
+      pdfName: 'Chest Pocket',
+      cutLabel: '1×',
+      pdfCutLabel: '1x',
+      cutQty: 1,
+      onFold: false,
+      note: ar ? 'جيب صدر خارجي.' : 'Aufgesetzte Brusttasche.',
+      sewPts: [[0, 0], [12, 0], [12, 13.5], [6, 15], [0, 13.5]],
+    }));
+  }
+
+  if (plan.hasHipPocket && !Array.from(existingNames).some((n) => n.includes('جيب'))) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('hip_pocket'),
+      name: ar ? 'جيب جانبي / سفلي' : 'Hüfttasche',
+      pdfName: 'Hip Pocket',
+      cutLabel: '2×',
+      pdfCutLabel: '2x',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'جيب جانبي أو سفلي للقطعة.' : 'Seitentasche / Hüfttasche.',
+      sewPts: [[0, 0], [15, 0], [15, 17], [0, 17]],
     }));
   }
 
