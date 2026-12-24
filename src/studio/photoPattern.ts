@@ -798,14 +798,25 @@ export function buildTailoredPiecesFromPlan(
   return layoutPiecesOnSheet(pieces);
 }
 
+export interface BaseSeamMetrics {
+  neckHalfCm?: number;
+  armholeCm?: number;
+  waistHalfCm?: number;
+  hipHalfCm?: number;
+}
+
 export function buildExtraAccessoryPiecesFromPlan(
   plan: ExtractedPatternPlan,
   m: Record<string, number>,
   lang: 'ar' | 'de' = 'ar',
   startY?: number,
+  seamMetrics?: BaseSeamMetrics,
 ): any[] {
   const ar = lang === 'ar';
-  const waist = m.waist || 76;
+  const waist = seamMetrics?.waistHalfCm ? seamMetrics.waistHalfCm * 2 : (m.waist || 76);
+  const hipHalf = seamMetrics?.hipHalfCm || (m.hip || 100) / 2;
+  const neckHalf = seamMetrics?.neckHalfCm || Math.max(17, (m.bust || 94) * 0.21);
+  const armhole = seamMetrics?.armholeCm || Math.max(38, (m.bust || 94) * 0.46);
   const pieces: any[] = [];
   let seq = 1;
   const nextId = (prefix: string) => `photo_extra_${prefix}_${seq++}`;
@@ -833,7 +844,7 @@ export function buildExtraAccessoryPiecesFromPlan(
   const existingNames = new Set(pieces.map((p) => String(p.name || '').toLowerCase()));
 
   if (plan.hasBelt && !Array.from(existingNames).some((n) => n.includes('حزام') || n.includes('belt'))) {
-    const beltLen = Math.round(Math.min(95, (waist + 55) / 2));
+    const beltLen = Math.round(Math.min(105, (waist + 55) / 2));
     pieces.push(normalizeDraftPiece({
       id: nextId('belt'),
       name: ar ? 'حزام الخصر' : 'Taillengürtel',
@@ -843,7 +854,7 @@ export function buildExtraAccessoryPiecesFromPlan(
       cutQty: 1,
       onFold: true,
       foldEdge: [[0, 0], [0, 10]],
-      note: ar ? 'حزام ربط للخصر.' : 'Bindegürtel für die Taille.',
+      note: ar ? `حزام ربط للخصر (مُعاير لمحيط ${Math.round(waist)} سم).` : 'Bindegürtel für die Taille.',
       sewPts: [[0, 0], [beltLen, 0], [beltLen, 10], [0, 10]],
     }));
   }
@@ -893,6 +904,17 @@ export function buildExtraAccessoryPiecesFromPlan(
   }
 
   if (plan.collarType === 'hood' && !Array.from(existingNames).some((n) => n.includes('قبعة') || n.includes('hood'))) {
+    const nkScale = Math.max(0.78, Math.min(1.42, neckHalf / 22));
+    const hoodPts: Pt[] = [
+      [0, 35],
+      [0, 4],
+      [6, 0],
+      [20, 0],
+      [27, 6],
+      [28, 22],
+      [23, 33],
+      [12, 36],
+    ].map(([x, y]) => [+(x * nkScale).toFixed(2), +(y * Math.min(1.2, 0.85 + nkScale * 0.15)).toFixed(2)]);
     pieces.push(normalizeDraftPiece({
       id: nextId('hood'),
       name: ar ? 'القبعة (قطعتان)' : 'Kapuze (2-teilig)',
@@ -901,17 +923,8 @@ export function buildExtraAccessoryPiecesFromPlan(
       pdfCutLabel: '2x mirrored (+ 2x lining)',
       cutQty: 2,
       onFold: false,
-      note: ar ? 'خِط القوس الخلفي للقطعتين معاً ثم ركّب القبعة على فتحة الرقبة.' : 'Hintere Rundung schließen und in den Halsausschnitt einsetzen.',
-      sewPts: [
-        [0, 35],
-        [0, 4],
-        [6, 0],
-        [20, 0],
-        [27, 6],
-        [28, 22],
-        [23, 33],
-        [12, 36],
-      ],
+      note: ar ? `مُعايرة لفتحة الرقبة (${neckHalf.toFixed(1)} سم نصف محيط).` : 'Auf Halsausschnitt kalibriert.',
+      sewPts: hoodPts,
     }));
   }
 
@@ -939,7 +952,9 @@ export function buildExtraAccessoryPiecesFromPlan(
 
   if (plan.sleeveStyleDetail && plan.sleeveStyleDetail !== 'standard' && plan.sleeveType !== 'sleeveless') {
     const slLen = plan.sleeveType === 'short' ? 28 : (plan.sleeveType === 'threequarter' ? 44 : (m.sleeveLength || 60));
+    const armScale = Math.max(0.8, Math.min(1.4, armhole / 44));
     if (plan.sleeveStyleDetail === 'puff') {
+      const wScale = armScale * 1.08;
       pieces.push(normalizeDraftPiece({
         id: nextId('puff_sleeve'),
         name: ar ? 'كم منفوخ (باف)' : 'Puffärmel',
@@ -948,11 +963,11 @@ export function buildExtraAccessoryPiecesFromPlan(
         pdfCutLabel: '2x mirrored (gather cap & hem)',
         cutQty: 2,
         onFold: false,
-        note: ar ? 'زمّ رأس الكم وأسفله للحصول على نفخة متناسقة.' : 'Armkugel und Saum einkräuseln.',
+        note: ar ? `مُعاير لحردة الإبط (${armhole.toFixed(1)} سم) مع زيادة التزميم.` : 'Auf Armloch kalibriert.',
         sewPts: [
           [0, 18], [5, 8], [15, 1], [24, 0], [33, 1], [43, 8], [48, 18],
           [44, slLen], [24, slLen + 2], [4, slLen],
-        ],
+        ].map(([x, y]) => [+(x * wScale).toFixed(2), y]),
       }));
     } else if (plan.sleeveStyleDetail === 'bell') {
       pieces.push(normalizeDraftPiece({
@@ -963,11 +978,11 @@ export function buildExtraAccessoryPiecesFromPlan(
         pdfCutLabel: '2x mirrored',
         cutQty: 2,
         onFold: false,
-        note: ar ? 'كم متسع نحو المعصم بشكل جرس.' : 'Zum Saum weit ausgestellter Glockenärmel.',
+        note: ar ? `مُعاير لحردة الإبط (${armhole.toFixed(1)} سم).` : 'Auf Armloch kalibriert.',
         sewPts: [
           [6, 15], [11, 5], [19, 0], [27, 5], [32, 15],
           [38, slLen], [19, slLen + 2], [0, slLen],
-        ],
+        ].map(([x, y]) => [+(x * armScale).toFixed(2), y]),
       }));
     } else if (plan.sleeveStyleDetail === 'flutter') {
       pieces.push(normalizeDraftPiece({
@@ -978,11 +993,11 @@ export function buildExtraAccessoryPiecesFromPlan(
         pdfCutLabel: '2x mirrored',
         cutQty: 2,
         onFold: false,
-        note: ar ? 'كم فراشة منسدل وخفيف يُركب في أعلى حردة الإبط.' : 'Fließender Flügelärmel.',
+        note: ar ? `مُعاير لحردة الإبط (${armhole.toFixed(1)} سم).` : 'Auf Armloch kalibriert.',
         sewPts: [
           [0, 12], [8, 4], [20, 0], [32, 4], [40, 12],
           [34, 22], [20, 25], [6, 22],
-        ],
+        ].map(([x, y]) => [+(x * armScale).toFixed(2), y]),
       }));
     }
   }
@@ -991,7 +1006,7 @@ export function buildExtraAccessoryPiecesFromPlan(
     const tiers = Math.min(4, Math.round(plan.skirtTiers));
     const tierH = Math.max(14, Math.round(((m.skirtLength || 60) / tiers)));
     for (let ti = 2; ti <= tiers; ti++) {
-      const tierW = Math.round(Math.min(115, ((m.hip || 100) / 2) * (1 + (ti - 1) * 0.35)));
+      const tierW = Math.round(Math.min(118, hipHalf * (1 + (ti - 1) * 0.36)));
       pieces.push(normalizeDraftPiece({
         id: nextId(`tier_${ti}`),
         name: ar ? `طبقة كشكشة التنورة ${ti}` : `Stufenrock-Volant ${ti}`,
