@@ -1195,7 +1195,14 @@ export default function App() {
                   <button
                     id="inspClose"
                     type="button"
-                    className="w-6 h-6 rounded-md flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] cursor-pointer"
+                    onClick={() => {
+                      const box = document.getElementById('pieceInspector');
+                      if (box) {
+                        box.classList.add('hidden');
+                        box.style.display = 'none';
+                      }
+                    }}
+                    className="w-7 h-7 rounded-lg flex items-center justify-center bg-rose-500/15 text-rose-600 hover:bg-rose-500/25 border border-rose-500/30 cursor-pointer font-bold"
                     aria-label={ui.close}
                   >
                     ✕

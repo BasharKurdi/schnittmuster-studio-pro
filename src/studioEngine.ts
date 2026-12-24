@@ -779,6 +779,7 @@ export function initStudio(): () => void {
     toggleEl('cadCircleControls', tool !== 'circle');
     toggleEl('cadButtonControls', tool !== 'buttons');
     toggleEl('cadNoteControls', tool !== 'note');
+    if (tool !== 'pan') toggleEl('pieceInspector', true);
     const vpEl = document.getElementById('viewport');
     if (vpEl) vpEl.style.cursor = tool === 'pan' ? 'grab' : tool === 'move' ? 'move' : 'crosshair';
     const blankBtn = document.getElementById('btnBlankCanvas');
@@ -1699,6 +1700,7 @@ export function initStudio(): () => void {
     const p = currentLayout?.pieces.find((x: any) => x.id === state.selectedPieceId);
     if (!p) {
       box.classList.add('hidden');
+      box.style.display = 'none';
       badge.classList.add('hidden');
       badge.classList.remove('sm:inline-flex');
       badge.textContent = '';
@@ -1716,6 +1718,9 @@ export function initStudio(): () => void {
       quickBar.classList.remove('hidden');
       quickBar.classList.add('flex');
     }
+    const hideInspectorBox = state.cad.tool !== 'pan' || window.innerWidth < 1024;
+    box.classList.toggle('hidden', hideInspectorBox);
+    box.style.display = hideInspectorBox ? 'none' : '';
     const nameInp = document.getElementById('inspNameInput') as HTMLInputElement | null;
     if (nameInp && document.activeElement !== nameInp) nameInp.value = p.name;
     const cutEl = document.getElementById('inspCut');
