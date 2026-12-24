@@ -2745,6 +2745,23 @@ export function initStudio(): () => void {
       state.opts.dressSkirt = plan.skirtStyle;
     }
     if (plan.pantsFit) state.opts.pantsFit = plan.pantsFit;
+    const ps = (plan as any).pantsStyle;
+    if (ps === 'palazzo' || ps === 'culotte') {
+      state.opts.pantsFit = 'wide';
+      if (ps === 'culotte') state.m.inseam = Math.max(42, Math.round((state.m.inseam || 78) * 0.7));
+    } else if (ps === 'jogger') {
+      state.opts.pantsFit = 'slim';
+    }
+    const as = (plan as any).abayaStyle;
+    if (as === 'bisht') {
+      state.opts.abayaSleeve = 'butterfly';
+      state.opts.abayaFront = 'open';
+    } else if (as === 'cloche') {
+      state.opts.abayaSleeve = 'classicSleeve';
+    } else if (as === 'kaftan') {
+      state.opts.abayaSleeve = 'kimono';
+      state.opts.abayaFront = 'closed';
+    }
     state.opts.dressSleeve = plan.sleeveType === 'sleeveless' ? 'sleeveless' : (plan.sleeveType === 'short' ? 'short' : 'long');
 
     if (plan.useTailoredDraft) {

@@ -1118,6 +1118,129 @@ export function buildExtraAccessoryPiecesFromPlan(
     }));
   }
 
+  if ((plan as any).pantsStyle === 'cargo') {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('cargo_pocket'),
+      name: ar ? 'جيب كارجو جانبي' : 'Cargo-Tasche',
+      pdfName: 'Cargo Bellows Pocket',
+      cutLabel: '2×',
+      pdfCutLabel: '2x',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'جيب كارجو جانبي واسع على الفخذ.' : 'Aufgesetzte Cargo-Beintasche.',
+      sewPts: [[0, 0], [18, 0], [18, 21], [0, 21]],
+    }));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('cargo_flap'),
+      name: ar ? 'غطاء جيب كارجو' : 'Cargo-Taschenklappe',
+      pdfName: 'Cargo Pocket Flap',
+      cutLabel: '4×',
+      pdfCutLabel: '4x',
+      cutQty: 4,
+      onFold: false,
+      note: ar ? 'غطاء علوي لجيب الكارجو.' : 'Klappe für Cargo-Tasche.',
+      sewPts: [[0, 0], [18.5, 0], [18.5, 6.5], [9.25, 8], [0, 6.5]],
+    }));
+  }
+
+  if ((plan as any).pantsStyle === 'jogger') {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('jogger_cuff'),
+      name: ar ? 'أسورة كاحل مطاطية' : 'Jogger-Beinbündchen',
+      pdfName: 'Jogger Ankle Cuff',
+      cutLabel: ar ? '2× (قماش ريب مطاطي)' : '2× (Bündchenware)',
+      pdfCutLabel: '2x (rib knit)',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'أسورة سفلية للبنطال الرياضي/الجوجر.' : 'Elastisches Beinbündchen.',
+      sewPts: [[0, 0], [24, 0], [24, 12], [0, 12]],
+    }));
+  }
+
+  if (plan.sleeveStyleDetail === 'raglan' && plan.sleeveType !== 'sleeveless') {
+    const slLen = plan.sleeveType === 'short' ? 32 : (m.sleeveLength || 60) + 12;
+    pieces.push(normalizeDraftPiece({
+      id: nextId('raglan_sleeve'),
+      name: ar ? 'كم راجلان' : 'Raglanärmel',
+      pdfName: 'Raglan Sleeve',
+      cutLabel: ar ? '2× متقابلان' : '2× gegengleich',
+      pdfCutLabel: '2x mirrored',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'كم راجلان متصل بخط الرقبة المائل.' : 'Raglanärmel bis zum Halsausschnitt.',
+      sewPts: [[14, 0], [24, 0], [36, 16], [38, 26], [32, slLen], [6, slLen], [0, 26], [2, 16]],
+    }));
+  } else if ((plan.sleeveStyleDetail as string) === 'batwing' && plan.sleeveType !== 'sleeveless') {
+    const slLen = Math.min(62, (m.sleeveLength || 58));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('batwing_sleeve'),
+      name: ar ? 'كم فراشة واسع (باتوينغ)' : 'Fledermausärmel',
+      pdfName: 'Batwing Sleeve',
+      cutLabel: ar ? '2× متقابلان' : '2× gegengleich',
+      pdfCutLabel: '2x mirrored',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'كم واسع جداً ومنسدل تحت الإبط.' : 'Weit geschnittener Fledermausärmel.',
+      sewPts: [[0, 4], [22, 0], [44, 4], [48, 28], [34, slLen], [10, slLen], [-4, 28]],
+    }));
+  }
+
+  if ((plan as any).hasBowTie) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('bow_tie'),
+      name: ar ? 'رباط فيونكة للرقبة' : 'Schluppenband',
+      pdfName: 'Neck Bow-Tie Sash',
+      cutLabel: ar ? '1× على طية القماش' : '1× im Stoffbruch',
+      pdfCutLabel: '1x on fold',
+      cutQty: 1,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 12]],
+      note: ar ? 'شريط فيونكة للبلوزة أو الفستان.' : 'Langes Bindeband für Schluppenbluse.',
+      sewPts: [[0, 0], [72, 0], [76, 6], [72, 12], [0, 12]],
+    }));
+  }
+
+  if ((plan as any).hasRuffleCollar) {
+    const rufW = Math.round(Math.min(76, neckHalf * 2.1));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('ruffle_collar'),
+      name: ar ? 'كشكش الرقبة' : 'Rüschenkragen',
+      pdfName: 'Gathered Ruffle Collar',
+      cutLabel: ar ? '1× على طية القماش (تزميم)' : '1× im Bruch (einkräuseln)',
+      pdfCutLabel: '1x on fold (gather)',
+      cutQty: 1,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 8]],
+      note: ar ? 'شريط كشكش يُزمّ ويُركب حول الرقبة.' : 'Gekräuselte Halsrüsche.',
+      sewPts: [[0, 0], [rufW, 0], [rufW, 8], [0, 8]],
+    }));
+  }
+
+  if ((plan as any).jacketStyle === 'trench') {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('trench_epaulette'),
+      name: ar ? 'شريط كتف ترنش كوت' : 'Schulterriegel (Trenchcoat)',
+      pdfName: 'Trench Epaulette',
+      cutLabel: '4×',
+      pdfCutLabel: '4x',
+      cutQty: 4,
+      onFold: false,
+      note: ar ? 'أشرطة أكتاف الترنش كوت مع زر.' : 'Schulterriegel für Trenchcoat.',
+      sewPts: [[0, 0], [14, 0], [16, 2.5], [14, 5], [0, 5]],
+    }));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('trench_storm_flap'),
+      name: ar ? 'غطاء صدر ترنش كوت' : 'Sturmklappe (Trenchcoat)',
+      pdfName: 'Trench Storm Flap',
+      cutLabel: '2×',
+      pdfCutLabel: '2x',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'غطاء علوي أمامي للترنش كوت.' : 'Vordere Sturmklappe.',
+      sewPts: [[0, 0], [18, 0], [22, 16], [10, 22], [0, 18]],
+    }));
+  }
+
   if (pieces.length === 0) return [];
   const laid = layoutPiecesOnSheet(pieces);
   const offsetY = typeof startY === 'number' && Number.isFinite(startY) ? Math.max(0, startY - 18) : 125;

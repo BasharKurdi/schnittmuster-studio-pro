@@ -331,9 +331,15 @@ async function createApp() {
 
       const systemInstruction =
         `You are a master bespoke tailor and 2D sewing-pattern CAD drafter (Müller & Sohn / Burda standard). ` +
-        `Inspect the ENTIRE garment photo(s) with extreme precision — including dark fabrics, lace/sheer yokes, seams, darts, pleats, hoods, stand/peter_pan collars, trims, trains, and closures. ` +
+        `Inspect the ENTIRE garment photo(s) with extreme precision — including dark fabrics, lace/sheer yokes, seams, darts, pleats, hoods, stand/peter_pan/ruffle collars, trims, trains, pockets, and closures. ` +
         (photoDesc ? `${photoDesc} ` : '') +
-        `Return ONLY valid JSON matching the schema, including neckline (crew/vneck/boat/square/sweetheart/off_shoulder/halter/one_shoulder/cowl), necklineDepthCm, backNeckDepthCm, collarType (none/lapel/shirt/stand/hood/shawl/peter_pan), waistPosition (empire/high/natural/low), gatherRatio (1.0-2.4), slitLengthCm (0-55), backTrainCm (0-85 cm for evening/bridal train), hasUpperYoke (true if sheer/lace upper yoke), hasPeplum (true if waist peplum flounce), skirtStyle (aline/pencil/flared/straight/mermaid/circle), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter/batwing), skirtTiers (1-4), lengthCm (mini ~85, knee ~100, midi ~118, floor ~145), and customPieces (up to 8 pieces in cm for fur/shearling trim strips, shoulder straps, bows, ruffles, facings). ` +
+        `Return ONLY valid JSON matching the schema, including: ` +
+        `neckline (crew/vneck/boat/square/sweetheart/off_shoulder/halter/one_shoulder/cowl), necklineDepthCm, backNeckDepthCm, ` +
+        `collarType (none/lapel/shirt/stand/hood/shawl/peter_pan), hasBowTie (true if pussy-bow/neck tie), hasRuffleCollar (true if gathered neck ruffle), ` +
+        `waistPosition (empire/high/natural/low), gatherRatio (1.0-2.4), slitLengthCm (0-55), backTrainCm (0-85), hasUpperYoke, hasPeplum, ` +
+        `skirtStyle (aline/pencil/flared/straight/mermaid/circle), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter/batwing), skirtTiers (1-4), ` +
+        `pantsStyle (standard/palazzo/culotte/cargo/pleated_pants/jogger), abayaStyle (standard/bisht/cloche/kaftan), jacketStyle (standard/trench/bomber/blazer/cape), ` +
+        `lengthCm (mini ~85, knee ~100, midi ~118, floor ~145), and customPieces (up to 8 pieces in cm for fur/shearling trim strips, shoulder straps, bows, ruffles, facings). ` +
         `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية). ` +
         `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.`;
 
@@ -364,7 +370,7 @@ async function createApp() {
       try {
         const auditContents: any[] = contents.slice(0, -1);
         auditContents.push(
-          `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood vs stand/peter_pan collar, sweetheart/off_shoulder/halter/cowl neckline, mermaid/circle skirtStyle, hasUpperYoke, hasPeplum, backTrainCm, zipper/buttons, necklineDepthCm, waistPosition, gatherRatio, bodiceStyle, sleeveStyleDetail, skirtTiers, belt, pockets, straps, fur/trim strips in customPieces). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
+          `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood vs stand/peter_pan/ruffle collar, sweetheart/off_shoulder/halter/cowl neckline, mermaid/circle skirtStyle, pantsStyle palazzo/culotte/cargo/pleated_pants/jogger, abayaStyle bisht/cloche/kaftan, jacketStyle trench/bomber/blazer/cape, hasUpperYoke, hasPeplum, hasBowTie, hasRuffleCollar, backTrainCm, zipper/buttons, sleeveStyleDetail, skirtTiers, belt, pockets, straps, fur/trim strips in customPieces). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
         );
         const auditRes = await ai.models.generateContent({
           model,
@@ -382,6 +388,9 @@ async function createApp() {
         neckline: ['crew', 'vneck', 'boat', 'square', 'sweetheart', 'off_shoulder', 'halter', 'one_shoulder', 'cowl'].includes(parsed?.neckline) ? parsed.neckline : 'crew',
         collarType: ['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl', 'peter_pan'].includes(parsed?.collarType) ? parsed.collarType : 'none',
         skirtStyle: ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle'].includes(parsed?.skirtStyle) ? parsed.skirtStyle : 'aline',
+        pantsStyle: ['standard', 'palazzo', 'culotte', 'cargo', 'pleated_pants', 'jogger'].includes(parsed?.pantsStyle) ? parsed.pantsStyle : 'standard',
+        abayaStyle: ['standard', 'bisht', 'cloche', 'kaftan'].includes(parsed?.abayaStyle) ? parsed.abayaStyle : 'standard',
+        jacketStyle: ['standard', 'trench', 'bomber', 'blazer', 'cape'].includes(parsed?.jacketStyle) ? parsed.jacketStyle : 'standard',
         necklineDepthCm: clampNum(parsed?.necklineDepthCm, 4, 32, parsed?.neckline === 'vneck' ? 18 : parsed?.neckline === 'sweetheart' ? 16 : parsed?.neckline === 'square' ? 12 : 8.5),
         backNeckDepthCm: clampNum(parsed?.backNeckDepthCm, 2, 30, 2.8),
         waistPosition: ['empire', 'high', 'natural', 'low'].includes(parsed?.waistPosition) ? parsed.waistPosition : 'natural',
@@ -390,6 +399,8 @@ async function createApp() {
         backTrainCm: clampNum(parsed?.backTrainCm, 0, 85, 0),
         hasUpperYoke: Boolean(parsed?.hasUpperYoke),
         hasPeplum: Boolean(parsed?.hasPeplum),
+        hasBowTie: Boolean(parsed?.hasBowTie),
+        hasRuffleCollar: Boolean(parsed?.hasRuffleCollar),
         bodiceStyle: ['standard', 'wrap', 'corset', 'draped'].includes(parsed?.bodiceStyle) ? parsed.bodiceStyle : 'standard',
         sleeveStyleDetail: ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing'].includes(parsed?.sleeveStyleDetail) ? parsed.sleeveStyleDetail : 'standard',
         skirtTiers: Math.round(clampNum(parsed?.skirtTiers, 1, 4, 1)),
