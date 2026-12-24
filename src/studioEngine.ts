@@ -2706,6 +2706,7 @@ export function initStudio(): () => void {
       slitLengthCm: plan.slitLengthCm,
       backTrainCm: plan.backTrainCm,
       hasUpperYoke: plan.hasUpperYoke,
+      skirtStyle: plan.skirtStyle,
       bodiceStyle: plan.bodiceStyle,
       sleeveStyleDetail: plan.sleeveStyleDetail,
       skirtTiers: plan.skirtTiers,

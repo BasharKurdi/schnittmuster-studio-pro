@@ -1057,6 +1057,67 @@ export function buildExtraAccessoryPiecesFromPlan(
     }));
   }
 
+  if ((plan as any).hasPeplum && !Array.from(existingNames).some((n) => n.includes('بيبلوم') || n.includes('peplum'))) {
+    const pepW = Math.round(Math.min(76, (waist / 2) * 1.6));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('peplum'),
+      name: ar ? 'بيبلوم الخصر (كشكش)' : 'Taillen-Peplum',
+      pdfName: 'Waist Peplum Flounce',
+      cutLabel: ar ? '2× على طية القماش' : '2× im Stoffbruch',
+      pdfCutLabel: '2x on fold',
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 20]],
+      note: ar ? 'كشكش خصر بيبلوم يُخاط على خط الخصر.' : 'Ausgestelltes Taillen-Schößchen.',
+      sewPts: [[0, 2], [pepW * 0.5, 0], [pepW, 2], [pepW + 6, 20], [pepW * 0.5, 22], [0, 20]],
+    }));
+  }
+
+  if ((plan.neckline as string) === 'off_shoulder') {
+    const carmenW = Math.round(Math.min(76, ((m.bust || 94) + 28) / 2));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('carmen_ruffle'),
+      name: ar ? 'كشكش الأكتاف (كارمن)' : 'Carmen-Volant (Schulterfrei)',
+      pdfName: 'Off-Shoulder Carmen Ruffle',
+      cutLabel: ar ? '2× على طية القماش (+ مطاط)' : '2× im Bruch (+ Gummi)',
+      pdfCutLabel: '2x on fold (+ elastic)',
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 16]],
+      note: ar ? 'كشكش كتف مكشوف مع مجرى مطاط علوي.' : 'Schulterfreier Volant mit Gummizug.',
+      sewPts: [[0, 0], [carmenW, 0], [carmenW, 16], [0, 16]],
+    }));
+  }
+
+  if ((plan.neckline as string) === 'halter') {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('halter_tie'),
+      name: ar ? 'رباط الرقبة (هالتر)' : 'Neckholder-Band',
+      pdfName: 'Halter Neck Tie',
+      cutLabel: ar ? '2×' : '2×',
+      pdfCutLabel: '2x',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'رباط خلف الرقبة لقصة الهالتر.' : 'Bindeband für Neckholder-Ausschnitt.',
+      sewPts: [[0, 0], [52, 0], [52, 6], [0, 6]],
+    }));
+  }
+
+  if ((plan.collarType as string) === 'peter_pan') {
+    const colW = Math.round(Math.max(16, neckHalf * 0.95));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('peter_pan'),
+      name: ar ? 'ياقة بيتر بان (دائرية)' : 'Peter-Pan-Kragen',
+      pdfName: 'Peter Pan Collar',
+      cutLabel: ar ? '4× (2× قماش + 2× بطانة)' : '4× (2× Stoff + 2× Futter)',
+      pdfCutLabel: '4x (2x main + 2x lining)',
+      cutQty: 4,
+      onFold: false,
+      note: ar ? 'ياقة دائرية مسطحة تُركب حول فتحة الرقبة.' : 'Abgerundeter Flachkragen.',
+      sewPts: [[0, 4], [colW * 0.4, 1], [colW, 0], [colW + 2, 7], [colW * 0.6, 10], [2, 10], [0, 7]],
+    }));
+  }
+
   if (pieces.length === 0) return [];
   const laid = layoutPiecesOnSheet(pieces);
   const offsetY = typeof startY === 'number' && Number.isFinite(startY) ? Math.max(0, startY - 18) : 125;

@@ -795,31 +795,80 @@ export function generateDress(state: any) {
 
   function makeSkirt(isFront: boolean) {
     const trainExtra = !isFront && pg?.backTrainCm && pg.backTrainCm > 2 ? Math.min(85, pg.backTrainCm) : 0;
+    const isMermaid = pg?.skirtStyle === 'mermaid';
+    const isCircle = pg?.skirtStyle === 'circle';
     const wNoDart = (m.waist + easeWaist) / 4 + pleatExtra + gatherExtraW;
     const onFold = isFront ? !hasPlacket : false;
+
+    if (isCircle) {
+      const rInner = Math.max(10, ((m.waist + easeWaist) / 4) / (Math.PI / 2));
+      const rOuter = rInner + skirtLen + trainExtra * 0.5;
+      const arcInner: Pt[] = [];
+      const arcOuter: Pt[] = [];
+      for (let i = 0; i <= 14; i++) {
+        const a = (i / 14) * (Math.PI / 2);
+        arcInner.push([Math.sin(a) * rInner, Math.cos(a) * rInner]);
+      }
+      for (let i = 14; i >= 0; i--) {
+        const a = (i / 14) * (Math.PI / 2);
+        arcOuter.push([Math.sin(a) * rOuter, Math.cos(a) * rOuter]);
+      }
+      return buildPiece(state, {
+        id: isFront ? 'dress_skirt_front' : 'dress_skirt_back',
+        name: isFront ? 'أمام التنورة (كلوش دائري)' : 'خلف التنورة (كلوش دائري)',
+        pdfName: isFront ? 'Circle Skirt Front' : 'Circle Skirt Back',
+        cutLabel: onFold ? t.cutLabels.fold1 : t.cutLabels.pair2,
+        pdfCutLabel: onFold ? '1x on fold' : '2x mirrored',
+        cutQty: onFold ? 1 : 2,
+        onFold,
+        note: 'تنورة كلوش دائرية كاملة بخصر دائري.',
+        segments: [
+          { type: 'seam', pts: arcInner },
+          { type: 'seam', pts: [arcInner[arcInner.length - 1], arcOuter[0]] },
+          { type: 'hem', pts: arcOuter },
+          { type: onFold ? 'fold' : 'seam', pts: [arcOuter[arcOuter.length - 1], arcInner[0]] },
+        ],
+        grainline: [[rInner * 0.5 + 8, rInner + 4], [rInner * 0.5 + 8, rOuter - 8]],
+        foldEdge: onFold ? [[0, rInner + 2], [0, rOuter - 2]] : null,
+        darts: [],
+        notches: [],
+        dims: [{ a: [2, rInner], b: [2, rOuter], label: `${skirtLen.toFixed(0)} cm` }],
+      });
+    }
+
     const pWC: Pt = [0, 1.0], pWS: Pt = [wNoDart, 0], pHS: Pt = [hipQ + pleatExtra * 0.5 + gatherExtraW, hipDepth];
-    const pHemS: Pt = [hemQ, skirtLen - (flare > 4 ? 1.2 : 0)], pHemC: Pt = [0, skirtLen + trainExtra];
+    const hemFinal = isMermaid ? hipQ + 26 : hemQ;
+    const pHemS: Pt = [hemFinal, skirtLen - (flare > 4 || isMermaid ? 1.4 : 0)], pHemC: Pt = [0, skirtLen + trainExtra];
     const waistPts = sampleQuad(pWC, [wNoDart * 0.55, 1.0], pWS, 12);
     const sideUpper = sampleQuad(pWS, [hipQ + pleatExtra * 0.5 + gatherExtraW, hipDepth * 0.45], pHS, 10);
-    const hemPts = sampleQuad(pHemS, [hemQ * 0.45, skirtLen + trainExtra * 0.65], pHemC, 14);
+    const sideLower: Pt[] = isMermaid
+      ? sampleCubic(
+          pHS,
+          [hipQ * 0.86, skirtLen * 0.54],
+          [hipQ * 0.92, skirtLen * 0.68],
+          pHemS,
+          16,
+        )
+      : [pHS, pHemS];
+    const hemPts = sampleQuad(pHemS, [hemFinal * 0.45, skirtLen + trainExtra * 0.65], pHemC, 14);
     const notches: any[] = [{ p: pHS, dir: [-1, 0], label: t.notches.hip }];
     if (hasSlit && !isFront) notches.push({ p: [0, skirtLen - slitLen], dir: [1, 0], label: t.notches.slit });
 
     return buildPiece(state, {
       id: isFront ? 'dress_skirt_front' : 'dress_skirt_back',
-      name: isFront ? t.pieceNames.skirtFront : t.pieceNames.skirtBack,
+      name: isMermaid ? (isFront ? 'أمام التنورة (سمكة)' : 'خلف التنورة (سمكة)') : (isFront ? t.pieceNames.skirtFront : t.pieceNames.skirtBack),
       pdfName: isFront ? 'Dress Skirt Front' : 'Dress Skirt Back',
       cutLabel: onFold ? t.cutLabels.fold1 : t.cutLabels.pair2,
       pdfCutLabel: onFold ? '1x on fold' : '2x mirrored',
       cutQty: onFold ? 1 : 2,
       onFold,
-      note: gatherMult > 1.05
-        ? `زمّ خط الخصر بنسبة ×${gatherMult.toFixed(1)} قبل التجميع مع الصدر.`
-        : 'تُجمع مع خط خصر الصدر وتُطابق علامات الورك.',
+      note: isMermaid
+        ? 'قصة سمكة (ميرميد) ضيقة عند الركبة وواسعة في الأسفل.'
+        : (gatherMult > 1.05 ? `زمّ خط الخصر بنسبة ×${gatherMult.toFixed(1)} قبل التجميع مع الصدر.` : 'تُجمع مع خط خصر الصدر وتُطابق علامات الورك.'),
       segments: [
         { type: 'seam', pts: waistPts },
         { type: 'seam', pts: sideUpper },
-        { type: 'seam', pts: [pHS, pHemS] },
+        { type: 'seam', pts: sideLower },
         { type: 'hem', pts: hemPts },
         { type: onFold ? 'fold' : 'seam', pts: [pHemC, pWC] },
       ],
