@@ -403,18 +403,39 @@ async function createApp() {
       const cleanJsonText = (raw: string) =>
         raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
 
-      // Step A: Fast garment-group classification so Step B only sees relevant shapes (not all 600 at once)
+      const safeParseJson = (raw: string): any | null => {
+        const cleaned = cleanJsonText(raw);
+        if (!cleaned) return null;
+        try {
+          return JSON.parse(cleaned);
+        } catch {
+          const first = cleaned.indexOf('{');
+          const last = cleaned.lastIndexOf('}');
+          if (first >= 0 && last > first) {
+            try { return JSON.parse(cleaned.slice(first, last + 1)); } catch {}
+          }
+          return null;
+        }
+      };
+
+      // Step A: Fast garment verification (hasGarment) + group classification
       let detectedGroups: ShapeGroupKey[] = [];
       try {
         const fastRes = await ai.models.generateContent({
           model,
           contents: [
             ...imageParts,
-            `Quickly classify the garment(s) in the photo(s). Return ONLY JSON: {"groups": [...]} where each group is one of: "outerwear" (jackets/coats/blazers/vests), "dress" (dresses/evening/bridal/gowns), "top" (shirts/blouses/tshirts/hoodies/tops), "bottoms" (pants/jeans/skirts/shorts), "abaya" (abayas/kaftans/jalabiyas). Include 2 groups if it is a two-piece outfit or unclear.`,
+            `First check if there is a REAL clothing garment (dress, jacket, coat, shirt, blouse, t-shirt, hoodie, pants, skirt, abaya, kaftan, vest, jumpsuit) clearly visible in the photo(s). If it is a UI screenshot, document, landscape, car, empty/blank image, or non-clothing object, set "hasGarment": false. Return ONLY JSON: {"hasGarment": true/false, "reasonAr": "short Arabic reason", "groups": [...]} where each group is one of: "outerwear", "dress", "top", "bottoms", "abaya". Include 2 groups if two-piece or unclear.`,
           ],
-          config: { responseMimeType: 'application/json', temperature: 0 },
+          config: { responseMimeType: 'application/json', temperature: 0, maxOutputTokens: 512 },
         });
-        const fastParsed = JSON.parse(cleanJsonText(fastRes?.text || '{}'));
+        const fastParsed = safeParseJson(fastRes?.text || '');
+        if (fastParsed && fastParsed.hasGarment === false) {
+          res.status(400).json({
+            error: 'لم يتم العثور على قطعة ملابس واضحة في هذه الصورة. يرجى رفع صورة واضحة لقطعة ملابس (فستان، جاكيت، قميص، بنطال، عباية...).',
+          });
+          return;
+        }
         if (Array.isArray(fastParsed?.groups)) {
           detectedGroups = fastParsed.groups
             .map((g: unknown) => String(g || '').trim())
@@ -442,29 +463,27 @@ async function createApp() {
 
       const contents: any[] = [...imageParts, promptText];
 
-      let response: any;
-      try {
-        response = await ai.models.generateContent({
-          model,
-          contents,
-          config: { systemInstruction, responseMimeType: 'application/json' },
-        });
-      } catch (firstErr) {
-        console.warn('[extract-pattern] Pass 1 retry after transient error:', firstErr);
-        response = await ai.models.generateContent({
-          model,
-          contents,
-          config: { systemInstruction, responseMimeType: 'application/json' },
-        });
+      let parsed: any = null;
+      for (let attempt = 1; attempt <= 2 && !parsed; attempt++) {
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents,
+            config: { systemInstruction, responseMimeType: 'application/json', maxOutputTokens: 8192 },
+          });
+          parsed = safeParseJson(response?.text || '');
+          if (!parsed) console.warn(`[extract-pattern] Pass 1 attempt ${attempt} returned invalid/truncated JSON`);
+        } catch (err) {
+          console.warn(`[extract-pattern] Pass 1 attempt ${attempt} error:`, err);
+          if (attempt === 2) throw err;
+        }
       }
 
-      const outText = cleanJsonText(response.text || '');
-      if (!outText) {
+      if (!parsed) {
         res.status(502).json({ error: 'لم يتمكن المحرك من استخراج بيانات الباترون من هذه الصورة. جرب صورة أوضح للقطعة.' });
         return;
       }
 
-      let parsed = JSON.parse(outText);
       try {
         const auditContents: any[] = contents.slice(0, -1);
         auditContents.push(
@@ -473,10 +492,10 @@ async function createApp() {
         const auditRes = await ai.models.generateContent({
           model,
           contents: auditContents,
-          config: { systemInstruction, responseMimeType: 'application/json' },
+          config: { systemInstruction, responseMimeType: 'application/json', maxOutputTokens: 8192 },
         });
-        const auditedText = cleanJsonText(auditRes.text || '');
-        if (auditedText) parsed = JSON.parse(auditedText);
+        const audited = safeParseJson(auditRes?.text || '');
+        if (audited) parsed = audited;
       } catch (auditErr) {
         console.warn('[extract-pattern] self-audit skipped:', auditErr);
       }
