@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
-import { ALL_SHAPE_IDS } from './src/studio/shapeLibrary.ts';
+import { ALL_SHAPE_IDS, getShapeIdsForGarment, type ShapeGroupKey } from './src/studio/shapeLibrary.ts';
 
 const VALID_SHAPE_ID_SET = new Set(ALL_SHAPE_IDS);
 
@@ -377,6 +377,37 @@ async function createApp() {
         `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية). ` +
         `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.`;
 
+      const imageParts: any[] = [{ inlineData: { mimeType, data: cleanedB64 } }];
+      if (cleanedBackB64) imageParts.push({ inlineData: { mimeType: backMimeType, data: cleanedBackB64 } });
+      if (cleanedDetailB64) imageParts.push({ inlineData: { mimeType: detailMimeType, data: cleanedDetailB64 } });
+
+      const cleanJsonText = (raw: string) =>
+        raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+
+      // Step A: Fast garment-group classification so Step B only sees relevant shapes (not all 600 at once)
+      let detectedGroups: ShapeGroupKey[] = [];
+      try {
+        const fastRes = await ai.models.generateContent({
+          model,
+          contents: [
+            ...imageParts,
+            `Quickly classify the garment(s) in the photo(s). Return ONLY JSON: {"groups": [...]} where each group is one of: "outerwear" (jackets/coats/blazers/vests), "dress" (dresses/evening/bridal/gowns), "top" (shirts/blouses/tshirts/hoodies/tops), "bottoms" (pants/jeans/skirts/shorts), "abaya" (abayas/kaftans/jalabiyas). Include 2 groups if it is a two-piece outfit or unclear.`,
+          ],
+          config: { responseMimeType: 'application/json', temperature: 0 },
+        });
+        const fastParsed = JSON.parse(cleanJsonText(fastRes?.text || '{}'));
+        if (Array.isArray(fastParsed?.groups)) {
+          detectedGroups = fastParsed.groups
+            .map((g: unknown) => String(g || '').trim())
+            .filter((g: string): g is ShapeGroupKey => ['outerwear', 'dress', 'top', 'bottoms', 'abaya'].includes(g));
+        }
+      } catch (fastErr) {
+        console.warn('[extract-pattern] Step A fast classification fallback:', fastErr);
+      }
+
+      // Step B: Targeted shape list for the detected garment group(s) (+ safety net if unclear)
+      const targetedShapeIds = getShapeIdsForGarment(detectedGroups);
+
       const promptText =
         `Analyze the garment photo(s) step-by-step using this 6-step tailoring checklist:\n` +
         `Step 1 (Base Garment): Identify category, baseGarment, useTailoredDraft (true for jackets/coats/blazers/vests/hoodies), fabric, fit, and ease.\n` +
@@ -384,19 +415,13 @@ async function createApp() {
         `Step 3 (Sleeves & Cuffs): Identify sleeveType, sleeveStyleDetail, hasCuff, hasFlaredCuff.\n` +
         `Step 4 (Lower Body & Length): Identify skirtStyle, skirtTiers, waistPosition, gatherRatio, slitLengthCm, backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand.\n` +
         `Step 5 (Closures, Pockets & Trims): Identify closure, buttonCount, isDoubleBreasted, hasChestPocket, hasHipPocket, hasPocketFlap, hasKangarooPocket, hasWeltPocket, hasBelt, hasBeltLoops, hasBowTie, hasRuffleCollar, hasOversizedBow.\n` +
-        `Step 6 (600-Shape Library & Bespoke Curves): Pick up to 10 exact matching IDs for "shapeIds" from the 600-shape CAD library below, plus up to 12 curved "customPieces" for any unique detail not covered.\n\n` +
+        `Step 6 (Targeted CAD Shapes & Bespoke Curves): Pick up to 10 exact matching IDs for "shapeIds" from the curated list below (${targetedShapeIds.length} relevant shapes), plus up to 12 curved "customPieces" for any unique detail not covered.\n\n` +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
         (userNotes ? `Additional user tailoring note (HIGH PRIORITY): ${userNotes}\n` : '') +
-        `600-shape CAD library IDs:\n${ALL_SHAPE_IDS.join(', ')}\n` +
+        `Relevant CAD shape IDs (${targetedShapeIds.length}):\n${targetedShapeIds.join(', ')}\n` +
         `Return the structured JSON specification.\nJSON Schema:\n${JSON.stringify(PATTERN_RESPONSE_SCHEMA)}`;
 
-      const contents: any[] = [{ inlineData: { mimeType, data: cleanedB64 } }];
-      if (cleanedBackB64) contents.push({ inlineData: { mimeType: backMimeType, data: cleanedBackB64 } });
-      if (cleanedDetailB64) contents.push({ inlineData: { mimeType: detailMimeType, data: cleanedDetailB64 } });
-      contents.push(promptText);
-
-      const cleanJsonText = (raw: string) =>
-        raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const contents: any[] = [...imageParts, promptText];
 
       let response: any;
       try {

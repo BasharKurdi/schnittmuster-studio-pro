@@ -482,3 +482,72 @@ export const SHAPE_LIBRARY: Record<string, ParametricShapeDef> = {
 };
 
 export const ALL_SHAPE_IDS: string[] = [...SEEDS.map((s) => s.id), ...EXTRA_SHAPE_IDS];
+
+export type ShapeGroupKey = 'outerwear' | 'dress' | 'top' | 'bottoms' | 'abaya' | 'common';
+
+const GROUP_CATEGORY_MAP: Record<ShapeGroupKey, readonly string[]> = {
+  outerwear: ['outerwear', 'collar', 'hood', 'cape', 'menswear', 'denim_work'],
+  dress: ['bridal', 'drapery', 'bodice', 'skirt', 'sleeve', 'lingerie_swim', 'kids'],
+  top: ['bodice', 'collar', 'sleeve', 'hood', 'menswear', 'sport', 'knit_lounge', 'kids', 'lingerie_swim'],
+  bottoms: ['pants', 'skirt', 'denim_work', 'sport', 'drapery'],
+  abaya: ['abaya', 'oriental', 'cape', 'sleeve', 'hood', 'drapery'],
+  common: ['pocket', 'trim', 'band', 'cuff', 'placket', 'accessories'],
+};
+
+export const SHAPE_GROUPS: Record<ShapeGroupKey, string[]> = {
+  outerwear: [],
+  dress: [],
+  top: [],
+  bottoms: [],
+  abaya: [],
+  common: [],
+};
+
+for (const id of ALL_SHAPE_IDS) {
+  const cat = SHAPE_LIBRARY[id]?.category || '';
+  let assigned = false;
+  (Object.keys(GROUP_CATEGORY_MAP) as ShapeGroupKey[]).forEach((g) => {
+    if (GROUP_CATEGORY_MAP[g].includes(cat)) {
+      SHAPE_GROUPS[g].push(id);
+      assigned = true;
+    }
+  });
+  if (!assigned) SHAPE_GROUPS.common.push(id);
+}
+
+export function getShapeGroupCounts(): Record<ShapeGroupKey, number> & { totalUnique: number } {
+  const unique = new Set<string>();
+  (Object.keys(SHAPE_GROUPS) as ShapeGroupKey[]).forEach((g) => {
+    for (const id of SHAPE_GROUPS[g]) unique.add(id);
+  });
+  return {
+    outerwear: SHAPE_GROUPS.outerwear.length,
+    dress: SHAPE_GROUPS.dress.length,
+    top: SHAPE_GROUPS.top.length,
+    bottoms: SHAPE_GROUPS.bottoms.length,
+    abaya: SHAPE_GROUPS.abaya.length,
+    common: SHAPE_GROUPS.common.length,
+    totalUnique: unique.size,
+  };
+}
+
+export function getShapeIdsForGarment(groups: ShapeGroupKey[] | string): string[] {
+  const list: ShapeGroupKey[] = Array.isArray(groups)
+    ? groups
+    : [groups as ShapeGroupKey];
+  const validGroups = list.filter((g): g is ShapeGroupKey => g in SHAPE_GROUPS);
+  const selected = new Set<string>();
+  if (validGroups.length === 0) {
+    // Safety net: if garment type is unclear, combine the core groups
+    for (const g of ['dress', 'top', 'outerwear', 'common'] as ShapeGroupKey[]) {
+      for (const id of SHAPE_GROUPS[g]) selected.add(id);
+    }
+    return Array.from(selected);
+  }
+  for (const g of validGroups) {
+    for (const id of SHAPE_GROUPS[g]) selected.add(id);
+  }
+  // Always include relevant general extras (pockets, trims, bands, cuffs, plackets, accessories)
+  for (const id of SHAPE_GROUPS.common) selected.add(id);
+  return Array.from(selected);
+}
