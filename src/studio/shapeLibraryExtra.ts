@@ -1,5 +1,5 @@
-import { Pt } from './geometry';
-import type { ParametricShapeDef, ShapeMetrics } from './shapeLibrary';
+import type { Pt } from './geometry.ts';
+import type { ParametricShapeDef, ShapeMetrics } from './shapeLibrary.ts';
 
 interface ExtraSeed {
   id: string;

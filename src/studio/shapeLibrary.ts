@@ -1,5 +1,5 @@
-import { Pt } from './geometry';
-import { buildExtraShapeLibrary, EXTRA_SHAPE_IDS } from './shapeLibraryExtra';
+import type { Pt } from './geometry.ts';
+import { buildExtraShapeLibrary, EXTRA_SHAPE_IDS } from './shapeLibraryExtra.ts';
 
 export interface ShapeMetrics {
   bust: number;
