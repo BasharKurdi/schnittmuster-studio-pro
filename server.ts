@@ -331,15 +331,16 @@ async function createApp() {
 
       const systemInstruction =
         `You are a master bespoke tailor and 2D sewing-pattern CAD drafter (Müller & Sohn / Burda standard). ` +
-        `Inspect the ENTIRE garment photo(s) with extreme precision — including dark fabrics, lace/sheer yokes, seams, darts, pleats, hoods, stand/peter_pan/ruffle collars, trims, trains, pockets, and closures. ` +
+        `Inspect the ENTIRE garment photo(s) with extreme precision — including dark fabrics, lace/sheer yokes, seams, darts, pleats, hoods, collars, trims, trains, pockets, capes, bows, lacing, and closures. ` +
         (photoDesc ? `${photoDesc} ` : '') +
         `Return ONLY valid JSON matching the schema, including: ` +
         `neckline (crew/vneck/boat/square/sweetheart/off_shoulder/halter/one_shoulder/cowl), necklineDepthCm, backNeckDepthCm, ` +
-        `collarType (none/lapel/shirt/stand/hood/shawl/peter_pan), hasBowTie (true if pussy-bow/neck tie), hasRuffleCollar (true if gathered neck ruffle), ` +
+        `collarType (none/lapel/shirt/stand/hood/shawl/peter_pan/sailor), hasBowTie, hasRuffleCollar, ` +
         `waistPosition (empire/high/natural/low), gatherRatio (1.0-2.4), slitLengthCm (0-55), backTrainCm (0-85), hasUpperYoke, hasPeplum, ` +
-        `skirtStyle (aline/pencil/flared/straight/mermaid/circle), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter/batwing), skirtTiers (1-4), ` +
+        `hasCape (true if shoulder cape/capelet), hasOversizedBow (true if big decorative waist/back bow), hasFlaredCuff (true if bell/ruffled wrist cuff), hasCorsetLacing (true if lace-up corset back), hasKangarooPocket (true if hoodie kangaroo pocket), hasWeltPocket (true if tailored welt pocket), hasBeltLoops (true if waist belt loops), hasBib (true if overall/dungaree bib & straps), ` +
+        `skirtStyle (aline/pencil/flared/straight/mermaid/circle), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter/batwing/bishop/tulip), skirtTiers (1-4), ` +
         `pantsStyle (standard/palazzo/culotte/cargo/pleated_pants/jogger), abayaStyle (standard/bisht/cloche/kaftan), jacketStyle (standard/trench/bomber/blazer/cape), ` +
-        `lengthCm (mini ~85, knee ~100, midi ~118, floor ~145), and customPieces (up to 8 pieces in cm for fur/shearling trim strips, shoulder straps, bows, ruffles, facings). ` +
+        `lengthCm (mini ~85, knee ~100, midi ~118, floor ~145), and customPieces (up to 8 pieces in cm for any remaining trim strips, straps, bows, ruffles, facings). ` +
         `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية). ` +
         `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.`;
 
@@ -370,7 +371,7 @@ async function createApp() {
       try {
         const auditContents: any[] = contents.slice(0, -1);
         auditContents.push(
-          `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood vs stand/peter_pan/ruffle collar, sweetheart/off_shoulder/halter/cowl neckline, mermaid/circle skirtStyle, pantsStyle palazzo/culotte/cargo/pleated_pants/jogger, abayaStyle bisht/cloche/kaftan, jacketStyle trench/bomber/blazer/cape, hasUpperYoke, hasPeplum, hasBowTie, hasRuffleCollar, backTrainCm, zipper/buttons, sleeveStyleDetail, skirtTiers, belt, pockets, straps, fur/trim strips in customPieces). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
+          `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood/stand/peter_pan/sailor collar, sweetheart/off_shoulder/halter/cowl neckline, mermaid/circle skirtStyle, pantsStyle, abayaStyle, jacketStyle, bishop/tulip/puff/bell/raglan/batwing sleeves, hasCape, hasOversizedBow, hasFlaredCuff, hasCorsetLacing, hasKangarooPocket, hasWeltPocket, hasBeltLoops, hasBib, hasUpperYoke, hasPeplum, hasBowTie, hasRuffleCollar, backTrainCm, zipper/buttons, customPieces). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
         );
         const auditRes = await ai.models.generateContent({
           model,
@@ -386,7 +387,7 @@ async function createApp() {
       const plan = {
         ...sanitizePlan(parsed, lang, measurements),
         neckline: ['crew', 'vneck', 'boat', 'square', 'sweetheart', 'off_shoulder', 'halter', 'one_shoulder', 'cowl'].includes(parsed?.neckline) ? parsed.neckline : 'crew',
-        collarType: ['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl', 'peter_pan'].includes(parsed?.collarType) ? parsed.collarType : 'none',
+        collarType: ['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl', 'peter_pan', 'sailor'].includes(parsed?.collarType) ? parsed.collarType : 'none',
         skirtStyle: ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle'].includes(parsed?.skirtStyle) ? parsed.skirtStyle : 'aline',
         pantsStyle: ['standard', 'palazzo', 'culotte', 'cargo', 'pleated_pants', 'jogger'].includes(parsed?.pantsStyle) ? parsed.pantsStyle : 'standard',
         abayaStyle: ['standard', 'bisht', 'cloche', 'kaftan'].includes(parsed?.abayaStyle) ? parsed.abayaStyle : 'standard',
@@ -401,8 +402,16 @@ async function createApp() {
         hasPeplum: Boolean(parsed?.hasPeplum),
         hasBowTie: Boolean(parsed?.hasBowTie),
         hasRuffleCollar: Boolean(parsed?.hasRuffleCollar),
+        hasCape: Boolean(parsed?.hasCape),
+        hasOversizedBow: Boolean(parsed?.hasOversizedBow),
+        hasFlaredCuff: Boolean(parsed?.hasFlaredCuff),
+        hasCorsetLacing: Boolean(parsed?.hasCorsetLacing),
+        hasKangarooPocket: Boolean(parsed?.hasKangarooPocket),
+        hasWeltPocket: Boolean(parsed?.hasWeltPocket),
+        hasBeltLoops: Boolean(parsed?.hasBeltLoops),
+        hasBib: Boolean(parsed?.hasBib),
         bodiceStyle: ['standard', 'wrap', 'corset', 'draped'].includes(parsed?.bodiceStyle) ? parsed.bodiceStyle : 'standard',
-        sleeveStyleDetail: ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing'].includes(parsed?.sleeveStyleDetail) ? parsed.sleeveStyleDetail : 'standard',
+        sleeveStyleDetail: ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing', 'bishop', 'tulip'].includes(parsed?.sleeveStyleDetail) ? parsed.sleeveStyleDetail : 'standard',
         skirtTiers: Math.round(clampNum(parsed?.skirtTiers, 1, 4, 1)),
       };
       res.json({ plan });

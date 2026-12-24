@@ -1241,6 +1241,176 @@ export function buildExtraAccessoryPiecesFromPlan(
     }));
   }
 
+  const extra = plan as any;
+
+  if (extra.hasCape) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('cape'),
+      name: ar ? 'كاب / مشلح أكتاف' : 'Schulter-Cape',
+      pdfName: 'Shoulder Cape',
+      cutLabel: ar ? '1× على طية القماش' : '1× im Stoffbruch',
+      pdfCutLabel: '1x on fold',
+      cutQty: 1,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 58]],
+      note: ar ? 'كاب أكتاف منسدل يُركب على خط الرقبة.' : 'Fließendes Schulter-Cape.',
+      sewPts: [[0, 0], [10, 1], [19, 5], [56, 36], [42, 56], [20, 60], [0, 58]],
+    }));
+  }
+
+  if (extra.hasOversizedBow) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('big_bow'),
+      name: ar ? 'فيونكة كبيرة للظهر / الخصر' : 'Große Zierschleife',
+      pdfName: 'Oversized Decorative Bow',
+      cutLabel: '2×',
+      pdfCutLabel: '2x',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'فيونكة كبيرة بارزة مع شريط التثبيت الأوسط.' : 'Große Schleife inkl. Mittelsteg.',
+      sewPts: [[0, 0], [42, 0], [42, 18], [0, 18]],
+    }));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('bow_knot'),
+      name: ar ? 'عقدة الفيونكة الوسطى' : 'Schleifen-Mittelsteg',
+      pdfName: 'Bow Center Knot',
+      cutLabel: '1×',
+      pdfCutLabel: '1x',
+      cutQty: 1,
+      onFold: false,
+      note: ar ? 'قطعة تجميع منتصف الفيونكة.' : 'Mittelsteg der Schleife.',
+      sewPts: [[0, 0], [16, 0], [16, 8], [0, 8]],
+    }));
+  }
+
+  if (extra.hasFlaredCuff) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('flared_cuff'),
+      name: ar ? 'أسورة جرس / كشكش للكم' : 'Volant-Manschette',
+      pdfName: 'Flared Ruffle Cuff',
+      cutLabel: '2×',
+      pdfCutLabel: '2x',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'أسورة كم متسعة على شكل جرس.' : 'Ausgestellte Ärmelmanschette.',
+      sewPts: [[4, 0], [26, 0], [32, 13], [15, 15], [-2, 13]],
+    }));
+  }
+
+  if (extra.hasCorsetLacing) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('corset_modesty'),
+      name: ar ? 'بطانة رباط الكورسيه الخلفي' : 'Schnür-Untertritt (Korsage)',
+      pdfName: 'Corset Lacing Modesty Panel',
+      cutLabel: ar ? '1× (+ فازلين)' : '1× (+ Einlage)',
+      pdfCutLabel: '1x (+ interfacing)',
+      cutQty: 1,
+      onFold: false,
+      note: ar ? 'بطانة خلفية تحت أربطة الكورسيه.' : 'Untertritt für Rückenschnürung.',
+      sewPts: [[0, 0], [14, 0], [11, 34], [3, 34]],
+    }));
+  }
+
+  if ((plan.collarType as string) === 'sailor') {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('sailor_collar'),
+      name: ar ? 'ياقة بحارة (مربعة)' : 'Matrosenkragen',
+      pdfName: 'Sailor Collar',
+      cutLabel: ar ? '2× على طية القماش' : '2× im Stoffbruch',
+      pdfCutLabel: '2x on fold',
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 22]],
+      note: ar ? 'ياقة بحارة مربعة من الخلف وV من الأمام.' : 'Klassischer Matrosenkragen.',
+      sewPts: [[0, 0], [22, 0], [24, 18], [14, 34], [8, 22], [0, 22]],
+    }));
+  }
+
+  if ((plan.sleeveStyleDetail as string) === 'bishop' && plan.sleeveType !== 'sleeveless') {
+    const slLen = m.sleeveLength || 60;
+    pieces.push(normalizeDraftPiece({
+      id: nextId('bishop_sleeve'),
+      name: ar ? 'كم بيشوب (منفوخ عند المعصم)' : 'Bischofsärmel',
+      pdfName: 'Bishop Sleeve',
+      cutLabel: ar ? '2× متقابلان (تزميم المعصم)' : '2× gegengleich (Saum einkräuseln)',
+      pdfCutLabel: '2x mirrored (gather wrist)',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'كم يتسع تدريجياً نحو المعصم ويُجمع بأسورة ضيقة.' : 'Zum Handgelenk weit ausgestellter Bischofsärmel.',
+      sewPts: [[8, 15], [14, 4], [22, 0], [30, 4], [36, 15], [46, slLen], [22, slLen + 3], [-2, slLen]],
+    }));
+  } else if ((plan.sleeveStyleDetail as string) === 'tulip' && plan.sleeveType !== 'sleeveless') {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('tulip_sleeve'),
+      name: ar ? 'كم توليب (متداخل)' : 'Tulpenärmel',
+      pdfName: 'Tulip Petal Sleeve',
+      cutLabel: '4×',
+      pdfCutLabel: '4x',
+      cutQty: 4,
+      onFold: false,
+      note: ar ? 'كم توليب من بتلتين متداخلتين.' : 'Überlappender Tulpenärmel.',
+      sewPts: [[0, 14], [7, 4], [18, 0], [28, 5], [32, 16], [24, 24], [10, 22]],
+    }));
+  }
+
+  if (extra.hasKangarooPocket) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('kangaroo_pocket'),
+      name: ar ? 'جيب كنغر أمامي (هودي)' : 'Kängurutasche',
+      pdfName: 'Kangaroo Pocket',
+      cutLabel: ar ? '1× على طية القماش' : '1× im Stoffbruch',
+      pdfCutLabel: '1x on fold',
+      cutQty: 1,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 22]],
+      note: ar ? 'جيب كنغر أمامي للهودي أو السويت شيرت.' : 'Klassische Hoodie-Kängurutasche.',
+      sewPts: [[0, 0], [14, 0], [19, 10], [19, 22], [0, 22]],
+    }));
+  }
+
+  if (extra.hasWeltPocket) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('welt_pocket'),
+      name: ar ? 'جيب شق (فلتو)' : 'Leistentasche',
+      pdfName: 'Welt Pocket Strip',
+      cutLabel: '2× (+ فازلين)',
+      pdfCutLabel: '2x (+ interfacing)',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'شريط جيب شق رسمي للجاكيت أو البنطال.' : 'Paspel-/Leistenstreifen.',
+      sewPts: [[0, 0], [16, 0], [16, 5], [0, 5]],
+    }));
+  }
+
+  if (extra.hasBeltLoops) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('belt_loops'),
+      name: ar ? 'عراوي الحزام (6×)' : 'Gürtelschlaufen (6×)',
+      pdfName: 'Belt Loops',
+      cutLabel: '1× (تُقسم إلى 6 عراوي)',
+      pdfCutLabel: '1x (cut into 6 loops)',
+      cutQty: 1,
+      onFold: false,
+      note: ar ? 'شريط طويل يُخاط ويُقسم إلى 6 عراوي حزام.' : 'Streifen für 6 Gürtelschlaufen.',
+      sewPts: [[0, 0], [48, 0], [48, 3.5], [0, 3.5]],
+    }));
+  }
+
+  if (extra.hasBib) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('overall_bib'),
+      name: ar ? 'صدرية سالوبيت + حمالات' : 'Latzhose-Brustlatz',
+      pdfName: 'Overall Front Bib',
+      cutLabel: ar ? '2× على طية القماش' : '2× im Stoffbruch',
+      pdfCutLabel: '2x on fold',
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 26]],
+      note: ar ? 'صدرية السالوبيت الأمامية مع بطانتها.' : 'Vorderer Latz inkl. Beleg.',
+      sewPts: [[0, 0], [11, 0], [15, 26], [0, 26]],
+    }));
+  }
+
   if (pieces.length === 0) return [];
   const laid = layoutPiecesOnSheet(pieces);
   const offsetY = typeof startY === 'number' && Number.isFinite(startY) ? Math.max(0, startY - 18) : 125;
