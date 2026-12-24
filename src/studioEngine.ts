@@ -2698,11 +2698,14 @@ export function initStudio(): () => void {
     state.photoPatternTitle = plan.garmentTitle || '';
     (state as any).photoPlan = plan;
     (state as any).photoGeo = {
+      neckline: plan.neckline,
       necklineDepthCm: plan.necklineDepthCm,
       backNeckDepthCm: plan.backNeckDepthCm,
       waistPosition: plan.waistPosition,
       gatherRatio: plan.gatherRatio,
       slitLengthCm: plan.slitLengthCm,
+      backTrainCm: plan.backTrainCm,
+      hasUpperYoke: plan.hasUpperYoke,
       bodiceStyle: plan.bodiceStyle,
       sleeveStyleDetail: plan.sleeveStyleDetail,
       skirtTiers: plan.skirtTiers,

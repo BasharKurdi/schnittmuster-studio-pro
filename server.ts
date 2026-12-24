@@ -331,9 +331,9 @@ async function createApp() {
 
       const systemInstruction =
         `You are a master bespoke tailor and 2D sewing-pattern CAD drafter (Müller & Sohn / Burda standard). ` +
-        `Inspect the ENTIRE garment photo(s) with extreme precision — including dark fabrics, seams, darts, pleats, hoods, collars, trims, and closures. ` +
+        `Inspect the ENTIRE garment photo(s) with extreme precision — including dark fabrics, lace/sheer yokes, seams, darts, pleats, hoods, stand collars, trims, trains, and closures. ` +
         (photoDesc ? `${photoDesc} ` : '') +
-        `Return ONLY valid JSON matching the schema, including necklineDepthCm, backNeckDepthCm, waistPosition (empire/high/natural/low), gatherRatio (1.0-2.4), slitLengthCm (0-55), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter), skirtTiers (1-4), and customPieces (up to 8 pieces in cm for fur/shearling trim strips, shoulder straps, bows, ruffles, facings). ` +
+        `Return ONLY valid JSON matching the schema, including neckline (crew/vneck/boat/square/sweetheart), necklineDepthCm, backNeckDepthCm, waistPosition (empire/high/natural/low), gatherRatio (1.0-2.4), slitLengthCm (0-55), backTrainCm (0-85 cm for evening/bridal train at back hem), hasUpperYoke (true if sheer/lace upper yoke above corset/bodice), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter), skirtTiers (1-4), lengthCm (mini ~85, knee ~100, midi ~118, floor ~145), and customPieces (up to 8 pieces in cm for fur/shearling trim strips, shoulder straps, bows, ruffles, facings). ` +
         `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية). ` +
         `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.`;
 
@@ -364,7 +364,7 @@ async function createApp() {
       try {
         const auditContents: any[] = contents.slice(0, -1);
         auditContents.push(
-          `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood vs collar, zipper/buttons, necklineDepthCm, waistPosition, gatherRatio, bodiceStyle, sleeveStyleDetail, skirtTiers, belt, pockets, straps, fur/trim strips in customPieces). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
+          `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood vs stand collar, sweetheart neckline, hasUpperYoke, backTrainCm, zipper/buttons, necklineDepthCm, waistPosition, gatherRatio, bodiceStyle, sleeveStyleDetail, skirtTiers, belt, pockets, straps, fur/trim strips in customPieces). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
         );
         const auditRes = await ai.models.generateContent({
           model,
@@ -379,11 +379,14 @@ async function createApp() {
 
       const plan = {
         ...sanitizePlan(parsed, lang, measurements),
-        necklineDepthCm: clampNum(parsed?.necklineDepthCm, 4, 32, parsed?.neckline === 'vneck' ? 18 : parsed?.neckline === 'square' ? 12 : 8.5),
+        neckline: ['crew', 'vneck', 'boat', 'square', 'sweetheart'].includes(parsed?.neckline) ? parsed.neckline : 'crew',
+        necklineDepthCm: clampNum(parsed?.necklineDepthCm, 4, 32, parsed?.neckline === 'vneck' ? 18 : parsed?.neckline === 'sweetheart' ? 16 : parsed?.neckline === 'square' ? 12 : 8.5),
         backNeckDepthCm: clampNum(parsed?.backNeckDepthCm, 2, 30, 2.8),
         waistPosition: ['empire', 'high', 'natural', 'low'].includes(parsed?.waistPosition) ? parsed.waistPosition : 'natural',
         gatherRatio: clampNum(parsed?.gatherRatio, 1.0, 2.4, 1.0),
         slitLengthCm: clampNum(parsed?.slitLengthCm, 0, 55, 0),
+        backTrainCm: clampNum(parsed?.backTrainCm, 0, 85, 0),
+        hasUpperYoke: Boolean(parsed?.hasUpperYoke),
         bodiceStyle: ['standard', 'wrap', 'corset', 'draped'].includes(parsed?.bodiceStyle) ? parsed.bodiceStyle : 'standard',
         sleeveStyleDetail: ['standard', 'puff', 'bell', 'raglan', 'flutter'].includes(parsed?.sleeveStyleDetail) ? parsed.sleeveStyleDetail : 'standard',
         skirtTiers: Math.round(clampNum(parsed?.skirtTiers, 1, 4, 1)),

@@ -736,7 +736,15 @@ export function generateDress(state: any) {
 
     let neckPts: Pt[];
     if (isWrap) neckPts = sampleQuad(pNeckC, [neckW * 0.25, bLen * 0.45], pNeckS, 14);
-    else if (isFront && state.opts.dressNeck === 'vneck') neckPts = [pNeckC, pNeckS];
+    else if (isFront && (pg?.neckline === 'sweetheart')) {
+      neckPts = sampleCubic(
+        pNeckC,
+        [neckW * 0.45, neckD - 5.5],
+        [neckW * 0.88, neckD - 4.5],
+        pNeckS,
+        16,
+      );
+    } else if (isFront && state.opts.dressNeck === 'vneck') neckPts = [pNeckC, pNeckS];
     else if (isFront && state.opts.dressNeck === 'square') neckPts = [pNeckC, [neckW, neckD], pNeckS];
     else neckPts = sampleCubic(pNeckC, [neckW * 0.55, neckD], [neckW, neckD * 0.4], pNeckS, 14);
     const armPts = sampleCubic(pShoulder, [halfShoulder - (isFront ? 1.5 : 0.6), armholeD * 0.58], [chestQ - 3.2, armholeD], pArmB, 16);
@@ -786,13 +794,14 @@ export function generateDress(state: any) {
   const hipDepth = 20;
 
   function makeSkirt(isFront: boolean) {
+    const trainExtra = !isFront && pg?.backTrainCm && pg.backTrainCm > 2 ? Math.min(85, pg.backTrainCm) : 0;
     const wNoDart = (m.waist + easeWaist) / 4 + pleatExtra + gatherExtraW;
     const onFold = isFront ? !hasPlacket : false;
     const pWC: Pt = [0, 1.0], pWS: Pt = [wNoDart, 0], pHS: Pt = [hipQ + pleatExtra * 0.5 + gatherExtraW, hipDepth];
-    const pHemS: Pt = [hemQ, skirtLen - (flare > 4 ? 1.2 : 0)], pHemC: Pt = [0, skirtLen];
+    const pHemS: Pt = [hemQ, skirtLen - (flare > 4 ? 1.2 : 0)], pHemC: Pt = [0, skirtLen + trainExtra];
     const waistPts = sampleQuad(pWC, [wNoDart * 0.55, 1.0], pWS, 12);
     const sideUpper = sampleQuad(pWS, [hipQ + pleatExtra * 0.5 + gatherExtraW, hipDepth * 0.45], pHS, 10);
-    const hemPts = sampleQuad(pHemS, [hemQ * 0.5, skirtLen], pHemC, 12);
+    const hemPts = sampleQuad(pHemS, [hemQ * 0.45, skirtLen + trainExtra * 0.65], pHemC, 14);
     const notches: any[] = [{ p: pHS, dir: [-1, 0], label: t.notches.hip }];
     if (hasSlit && !isFront) notches.push({ p: [0, skirtLen - slitLen], dir: [1, 0], label: t.notches.slit });
 

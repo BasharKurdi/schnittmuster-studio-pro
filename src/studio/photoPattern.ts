@@ -30,6 +30,8 @@ export interface ExtractedPatternPlan {
   waistPosition?: 'empire' | 'high' | 'natural' | 'low';
   gatherRatio?: number;
   slitLengthCm?: number;
+  backTrainCm?: number;
+  hasUpperYoke?: boolean;
   bodiceStyle?: 'standard' | 'wrap' | 'corset' | 'draped';
   sleeveStyleDetail?: 'standard' | 'puff' | 'bell' | 'raglan' | 'flutter';
   skirtTiers?: number;
@@ -118,9 +120,9 @@ function normalizeDraftPiece(p: any) {
 }
 
 function layoutPiecesOnSheet(pieces: any[]) {
-  const margin = 3;
-  const gap = 4.5;
-  const maxRowW = 122;
+  const margin = 2.5;
+  const gap = 3.5;
+  const maxRowW = 78;
   let cx = margin;
   let cy = margin + 15;
   let rowH = 0;
@@ -1020,6 +1022,39 @@ export function buildExtraAccessoryPiecesFromPlan(
         sewPts: [[0, 0], [tierW, 0], [tierW, tierH], [0, tierH]],
       }));
     }
+  }
+
+  if (plan.collarType === 'stand' && !Array.from(existingNames).some((n) => n.includes('ياقة') || n.includes('collar'))) {
+    const colLen = Math.round(Math.max(17, neckHalf));
+    pieces.push(normalizeDraftPiece({
+      id: nextId('stand_collar'),
+      name: ar ? 'ياقة واقفة (صينية)' : 'Stehkragen',
+      pdfName: 'Stand Collar',
+      cutLabel: ar ? '2× على طية القماش (+ فازلين)' : '2× im Bruch (+ Einlage)',
+      pdfCutLabel: '2x on fold (+ interfacing)',
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, 0], [0, 4.5]],
+      note: ar ? `مُعايرة لفتحة الرقبة (${colLen} سم نصف محيط).` : `Auf Halsausschnitt kalibriert (${colLen} cm).`,
+      sewPts: [[0, 0.8], [colLen * 0.6, 0.3], [colLen, 0], [colLen, 4.2], [colLen * 0.6, 4.5], [0, 5.0]],
+    }));
+  }
+
+  if (plan.hasUpperYoke && !Array.from(existingNames).some((n) => n.includes('سفرة') || n.includes('دانتيل') || n.includes('yoke'))) {
+    const halfSh = (m.shoulder || 41) / 2;
+    const yokeH = 17;
+    pieces.push(normalizeDraftPiece({
+      id: nextId('upper_yoke'),
+      name: ar ? 'سفرة علوية (دانتيل / تول)' : 'Obere Spitzen-Passe',
+      pdfName: 'Upper Lace Yoke',
+      cutLabel: ar ? '1× أمام على طية + 2× خلف' : '1× vorne im Bruch + 2× hinten',
+      pdfCutLabel: '1x front on fold + 2x back',
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, 3], [0, yokeH]],
+      note: ar ? 'الجزء العلوي الشفاف/الدانتيل فوق الكورساج.' : 'Transparente Spitzen-Passe über dem Mieder.',
+      sewPts: [[0, 3], [7.5, 0], [halfSh, 2.8], [halfSh + 2, yokeH], [halfSh * 0.5, yokeH - 2], [0, yokeH]],
+    }));
   }
 
   if (pieces.length === 0) return [];
