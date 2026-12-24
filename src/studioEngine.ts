@@ -1777,7 +1777,15 @@ export function initStudio(): () => void {
 
   document.querySelectorAll<HTMLElement>('.garment-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.garment = btn.dataset.garment || 'tshirt';
+      const prevGarment = state.garment;
+      const nextGarment = btn.dataset.garment || 'tshirt';
+      state.garment = nextGarment;
+      if (nextGarment === 'tshirt' && prevGarment === 'shirt') {
+        state.fabric = 'jersey';
+        state.opts.collar = 'none';
+        state.opts.sleeveFinish = 'hem';
+        state.opts.placket = 'none';
+      }
       state.photoPatternTitle = '';
       (state as any).photoGeo = null;
       (state as any).photoPlan = null;
@@ -1859,13 +1867,21 @@ export function initStudio(): () => void {
 
   on('btnSeamCheckToggle', 'click', () => { state.seamCheckOpen = !state.seamCheckOpen; renderSeamChecks(); });
 
+  const safeExport = (fn: () => void) => {
+    try {
+      fn();
+    } catch (err: any) {
+      console.error('[export]', err);
+      showToast('حدث خطأ أثناء التصدير. يرجى المحاولة مرة أخرى.');
+    }
+  };
   on('btnLiveBeamer', 'click', openLiveBeamer);
-  on('btnExportA4', 'click', () => exporter.exportLayeredPDF('a4'));
-  on('btnExportA0', 'click', () => exporter.exportLayeredPDF('a0'));
-  on('btnExportBeamer', 'click', () => exporter.exportLayeredPDF('beamer'));
-  on('btnExportSVG', 'click', () => exporter.exportSVG());
-  on('btnExportDXF', 'click', () => exporter.exportDXF());
-  on('btnExportAamaDXF', 'click', () => exporter.exportAamaDXF());
+  on('btnExportA4', 'click', () => safeExport(() => exporter.exportLayeredPDF('a4')));
+  on('btnExportA0', 'click', () => safeExport(() => exporter.exportLayeredPDF('a0')));
+  on('btnExportBeamer', 'click', () => safeExport(() => exporter.exportLayeredPDF('beamer')));
+  on('btnExportSVG', 'click', () => safeExport(() => exporter.exportSVG()));
+  on('btnExportDXF', 'click', () => safeExport(() => exporter.exportDXF()));
+  on('btnExportAamaDXF', 'click', () => safeExport(() => exporter.exportAamaDXF()));
   on('photoMeasureFile', 'change', async (ev) => {
     const input = ev.target as HTMLInputElement;
     const file = input.files?.[0];

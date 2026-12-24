@@ -459,8 +459,12 @@ export function renderNesting(state: any, n: any) {
       parts.push(`<path d="${polyStr(mapPts(p.cutPts, true))}" fill="${col}" fill-opacity="0.12" stroke="${col}" stroke-width="0.35"/>`);
     }
     const cx = px + item.dx / 2, cy = py + item.dy / 2;
-    parts.push(`<text x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" text-anchor="middle" fill="${c.fg}" font-size="${item.dy < 10 ? 2.1 : 2.8}" font-weight="600">${escHtml(p.name)}${item.copy > 1 ? ` #${item.copy}` : ''}</text>`);
-    parts.push(`<text x="${cx.toFixed(1)}" y="${(cy + 3.2).toFixed(1)}" text-anchor="middle" fill="${c.muted}" font-size="2.0" font-family="monospace">${item.dx.toFixed(0)}×${item.dy.toFixed(0)}cm</text>`);
+    const minDim = Math.min(item.dx, item.dy);
+    const fs = Math.max(1.1, Math.min(2.8, minDim * 0.22));
+    parts.push(`<text x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${c.fg}" font-size="${fs.toFixed(1)}" font-weight="600">${escHtml(p.name)}${item.copy > 1 ? ` #${item.copy}` : ''}</text>`);
+    if (minDim >= 7.5) {
+      parts.push(`<text x="${cx.toFixed(1)}" y="${(cy + fs * 1.15).toFixed(1)}" text-anchor="middle" fill="${c.muted}" font-size="${Math.max(1.0, fs * 0.72).toFixed(1)}" font-family="monospace">${item.dx.toFixed(0)}×${item.dy.toFixed(0)}cm</text>`);
+    }
     parts.push('</g>');
   });
 

@@ -308,6 +308,7 @@ async function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '25mb' }));
+  app.use('/icons', express.static(path.resolve(__dirname, 'public/icons')));
 
   app.post('/api/extract-pattern', async (req, res) => {
     try {

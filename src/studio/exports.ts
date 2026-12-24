@@ -449,8 +449,8 @@ export function createExportManager(
       rows = Math.max(1, Math.ceil(Math.max(0, layout.height - overlap) / stepH));
     }
 
-    const stepW = !isBeamer && format === 'A4' ? tileW - 1.0 : tileW;
-    const stepH = !isBeamer && format === 'A4' ? tileH - 1.0 : tileH;
+    const stepW = !isBeamer && !isA0 ? tileW - 1.0 : tileW;
+    const stepH = !isBeamer && !isA0 ? tileH - 1.0 : tileH;
     const PAGE_W = pageWcm * CM, PAGE_H = pageHcm * CM, MARGIN = marginCm * CM;
     const sewStroke = darkBg ? '1 1 1 RG' : '0.06 0.06 0.08 RG';
     const cutStroke = darkBg ? '0.15 0.90 1.0 RG' : '0.12 0.30 0.78 RG';
@@ -805,7 +805,7 @@ export function createExportManager(
     w(0, 'ENDSEC'); w(0, 'EOF');
     const dxfText = dxf.join('\r\n') + '\r\n';
     const fname = `pattern_${state.garment}_${state.activeSize}_AAMA_ASTM.dxf`;
-    const previewSvg = buildExportPreviewSvg(layout, 'A0', false);
+    const previewSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.max(layout.width, 20).toFixed(2)} ${Math.max(layout.height, 20).toFixed(2)}" style="width:100%;height:auto;max-height:280px;display:block;background:#ffffff;border-radius:6px;">${buildSvgContent(state, layout, getMultiLayouts(), true)}</svg>`;
     deliverExport({
       blob: new Blob([dxfText], { type: 'application/dxf' }),
       filename: fname,
