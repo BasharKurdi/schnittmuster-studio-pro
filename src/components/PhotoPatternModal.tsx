@@ -602,6 +602,39 @@ export function PhotoPatternModal({
                     </div>
                   </div>
 
+                  {plan.customPieces && plan.customPieces.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-[var(--muted-foreground)]">
+                        القطع الإضافية المستخرجة (يمكنك حذف أي قطعة قبل الرسم)
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {plan.customPieces.map((cp, idx) => (
+                          <div
+                            key={`${cp.name}-${idx}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] text-[11px] text-[var(--foreground)]"
+                          >
+                            <span className="font-medium">
+                              {cp.name} ({cp.cutQty}×)
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`حذف ${cp.name}`}
+                              onClick={() =>
+                                setPlan({
+                                  ...plan,
+                                  customPieces: (plan.customPieces || []).filter((_, i) => i !== idx),
+                                })
+                              }
+                              className="w-4 h-4 rounded-full bg-red-500/10 text-red-600 hover:bg-red-500/20 flex items-center justify-center text-[10px] leading-none cursor-pointer"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {plan.constructionNotes.length > 0 && (
                     <div className="space-y-1 pt-2 border-t border-[var(--border)]">
                       <div className="text-[11px] font-medium text-[var(--muted-foreground)]">{t.notesTitle}</div>
