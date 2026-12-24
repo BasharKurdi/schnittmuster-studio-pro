@@ -922,6 +922,45 @@ export default function App() {
                     className="w-44 sm:w-52 px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] text-xs"
                   />
                 </div>
+                <div id="cadSpreadControls" className="hidden inline-flex items-center gap-1.5" dir="ltr">
+                  <span className="text-[11px] text-[var(--muted-foreground)]">cm</span>
+                  <input
+                    id="cadSpreadCm"
+                    type="number"
+                    min="1"
+                    max="40"
+                    step="1"
+                    defaultValue="8"
+                    className="w-14 px-1.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] font-mono text-xs"
+                    title="Spread cm"
+                  />
+                </div>
+                <div id="cadOffsetControls" className="hidden inline-flex items-center gap-1.5" dir="ltr">
+                  <span className="text-[11px] text-[var(--muted-foreground)]">±cm</span>
+                  <input
+                    id="cadOffsetCm"
+                    type="number"
+                    min="-20"
+                    max="20"
+                    step="0.5"
+                    defaultValue="2"
+                    className="w-14 px-1.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] font-mono text-xs"
+                    title="Edge offset cm"
+                  />
+                </div>
+                <div id="cadPleatControls" className="hidden inline-flex items-center gap-1.5" dir="ltr">
+                  <span className="text-[11px] text-[var(--muted-foreground)]">cm</span>
+                  <input
+                    id="cadPleatCm"
+                    type="number"
+                    min="1"
+                    max="15"
+                    step="0.5"
+                    defaultValue="4"
+                    className="w-14 px-1.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] font-mono text-xs"
+                    title="Pleat depth cm"
+                  />
+                </div>
               </div>
 
               {/* Floating CAD Dock (2-column compact grid on Desktop, horizontal scrollable strip on Mobile/Tablet) */}
@@ -1065,6 +1104,41 @@ export default function App() {
                   </svg>
                 </button>
                 <span id="lblRulerTool" className="hidden" aria-hidden="true" />
+
+                <div className="w-px h-5 lg:col-span-2 lg:w-full lg:h-px bg-[var(--border)] mx-0.5 lg:mx-0 lg:my-0.5 shrink-0" />
+
+                {/* Group 4: Pro Tailoring Tools (Slash & Spread, Edge Offset, Pleat, Join, Smooth) */}
+                <button data-tool="spread" type="button" className="cad-tool-btn" title="توسيع وتفريغ (Slash & Spread)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                    <path d="M12 4L4 20h6l2-6 2 6h6L12 4z" />
+                    <path d="M8 17h8" strokeDasharray="2 2" />
+                  </svg>
+                </button>
+                <button data-tool="offset" type="button" className="cad-tool-btn" title="توسيع / تضييق حافة (Offset)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                    <line x1="6" y1="4" x2="6" y2="20" />
+                    <line x1="18" y1="4" x2="18" y2="20" strokeDasharray="3 2" />
+                    <path d="M9 12h6m-2-3 3 3-3 3" />
+                  </svg>
+                </button>
+                <button data-tool="pleat" type="button" className="cad-tool-btn" title="إضافة كسرة (Pleat)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                    <path d="M3 5h5l2 14 2-14 2 14 2-14h5" />
+                  </svg>
+                </button>
+                <button data-tool="join" type="button" className="cad-tool-btn" title="دمج قطعتين (Join)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                    <rect x="3" y="5" width="7" height="14" rx="1" />
+                    <rect x="14" y="5" width="7" height="14" rx="1" />
+                    <path d="M10 12h4" />
+                  </svg>
+                </button>
+                <button data-tool="smooth" type="button" className="cad-tool-btn" title="تنعيم المنحنى (Smooth)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                    <path d="M3 17C7 5 17 5 21 17" />
+                    <circle cx="12" cy="8" r="2" fill="currentColor" />
+                  </svg>
+                </button>
 
                 <div className="w-px h-5 lg:col-span-2 lg:w-full lg:h-px bg-[var(--border)] mx-0.5 lg:mx-0 lg:my-0.5 shrink-0" />
 

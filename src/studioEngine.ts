@@ -779,6 +779,11 @@ export function initStudio(): () => void {
     toggleEl('cadCircleControls', tool !== 'circle');
     toggleEl('cadButtonControls', tool !== 'buttons');
     toggleEl('cadNoteControls', tool !== 'note');
+    toggleEl('cadSpreadControls', tool !== 'spread');
+    toggleEl('cadOffsetControls', tool !== 'offset');
+    toggleEl('cadPleatControls', tool !== 'pleat');
+    (state.cad as any).spreadPts = [];
+    (state.cad as any).joinFirstId = null;
     if (tool !== 'pan') toggleEl('pieceInspector', true);
     const vpEl = document.getElementById('viewport');
     if (vpEl) vpEl.style.cursor = tool === 'pan' ? 'grab' : tool === 'move' ? 'move' : 'crosshair';
@@ -1601,7 +1606,7 @@ export function initStudio(): () => void {
     svg.querySelectorAll('.pattern-piece').forEach((el) => {
       el.addEventListener('click', (e) => {
         const tool = state.cad.tool;
-        if (tool === 'poly' || tool === 'rect' || tool === 'split' || tool === 'notch' || tool === 'dart' || tool === 'grain' || tool === 'ruler' || tool === 'addnode') return;
+        if (tool === 'poly' || tool === 'rect' || tool === 'split' || tool === 'spread' || tool === 'offset' || tool === 'pleat' || tool === 'join' || tool === 'smooth' || tool === 'notch' || tool === 'dart' || tool === 'grain' || tool === 'ruler' || tool === 'addnode') return;
         e.stopPropagation();
         selectPiece(el.getAttribute('data-piece-id'));
       });
@@ -2438,6 +2443,198 @@ export function initStudio(): () => void {
           selectPiece(hit.id);
           recomputeAndRenderViews();
         }
+      }
+      return;
+    }
+    if (tool === 'spread') {
+      const sp: Pt[] = (state.cad as any).spreadPts || [];
+      sp.push([sx, sy]);
+      (state.cad as any).spreadPts = sp;
+      if (sp.length === 1) {
+        showToast('الآن اضغط على الطرف المراد توسيعه');
+        return;
+      }
+      const [pA, pB] = sp;
+      (state.cad as any).spreadPts = [];
+      const midX = (pA[0] + pB[0]) / 2, midY = (pA[1] + pB[1]) / 2;
+      const hit = findPieceAtSheetPos(midX, midY) || findPieceAtSheetPos(pA[0], pA[1]) || findPieceAtSheetPos(pB[0], pB[1]);
+      if (!hit) { showToast('اضغط داخل قطعة باترون للتوسيع'); return; }
+      const spreadCm = Math.max(1, Math.min(40, parseFloat((document.getElementById('cadSpreadCm') as HTMLInputElement | null)?.value || '8') || 8));
+      const len = Math.max(1, Math.hypot(pB[0] - pA[0], pB[1] - pA[1]));
+      const ang = Math.atan2(spreadCm, len);
+      const cosA = Math.cos(ang), sinA = Math.sin(ang);
+      pushUndoSnapshot();
+      const ov = ensurePieceOverride(hit.id);
+      if (ov && ov.sewPts.length >= 3) {
+        const ax = pA[0] - ov.x, ay = pA[1] - ov.y;
+        const bx = pB[0] - ov.x, by = pB[1] - ov.y;
+        const dx = bx - ax, dy = by - ay;
+        ov.sewPts = ov.sewPts.map((pt: Pt) => {
+          const cross = dx * (pt[1] - ay) - dy * (pt[0] - ax);
+          if (cross < 0) return pt;
+          const rx = pt[0] - ax, ry = pt[1] - ay;
+          return [ax + rx * cosA - ry * sinA, ay + rx * sinA + ry * cosA] as Pt;
+        });
+        normalizePieceLocal(ov);
+        selectPiece(hit.id);
+        recomputeAndRenderViews();
+        showToast(`تم التوسيع والتفريغ (+${spreadCm} سم)`);
+      }
+      return;
+    }
+    if (tool === 'offset') {
+      const hit = findPieceAtSheetPos(rawX, rawY) || currentLayout?.pieces.find((p: any) => p.id === state.selectedPieceId);
+      if (!hit) return;
+      const offCm = Math.max(-20, Math.min(20, parseFloat((document.getElementById('cadOffsetCm') as HTMLInputElement | null)?.value || '2') || 2));
+      const lx = sx - hit.x, ly = sy - hit.y;
+      const pts: Pt[] = hit.sewPts || [];
+      if (pts.length < 3) return;
+      let bestIdx = 0, bestDist = Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const l2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((lx - a[0]) * dx + (ly - a[1]) * dy) / l2));
+        const d = Math.hypot(lx - (a[0] + t * dx), ly - (a[1] + t * dy));
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      }
+      pushUndoSnapshot();
+      const ov = ensurePieceOverride(hit.id);
+      if (ov && ov.sewPts.length >= 3) {
+        const n = ov.sewPts.length;
+        const i1 = bestIdx % n, i2 = (bestIdx + 1) % n;
+        const a = ov.sewPts[i1], b = ov.sewPts[i2];
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const elen = Math.hypot(dx, dy) || 1;
+        let nx = -dy / elen, ny = dx / elen;
+        const cx = ov.sewPts.reduce((s: number, p: Pt) => s + p[0], 0) / n;
+        const cy = ov.sewPts.reduce((s: number, p: Pt) => s + p[1], 0) / n;
+        const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+        if ((mx - cx) * nx + (my - cy) * ny < 0) { nx = -nx; ny = -ny; }
+        ov.sewPts[i1] = [a[0] + nx * offCm, a[1] + ny * offCm];
+        ov.sewPts[i2] = [b[0] + nx * offCm, b[1] + ny * offCm];
+        normalizePieceLocal(ov);
+        selectPiece(hit.id);
+        recomputeAndRenderViews();
+        showToast(`تم تحريك الحافة (${offCm >= 0 ? '+' : ''}${offCm} سم)`);
+      }
+      return;
+    }
+    if (tool === 'pleat') {
+      const hit = findPieceAtSheetPos(rawX, rawY);
+      if (!hit) return;
+      const depth = Math.max(1, Math.min(15, parseFloat((document.getElementById('cadPleatCm') as HTMLInputElement | null)?.value || '4') || 4));
+      const addW = depth * 2;
+      const lx = sx - hit.x;
+      pushUndoSnapshot();
+      const ov = ensurePieceOverride(hit.id);
+      if (ov && ov.sewPts.length >= 3) {
+        const minY = Math.min(...ov.sewPts.map((p: Pt) => p[1]));
+        ov.sewPts = ov.sewPts.map((pt: Pt) => (pt[0] > lx ? [pt[0] + addW, pt[1]] as Pt : pt));
+        ov.notches = ov.notches || [];
+        ov.notches.push(
+          { p: [lx, minY], dir: [0, 1], label: 'كسرة' },
+          { p: [lx + depth, minY], dir: [0, 1], label: '' },
+          { p: [lx + addW, minY], dir: [0, 1], label: 'كسرة' },
+        );
+        ov.annotations = ov.annotations || [];
+        ov.annotations.push({ p: [lx + depth, minY + 3], text: `كسرة ${depth} سم` });
+        normalizePieceLocal(ov);
+        selectPiece(hit.id);
+        recomputeAndRenderViews();
+        showToast(`تمت إضافة كسرة بعمق ${depth} سم (+${addW} سم)`);
+      }
+      return;
+    }
+    if (tool === 'join') {
+      const hit = findPieceAtSheetPos(rawX, rawY);
+      if (!hit) return;
+      const firstId: string | null = (state.cad as any).joinFirstId || null;
+      if (!firstId || firstId === hit.id) {
+        (state.cad as any).joinFirstId = hit.id;
+        selectPiece(hit.id);
+        showToast('تم تحديد القطعة الأولى — الآن اضغط على القطعة الثانية للدمج');
+        return;
+      }
+      const p1 = currentLayout?.pieces.find((p: any) => p.id === firstId);
+      const p2 = hit;
+      (state.cad as any).joinFirstId = null;
+      if (!p1 || !p2) return;
+      pushUndoSnapshot();
+      const ov1 = ensurePieceOverride(p1.id);
+      if (ov1) {
+        const combined: Pt[] = [
+          ...p1.sewPts.map((pt: Pt) => [p1.x + pt[0], p1.y + pt[1]] as Pt),
+          ...p2.sewPts.map((pt: Pt) => [p2.x + pt[0], p2.y + pt[1]] as Pt),
+        ];
+        // Compute clean convex hull of combined pieces so joined piece is always a valid non-self-intersecting polygon
+        const sorted = [...combined].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]));
+        const cross = (o: Pt, a: Pt, b: Pt) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+        const lower: Pt[] = [];
+        for (const pt of sorted) {
+          while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], pt) <= 0) lower.pop();
+          lower.push(pt);
+        }
+        const upper: Pt[] = [];
+        for (let i = sorted.length - 1; i >= 0; i--) {
+          const pt = sorted[i];
+          while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], pt) <= 0) upper.pop();
+          upper.push(pt);
+        }
+        lower.pop();
+        upper.pop();
+        const hull = [...lower, ...upper];
+        if (hull.length >= 3) {
+          const minX = Math.min(...hull.map((pt) => pt[0]));
+          const minY = Math.min(...hull.map((pt) => pt[1]));
+          ov1.x = minX;
+          ov1.y = minY;
+          ov1.sewPts = hull.map((pt) => [pt[0] - minX, pt[1] - minY] as Pt);
+          ov1.name = `${p1.name} + ${p2.name}`;
+          ov1.pdfName = ov1.name;
+          normalizePieceLocal(ov1);
+          // Hide or remove second piece
+          const cIdx = state.cad.customPieces.findIndex((cp: any) => cp.id === p2.id);
+          if (cIdx >= 0) state.cad.customPieces.splice(cIdx, 1);
+          else if (!state.cad.hiddenPieceIds.includes(p2.id)) state.cad.hiddenPieceIds.push(p2.id);
+          selectPiece(p1.id);
+          recomputeAndRenderViews();
+          showToast('تم دمج القطعتين بنجاح');
+        }
+      }
+      return;
+    }
+    if (tool === 'smooth') {
+      const hit = findPieceAtSheetPos(rawX, rawY);
+      if (!hit) return;
+      pushUndoSnapshot();
+      const ov = ensurePieceOverride(hit.id);
+      if (ov && ov.sewPts.length >= 4 && ov.sewPts.length <= 96) {
+        const pts: Pt[] = ov.sewPts;
+        const n = pts.length;
+        const out: Pt[] = [];
+        for (let i = 0; i < n; i++) {
+          const prev = pts[(i - 1 + n) % n];
+          const curr = pts[i];
+          const next = pts[(i + 1) % n];
+          const v1x = prev[0] - curr[0], v1y = prev[1] - curr[1];
+          const v2x = next[0] - curr[0], v2y = next[1] - curr[1];
+          const d1 = Math.hypot(v1x, v1y) || 1, d2 = Math.hypot(v2x, v2y) || 1;
+          const cosAng = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (d1 * d2)));
+          const deg = (Math.acos(cosAng) * 180) / Math.PI;
+          // Preserve sharp corners (< 115 deg), smoothly round curved/obtuse vertices
+          if (deg < 115) {
+            out.push(curr);
+          } else {
+            out.push([curr[0] * 0.75 + prev[0] * 0.25, curr[1] * 0.75 + prev[1] * 0.25]);
+            out.push([curr[0] * 0.75 + next[0] * 0.25, curr[1] * 0.75 + next[1] * 0.25]);
+          }
+        }
+        ov.sewPts = out;
+        normalizePieceLocal(ov);
+        selectPiece(hit.id);
+        recomputeAndRenderViews();
+        showToast('تم تنعيم المنحنيات بنجاح');
       }
       return;
     }
