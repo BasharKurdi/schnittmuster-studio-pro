@@ -30,6 +30,9 @@ export interface ExtractedPatternPlan {
   waistPosition?: 'empire' | 'high' | 'natural' | 'low';
   gatherRatio?: number;
   slitLengthCm?: number;
+  bodiceStyle?: 'standard' | 'wrap' | 'corset' | 'draped';
+  sleeveStyleDetail?: 'standard' | 'puff' | 'bell' | 'raglan' | 'flutter';
+  skirtTiers?: number;
   hasPrincessSeam: boolean;
   hasBackYoke: boolean;
   hasChestPocket: boolean;
@@ -917,6 +920,76 @@ export function buildExtraAccessoryPiecesFromPlan(
         [0, 19],
       ],
     }));
+  }
+
+  if (plan.sleeveStyleDetail && plan.sleeveStyleDetail !== 'standard' && plan.sleeveType !== 'sleeveless') {
+    const slLen = plan.sleeveType === 'short' ? 28 : (plan.sleeveType === 'threequarter' ? 44 : (m.sleeveLength || 60));
+    if (plan.sleeveStyleDetail === 'puff') {
+      pieces.push(normalizeDraftPiece({
+        id: nextId('puff_sleeve'),
+        name: ar ? 'كم منفوخ (باف)' : 'Puffärmel',
+        pdfName: 'Puff Sleeve',
+        cutLabel: ar ? '2× متقابلان (تزميم الرأس والأسفل)' : '2× gegengleich (einkräuseln)',
+        pdfCutLabel: '2x mirrored (gather cap & hem)',
+        cutQty: 2,
+        onFold: false,
+        note: ar ? 'زمّ رأس الكم وأسفله للحصول على نفخة متناسقة.' : 'Armkugel und Saum einkräuseln.',
+        sewPts: [
+          [0, 18], [5, 8], [15, 1], [24, 0], [33, 1], [43, 8], [48, 18],
+          [44, slLen], [24, slLen + 2], [4, slLen],
+        ],
+      }));
+    } else if (plan.sleeveStyleDetail === 'bell') {
+      pieces.push(normalizeDraftPiece({
+        id: nextId('bell_sleeve'),
+        name: ar ? 'كم جرس (واسع)' : 'Glockenärmel',
+        pdfName: 'Bell Sleeve',
+        cutLabel: ar ? '2× متقابلان' : '2× gegengleich',
+        pdfCutLabel: '2x mirrored',
+        cutQty: 2,
+        onFold: false,
+        note: ar ? 'كم متسع نحو المعصم بشكل جرس.' : 'Zum Saum weit ausgestellter Glockenärmel.',
+        sewPts: [
+          [6, 15], [11, 5], [19, 0], [27, 5], [32, 15],
+          [38, slLen], [19, slLen + 2], [0, slLen],
+        ],
+      }));
+    } else if (plan.sleeveStyleDetail === 'flutter') {
+      pieces.push(normalizeDraftPiece({
+        id: nextId('flutter_sleeve'),
+        name: ar ? 'كم فراشة / كشكشة' : 'Flügelärmel',
+        pdfName: 'Flutter Sleeve',
+        cutLabel: ar ? '2× متقابلان' : '2× gegengleich',
+        pdfCutLabel: '2x mirrored',
+        cutQty: 2,
+        onFold: false,
+        note: ar ? 'كم فراشة منسدل وخفيف يُركب في أعلى حردة الإبط.' : 'Fließender Flügelärmel.',
+        sewPts: [
+          [0, 12], [8, 4], [20, 0], [32, 4], [40, 12],
+          [34, 22], [20, 25], [6, 22],
+        ],
+      }));
+    }
+  }
+
+  if (plan.skirtTiers && plan.skirtTiers >= 2) {
+    const tiers = Math.min(4, Math.round(plan.skirtTiers));
+    const tierH = Math.max(14, Math.round(((m.skirtLength || 60) / tiers)));
+    for (let ti = 2; ti <= tiers; ti++) {
+      const tierW = Math.round(Math.min(115, ((m.hip || 100) / 2) * (1 + (ti - 1) * 0.35)));
+      pieces.push(normalizeDraftPiece({
+        id: nextId(`tier_${ti}`),
+        name: ar ? `طبقة كشكشة التنورة ${ti}` : `Stufenrock-Volant ${ti}`,
+        pdfName: `Skirt Tier ${ti}`,
+        cutLabel: ar ? '2× على طية القماش (تزميم)' : '2× im Bruch (einkräuseln)',
+        pdfCutLabel: '2x on fold (gather)',
+        cutQty: 2,
+        onFold: true,
+        foldEdge: [[0, 0], [0, tierH]],
+        note: ar ? `زمّ الحافة العلوية للطبقة ${ti} وطابقها مع الطبقة الأعلى.` : `Obere Kante einkräuseln und an Stufe ${ti - 1} nähen.`,
+        sewPts: [[0, 0], [tierW, 0], [tierW, tierH], [0, tierH]],
+      }));
+    }
   }
 
   if (pieces.length === 0) return [];

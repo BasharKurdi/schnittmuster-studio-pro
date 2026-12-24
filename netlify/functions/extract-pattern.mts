@@ -93,6 +93,20 @@ const PATTERN_RESPONSE_SCHEMA = {
       type: 'number',
       description: 'Hem slit or vent height in cm (0 if no slit, 15-48 if visible slit).',
     },
+    bodiceStyle: {
+      type: 'string',
+      enum: ['standard', 'wrap', 'corset', 'draped'],
+      description: 'Bodice construction: standard, wrap (overlapping V-front), corset (sculpted boned/multi-dart), or draped.',
+    },
+    sleeveStyleDetail: {
+      type: 'string',
+      enum: ['standard', 'puff', 'bell', 'raglan', 'flutter'],
+      description: 'Specialized sleeve shape: standard, puff (gathered crown/hem), bell (flared wrist), raglan, or flutter.',
+    },
+    skirtTiers: {
+      type: 'integer',
+      description: 'Number of horizontal gathered tiers/flounces on the skirt (1 = single piece, 2-4 = multi-tiered).',
+    },
     hasPrincessSeam: { type: 'boolean' },
     hasBackYoke: { type: 'boolean' },
     hasChestPocket: { type: 'boolean' },
@@ -206,17 +220,17 @@ function sanitizePlan(raw: any, m: Record<string, number>) {
 
   const customPieces = Array.isArray(raw?.customPieces)
     ? raw.customPieces
-        .slice(0, 5)
+        .slice(0, 8)
         .map((cp: any, i: number) => {
           const pts = Array.isArray(cp?.points)
             ? cp.points
-                .slice(0, 40)
+                .slice(0, 60)
                 .filter((p: any) => Array.isArray(p) && p.length >= 2 && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
                 .map((p: any) => [clampNum(p[0], -150, 150, 0), clampNum(p[1], -200, 200, 0)])
             : [];
           return {
             name: sanitizeString(cp?.name, 50, `قطعة ${i + 1}`),
-            cutQty: Math.round(clampNum(cp?.cutQty, 1, 4, 2)),
+            cutQty: Math.round(clampNum(cp?.cutQty, 1, 8, 2)),
             onFold: Boolean(cp?.onFold),
             points: pts,
           };
@@ -247,6 +261,9 @@ function sanitizePlan(raw: any, m: Record<string, number>) {
     waistPosition: ['empire', 'high', 'natural', 'low'].includes(raw?.waistPosition) ? raw.waistPosition : 'natural',
     gatherRatio: clampNum(raw?.gatherRatio, 1.0, 2.4, 1.0),
     slitLengthCm: clampNum(raw?.slitLengthCm, 0, 55, 0),
+    bodiceStyle: ['standard', 'wrap', 'corset', 'draped'].includes(raw?.bodiceStyle) ? raw.bodiceStyle : 'standard',
+    sleeveStyleDetail: ['standard', 'puff', 'bell', 'raglan', 'flutter'].includes(raw?.sleeveStyleDetail) ? raw.sleeveStyleDetail : 'standard',
+    skirtTiers: Math.round(clampNum(raw?.skirtTiers, 1, 4, 1)),
     hasPrincessSeam: Boolean(raw?.hasPrincessSeam),
     hasBackYoke: Boolean(raw?.hasBackYoke),
     hasChestPocket: Boolean(raw?.hasChestPocket),

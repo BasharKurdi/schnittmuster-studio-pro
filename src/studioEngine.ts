@@ -2661,6 +2661,9 @@ export function initStudio(): () => void {
       waistPosition: plan.waistPosition,
       gatherRatio: plan.gatherRatio,
       slitLengthCm: plan.slitLengthCm,
+      bodiceStyle: plan.bodiceStyle,
+      sleeveStyleDetail: plan.sleeveStyleDetail,
+      skirtTiers: plan.skirtTiers,
     };
 
     // Map extracted garment options cleanly onto studio parameters

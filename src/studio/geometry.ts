@@ -722,22 +722,31 @@ export function generateDress(state: any) {
     const neckD = isFront
       ? (pg?.necklineDepthCm ? Math.min(bodiceLen - 5, Math.max(5, pg.necklineDepthCm)) : defaultFrontNeckD)
       : (pg?.backNeckDepthCm ? Math.min(bodiceLen - 5, Math.max(2, pg.backNeckDepthCm)) : 2.8);
+    const isWrap = isFront && pg?.bodiceStyle === 'wrap';
+    const isCorset = pg?.bodiceStyle === 'corset';
+    const wrapOverlap = isWrap ? Math.round(chestQBase * 0.36) : 0;
     const fbaExtra = isFront ? p.fba / 2 : 0;
     const chestQ = chestQBase + fbaExtra;
-    const onFold = isFront ? !hasPlacket : false;
+    const onFold = isFront ? (!hasPlacket && !isWrap) : false;
     const bLen = bodiceLen + (isFront ? fbaExtra * 0.35 : -p.swayback * 0.5);
 
-    const pNeckC: Pt = [0, neckD], pNeckS: Pt = [neckW, 0], pShoulder: Pt = [halfShoulder, shoulderDrop];
-    const pArmB: Pt = [chestQ, armholeD], pWaistS: Pt = [waistQ, bLen], pWaistC: Pt = [0, bLen];
+    const pNeckC: Pt = [-wrapOverlap, isWrap ? bLen * 0.92 : neckD];
+    const pNeckS: Pt = [neckW, 0], pShoulder: Pt = [halfShoulder, shoulderDrop];
+    const pArmB: Pt = [chestQ, armholeD], pWaistS: Pt = [waistQ, bLen], pWaistC: Pt = [-wrapOverlap, bLen];
 
     let neckPts: Pt[];
-    if (isFront && state.opts.dressNeck === 'vneck') neckPts = [pNeckC, pNeckS];
+    if (isWrap) neckPts = sampleQuad(pNeckC, [neckW * 0.25, bLen * 0.45], pNeckS, 14);
+    else if (isFront && state.opts.dressNeck === 'vneck') neckPts = [pNeckC, pNeckS];
     else if (isFront && state.opts.dressNeck === 'square') neckPts = [pNeckC, [neckW, neckD], pNeckS];
     else neckPts = sampleCubic(pNeckC, [neckW * 0.55, neckD], [neckW, neckD * 0.4], pNeckS, 14);
     const armPts = sampleCubic(pShoulder, [halfShoulder - (isFront ? 1.5 : 0.6), armholeD * 0.58], [chestQ - 3.2, armholeD], pArmB, 16);
 
     const dartX = waistQ * 0.44;
     const darts: Pt[][] = [[[dartX - 1.25, bLen], [dartX, armholeD + 4], [dartX + 1.25, bLen]]];
+    if (isCorset) {
+      const dartX2 = waistQ * 0.72;
+      darts.push([[dartX2 - 1.0, bLen], [dartX2, armholeD + 5], [dartX2 + 1.0, bLen]]);
+    }
     if (isFront && p.fba >= 1.5) {
       const dy = armholeD + 5.5, dw = p.fba * 0.45;
       darts.push([[chestQ - 0.5, dy - dw / 2], [chestQ * 0.55, dy + 1], [chestQ - 0.5, dy + dw / 2]]);
