@@ -794,11 +794,8 @@ export default function App() {
               <div
                 id="cadActionBar"
                 dir={lang === 'ar' ? 'rtl' : 'ltr'}
-                className="hidden absolute top-14 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)] glass-panel rounded-xl border border-[var(--border)] px-3 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs"
+                className="hidden absolute top-14 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)] glass-panel rounded-xl border border-[var(--border)] ps-3 pe-10 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs"
               >
-                <span id="cadToolBadge" className="font-semibold text-[var(--primary)] whitespace-nowrap" />
-                <span className="text-[var(--border)]" aria-hidden="true">|</span>
-                <span id="cadToolHint" className="text-[var(--muted-foreground)] truncate max-w-[180px] sm:max-w-[340px]" />
                 <button
                   id="btnCadActionBarClose"
                   type="button"
@@ -810,12 +807,15 @@ export default function App() {
                       bar.style.display = 'none';
                     }
                   }}
-                  className="ms-1 inline-flex items-center justify-center w-7 h-7 rounded-md bg-[var(--secondary)] text-[var(--foreground)] hover:opacity-80 cursor-pointer shrink-0 font-bold"
+                  className="absolute top-1.5 left-1.5 inline-flex items-center justify-center w-7 h-7 rounded-lg bg-rose-500/15 text-rose-600 hover:bg-rose-500/25 border border-rose-500/30 cursor-pointer shrink-0 font-bold text-sm"
                   title="إغلاق"
                   aria-label="إغلاق"
                 >
                   ✕
                 </button>
+                <span id="cadToolBadge" className="font-semibold text-[var(--primary)] whitespace-nowrap" />
+                <span className="text-[var(--border)]" aria-hidden="true">|</span>
+                <span id="cadToolHint" className="text-[var(--muted-foreground)] truncate max-w-[180px] sm:max-w-[340px]" />
                 <span id="rulerReadout" className="hidden font-mono font-semibold text-[var(--primary)] px-1.5" />
                 <div id="cadPolyControls" className="hidden inline-flex items-center gap-1.5">
                   <button
