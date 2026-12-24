@@ -2760,19 +2760,25 @@ export function initStudio(): () => void {
       state.cad.blankMode = false;
       state.cad.customPieces = [];
       state.cad.overrides = {};
-      const basePieces = generatePiecesForCurrentState(state) || [];
+      if (plan.sleeveStyleDetail && plan.sleeveStyleDetail !== 'standard' && plan.sleeveType !== 'sleeveless') {
+        state.cad.overrides.dress_sleeve = { deleted: true };
+        state.cad.overrides.sleeve = { deleted: true };
+        state.cad.overrides.shirt_sleeve = { deleted: true };
+      }
+      const baseLayout = computeLayout(false);
+      const basePieces = baseLayout?.pieces || [];
       let baseMaxY = 0;
       let neckSum = 0;
       let armholeSum = 0;
       for (const bp of basePieces) {
         const bottom = (bp.y || 0) + (bp.h || 0);
         if (bottom > baseMaxY) baseMaxY = bottom;
-        if (Array.isArray(bp.segLengths) && bp.segLengths.length >= 3 && String(bp.id || '').includes('front') || String(bp.id || '').includes('back')) {
+        if (Array.isArray(bp.segLengths) && bp.segLengths.length >= 3 && (String(bp.id || '').includes('front') || String(bp.id || '').includes('back'))) {
           neckSum += Number(bp.segLengths[0] || 0);
           armholeSum += Number(bp.segLengths[2] || 0);
         }
       }
-      const startY = baseMaxY > 10 ? baseMaxY + 6 : 125;
+      const startY = baseMaxY > 10 ? baseMaxY + 8 : 125;
       const seamMetrics = {
         neckHalfCm: neckSum > 10 ? neckSum : undefined,
         armholeCm: armholeSum > 20 ? armholeSum : undefined,
