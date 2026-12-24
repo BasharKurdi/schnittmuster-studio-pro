@@ -1,4 +1,5 @@
 import { Pt } from './geometry';
+import { buildExtraShapeLibrary, EXTRA_SHAPE_IDS } from './shapeLibraryExtra';
 
 export interface ShapeMetrics {
   bust: number;
@@ -461,20 +462,23 @@ const SEEDS: ShapeSeed[] = [
   { id: 'scarf_attached_panel', cat: 'abaya', ar: 'طرحة متصلة بياقة العباية', en: 'Attached Abaya Scarf', qty: 1, arch: 'strip', w: 76, h: 48 },
 ];
 
-export const SHAPE_LIBRARY: Record<string, ParametricShapeDef> = Object.fromEntries(
-  SEEDS.map((s) => [
-    s.id,
-    {
-      id: s.id,
-      category: s.cat,
-      nameAr: s.ar,
-      nameEn: s.en,
-      cutQty: s.qty,
-      onFold: Boolean(s.fold),
-      noteAr: `${s.ar} — قطعة مُعايرة تلقائياً حسب مقاساتك.`,
-      buildPts: (m: ShapeMetrics) => buildArchetypePts(s, m),
-    },
-  ]),
-);
+export const SHAPE_LIBRARY: Record<string, ParametricShapeDef> = {
+  ...Object.fromEntries(
+    SEEDS.map((s) => [
+      s.id,
+      {
+        id: s.id,
+        category: s.cat,
+        nameAr: s.ar,
+        nameEn: s.en,
+        cutQty: s.qty,
+        onFold: Boolean(s.fold),
+        noteAr: `${s.ar} — قطعة مُعايرة تلقائياً حسب مقاساتك.`,
+        buildPts: (m: ShapeMetrics) => buildArchetypePts(s, m),
+      },
+    ]),
+  ),
+  ...buildExtraShapeLibrary(buildArchetypePts),
+};
 
-export const ALL_SHAPE_IDS: string[] = SEEDS.map((s) => s.id);
+export const ALL_SHAPE_IDS: string[] = [...SEEDS.map((s) => s.id), ...EXTRA_SHAPE_IDS];

@@ -352,7 +352,7 @@ async function createApp() {
         `Analyze the garment photo(s) and extract its complete sewing-pattern construction blueprint.\n` +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
         (userNotes ? `Additional user tailoring note (HIGH PRIORITY): ${userNotes}\n` : '') +
-        `Also return "shapeIds": an array of up to 8 exact matching IDs from our 300-shape CAD library below for EVERY special collar, sleeve, cuff, pocket, skirt panel, yoke, hood, cape, placket, bow, strap, trim, pants detail, or abaya detail visible in the photo(s):\n` +
+        `Also return "shapeIds": an array of up to 8 exact matching IDs from our 600-shape CAD library below for EVERY special collar, sleeve, cuff, pocket, skirt panel, yoke, hood, cape, placket, bow, strap, trim, pants detail, or abaya detail visible in the photo(s):\n` +
         `${ALL_SHAPE_IDS.join(', ')}\n` +
         `Return the structured JSON specification.\nJSON Schema:\n${JSON.stringify(PATTERN_RESPONSE_SCHEMA)}`;
 
