@@ -361,13 +361,26 @@ async function createApp() {
       if (cleanedDetailB64) contents.push({ inlineData: { mimeType: detailMimeType, data: cleanedDetailB64 } });
       contents.push(promptText);
 
-      const response = await ai.models.generateContent({
-        model,
-        contents,
-        config: { systemInstruction, responseMimeType: 'application/json' },
-      });
+      const cleanJsonText = (raw: string) =>
+        raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
 
-      const outText = (response.text || '').trim();
+      let response: any;
+      try {
+        response = await ai.models.generateContent({
+          model,
+          contents,
+          config: { systemInstruction, responseMimeType: 'application/json' },
+        });
+      } catch (firstErr) {
+        console.warn('[extract-pattern] Pass 1 retry after transient error:', firstErr);
+        response = await ai.models.generateContent({
+          model,
+          contents,
+          config: { systemInstruction, responseMimeType: 'application/json' },
+        });
+      }
+
+      const outText = cleanJsonText(response.text || '');
       if (!outText) {
         res.status(502).json({ error: 'لم يتمكن المحرك من استخراج بيانات الباترون من هذه الصورة. جرب صورة أوضح للقطعة.' });
         return;
@@ -377,14 +390,14 @@ async function createApp() {
       try {
         const auditContents: any[] = contents.slice(0, -1);
         auditContents.push(
-          `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood/stand/peter_pan/sailor collar, sweetheart/off_shoulder/halter/cowl neckline, mermaid/circle skirtStyle, pantsStyle, abayaStyle, jacketStyle, bishop/tulip/puff/bell/raglan/batwing sleeves, hasCape, hasOversizedBow, hasFlaredCuff, hasCorsetLacing, hasKangarooPocket, hasWeltPocket, hasBeltLoops, hasBib, hasUpperYoke, hasPeplum, hasBowTie, hasRuffleCollar, backTrainCm, zipper/buttons, customPieces). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
+          `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood/stand/peter_pan/sailor collar, sweetheart/off_shoulder/halter/cowl neckline, mermaid/circle skirtStyle, pantsStyle, abayaStyle, jacketStyle, bishop/tulip/puff/bell/raglan/batwing sleeves, hasCape, hasOversizedBow, hasFlaredCuff, hasCorsetLacing, hasKangarooPocket, hasWeltPocket, hasBeltLoops, hasBib, hasUpperYoke, hasPeplum, hasBowTie, hasRuffleCollar, backTrainCm, zipper/buttons, shapeIds, customPieces). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
         );
         const auditRes = await ai.models.generateContent({
           model,
           contents: auditContents,
           config: { systemInstruction, responseMimeType: 'application/json' },
         });
-        const auditedText = (auditRes.text || '').trim();
+        const auditedText = cleanJsonText(auditRes.text || '');
         if (auditedText) parsed = JSON.parse(auditedText);
       } catch (auditErr) {
         console.warn('[extract-pattern] self-audit skipped:', auditErr);

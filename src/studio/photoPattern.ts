@@ -102,7 +102,9 @@ function normalizeDraftPiece(p: any) {
   const grainline = p.grainline
     ? [shift(p.grainline[0]), shift(p.grainline[1])]
     : [[w * 0.5, Math.min(4, h * 0.18)], [w * 0.5, Math.max(h - 4, h * 0.82)]];
-  const foldEdge = p.foldEdge ? [shift(p.foldEdge[0]), shift(p.foldEdge[1])] : null;
+  const foldEdge = p.foldEdge
+    ? [shift(p.foldEdge[0]), shift(p.foldEdge[1])]
+    : (p.onFold ? [[0, Math.min(2, h * 0.1)], [0, Math.max(h - 2, h * 0.9)]] : null);
   const dims = [
     { a: [0, h - 1.5] as Pt, b: [w, h - 1.5] as Pt, label: `${w.toFixed(1)} cm` },
     { a: [1.5, 0] as Pt, b: [1.5, h] as Pt, label: `${h.toFixed(1)} cm` },
