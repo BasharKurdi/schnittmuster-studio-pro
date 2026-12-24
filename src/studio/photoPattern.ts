@@ -66,15 +66,20 @@ function dedupePts(pts: Pt[]): Pt[] {
 
 function smoothCurvedPolygon(pts: Pt[]): Pt[] {
   if (pts.length < 6) return pts;
-  const out: Pt[] = [];
-  const n = pts.length;
-  for (let i = 0; i < n; i++) {
-    const p0 = pts[i];
-    const p1 = pts[(i + 1) % n];
-    out.push([p0[0] * 0.75 + p1[0] * 0.25, p0[1] * 0.75 + p1[1] * 0.25]);
-    out.push([p0[0] * 0.25 + p1[0] * 0.75, p0[1] * 0.25 + p1[1] * 0.75]);
+  let cur = pts;
+  const passes = pts.length <= 24 ? 2 : 1;
+  for (let pass = 0; pass < passes; pass++) {
+    const out: Pt[] = [];
+    const n = cur.length;
+    for (let i = 0; i < n; i++) {
+      const p0 = cur[i];
+      const p1 = cur[(i + 1) % n];
+      out.push([p0[0] * 0.75 + p1[0] * 0.25, p0[1] * 0.75 + p1[1] * 0.25]);
+      out.push([p0[0] * 0.25 + p1[0] * 0.75, p0[1] * 0.25 + p1[1] * 0.75]);
+    }
+    cur = out;
   }
-  return out;
+  return cur;
 }
 
 function normalizeDraftPiece(p: any) {

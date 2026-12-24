@@ -203,7 +203,7 @@ function sanitizePlan(raw: any, lang: 'ar' | 'de', m: Record<string, number>) {
   const forceTailored = category === 'jacket' || category === 'coat' || category === 'vest' || category === 'hoodie' || category === 'other';
 
   const customPieces = Array.isArray(raw?.customPieces)
-    ? raw.customPieces.slice(0, 5).map((cp: any, i: number) => {
+    ? raw.customPieces.slice(0, 12).map((cp: any, i: number) => {
         const pts = Array.isArray(cp?.points)
           ? cp.points
               .slice(0, 40)
@@ -344,7 +344,7 @@ async function createApp() {
         `hasCape (true if shoulder cape/capelet), hasOversizedBow (true if big decorative waist/back bow), hasFlaredCuff (true if bell/ruffled wrist cuff), hasCorsetLacing (true if lace-up corset back), hasKangarooPocket (true if hoodie kangaroo pocket), hasWeltPocket (true if tailored welt pocket), hasBeltLoops (true if waist belt loops), hasBib (true if overall/dungaree bib & straps), ` +
         `skirtStyle (aline/pencil/flared/straight/mermaid/circle), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter/batwing/bishop/tulip), skirtTiers (1-4), ` +
         `pantsStyle (standard/palazzo/culotte/cargo/pleated_pants/jogger), abayaStyle (standard/bisht/cloche/kaftan), jacketStyle (standard/trench/bomber/blazer/cape), ` +
-        `lengthCm (mini ~85, knee ~100, midi ~118, floor ~145), and customPieces (up to 8 pieces in cm for any remaining trim strips, straps, bows, ruffles, facings). ` +
+        `lengthCm (mini ~85, knee ~100, midi ~118, floor ~145), and customPieces (up to 12 bespoke curved pattern pieces in cm for any unusual/asymmetric/draped detail not covered by shapeIds — use 8 to 16 clockwise [x,y] points in cm for smooth organic curves, or 4 points for straight strips/bands). ` +
         `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية). ` +
         `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.`;
 
