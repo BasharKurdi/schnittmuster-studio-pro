@@ -423,7 +423,7 @@ export default async (req: Request) => {
       });
     }
 
-    const outText = (response.text || '').trim();
+    let outText = (response.text || '').trim();
     if (!outText) {
       return Response.json(
         { error: 'لم يتمكن المحرك من استخراج بيانات الباترون من هذه الصورة. جرب صورة أوضح للقطعة.' },
@@ -431,7 +431,33 @@ export default async (req: Request) => {
       );
     }
 
-    const parsed = JSON.parse(outText);
+    let parsed = JSON.parse(outText);
+
+    // Pass 2: Fast automatic self-verification against the photo(s)
+    try {
+      const auditContents: any[] = contents.slice(0, -1); // same photo(s)
+      auditContents.push(
+        `You are a senior master tailor auditing an extracted 2D sewing-pattern JSON against the original garment photo(s).\n` +
+        `Check carefully for ANY missed or wrong detail: hood vs collar, zipper/buttons, neckline depth, waist height, gather ratio, wrap/corset bodice, puff/bell/flutter sleeves, skirt tiers, belt, pockets, shoulder straps, fur/shearling trim strips, or ruffles in customPieces.\n` +
+        `If anything is missing or inaccurate, fix it. Return ONLY the complete, corrected JSON matching the exact same schema.\n` +
+        `Draft JSON to audit:\n${JSON.stringify(parsed)}`,
+      );
+      const auditRes = await ai.models.generateContent({
+        model: fallbackModel,
+        contents: auditContents,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+        },
+      });
+      const auditedText = (auditRes.text || '').trim();
+      if (auditedText) {
+        parsed = JSON.parse(auditedText);
+      }
+    } catch (auditErr) {
+      console.warn('[extract-pattern] self-audit skipped, using Pass 1:', auditErr);
+    }
+
     const plan = sanitizePlan(parsed, measurements);
     return Response.json({ plan });
   } catch (err: any) {

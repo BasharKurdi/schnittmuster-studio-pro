@@ -180,7 +180,10 @@ export function PhotoPatternModal({
         setError(data.error || 'تعذر تحليل الصورة حالياً.');
         return;
       }
-      setPlan(data.plan as ExtractedPatternPlan);
+      const extracted = data.plan as ExtractedPatternPlan;
+      setPlan(extracted);
+      onApplyPlan(extracted);
+      onClose();
     } catch {
       setError('تعذر الاتصال بالخادم. يرجى المحاولة مرة أخرى.');
     } finally {

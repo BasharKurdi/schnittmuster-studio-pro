@@ -1769,6 +1769,7 @@ export function initStudio(): () => void {
       state.garment = btn.dataset.garment || 'tshirt';
       state.photoPatternTitle = '';
       (state as any).photoGeo = null;
+      (state as any).photoPlan = null;
       state.cad.blankMode = false;
       state.selectedPieceId = null;
       state.view.initialized = false;
@@ -2695,6 +2696,7 @@ export function initStudio(): () => void {
     state.fabric = plan.fabric || 'woven';
     state.garment = plan.baseGarment || 'shirt';
     state.photoPatternTitle = plan.garmentTitle || '';
+    (state as any).photoPlan = plan;
     (state as any).photoGeo = {
       necklineDepthCm: plan.necklineDepthCm,
       backNeckDepthCm: plan.backNeckDepthCm,

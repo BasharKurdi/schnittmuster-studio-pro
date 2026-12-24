@@ -570,6 +570,18 @@ export function renderGuideAndBom(state: any, currentNesting: any, currentLayout
       'Knopfleiste arbeiten', 'Knopfleistenstreifen an die vorderen Kanten nähen, umschlagen, bügeln und absteppen.');
   }
 
+  if (state.photoPlan && Array.isArray(state.photoPlan.constructionNotes) && state.photoPlan.constructionNotes.length > 0) {
+    state.photoPlan.constructionNotes.forEach((note: string, idx: number) => {
+      addStep(
+        `ai_step_${idx}`,
+        `خطوة تفصيل من الصورة (${idx + 1})`,
+        note,
+        `KI-Schritt ${idx + 1}`,
+        note,
+      );
+    });
+  }
+
   if (state.garment === 'abaya') {
     addStep('abaya_shoulders',
       state.opts.abayaSleeve === 'classicSleeve' ? 'خياطة الكتفين وتركيب أكمام العباية' : 'خياطة الكتفين وأعلى الأكمام المتصلة',
