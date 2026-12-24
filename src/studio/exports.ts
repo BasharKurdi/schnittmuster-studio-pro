@@ -443,10 +443,14 @@ export function createExportManager(
     } else {
       pageWcm = 21.0; pageHcm = 29.7; marginCm = 1.0;
       tileW = 19.0; tileH = 27.7;
-      cols = Math.max(1, Math.ceil(layout.width / tileW));
-      rows = Math.max(1, Math.ceil(layout.height / tileH));
+      const overlap = 1.0;
+      const stepW = tileW - overlap, stepH = tileH - overlap;
+      cols = Math.max(1, Math.ceil(Math.max(0, layout.width - overlap) / stepW));
+      rows = Math.max(1, Math.ceil(Math.max(0, layout.height - overlap) / stepH));
     }
 
+    const stepW = !isBeamer && format === 'A4' ? tileW - 1.0 : tileW;
+    const stepH = !isBeamer && format === 'A4' ? tileH - 1.0 : tileH;
     const PAGE_W = pageWcm * CM, PAGE_H = pageHcm * CM, MARGIN = marginCm * CM;
     const sewStroke = darkBg ? '1 1 1 RG' : '0.06 0.06 0.08 RG';
     const cutStroke = darkBg ? '0.15 0.90 1.0 RG' : '0.12 0.30 0.78 RG';
@@ -461,7 +465,7 @@ export function createExportManager(
     const pageStreams: string[] = [];
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < cols; col++) {
-        const ox = col * tileW, oy = row * tileH;
+        const ox = col * stepW, oy = row * stepH;
         const pageNum = row * cols + col + 1;
         const ops: string[] = [];
         const tx = (x: number) => (MARGIN + (x - ox) * CM).toFixed(2);

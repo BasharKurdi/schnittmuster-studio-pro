@@ -1125,7 +1125,7 @@ export function generateShirt(state: any) {
   const frontNeckD = 8.2, backNeckD = 2.6;
   const shoulderDrop = 3.2 + p.shoulderSlope;
   const armholeD = m.bust * 0.195 + 2.6 + p.bicepAdj * 0.25;
-  const yokeY = 12.0;
+  const yokeY = Math.min(12.0, armholeD * 0.52);
   const waistY = len * 0.60;
   const hasPleat = state.opts.shirtBack === 'boxPleat';
   const hasCuffs = state.opts.sleeveFinish === 'cuffs';

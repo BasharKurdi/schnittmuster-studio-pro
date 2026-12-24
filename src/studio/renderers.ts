@@ -313,7 +313,10 @@ export function computeNesting(state: any, layout: any) {
   for (const p of layout.pieces) {
     if (isFolded) {
       if (p.onFold) {
-        items.push({ piece: p, dx: p.h, dy: p.w, snapFold: true, copy: 1, rotated180: false, mirror: false });
+        const qty = Math.max(1, p.cutQty || 1);
+        for (let k = 0; k < qty; k++) {
+          items.push({ piece: p, dx: p.h, dy: p.w, snapFold: true, copy: k + 1, rotated180: false, mirror: false });
+        }
       } else {
         const count = Math.max(1, Math.ceil(p.cutQty / 2));
         for (let k = 0; k < count; k++) {
@@ -322,7 +325,10 @@ export function computeNesting(state: any, layout: any) {
       }
     } else {
       if (p.onFold) {
-        items.push({ piece: p, dx: p.h, dy: p.w * 2, snapFold: false, unfolded: true, copy: 1, rotated180: false, mirror: false });
+        const qty = Math.max(1, p.cutQty || 1);
+        for (let k = 0; k < qty; k++) {
+          items.push({ piece: p, dx: p.h, dy: p.w * 2, snapFold: false, unfolded: true, copy: k + 1, rotated180: false, mirror: false });
+        }
       } else {
         for (let k = 0; k < p.cutQty; k++) {
           items.push({ piece: p, dx: p.h, dy: p.w, snapFold: false, copy: k + 1, rotated180: !state.fabricNap && k % 2 === 1, mirror: k % 2 === 1 });
