@@ -802,8 +802,15 @@ export default function App() {
                 <button
                   id="btnCadActionBarClose"
                   type="button"
-                  onClick={() => document.getElementById('cadActionBar')?.classList.add('hidden')}
-                  className="ms-1 inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] cursor-pointer shrink-0"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const bar = document.getElementById('cadActionBar');
+                    if (bar) {
+                      bar.classList.add('hidden');
+                      bar.style.display = 'none';
+                    }
+                  }}
+                  className="ms-1 inline-flex items-center justify-center w-7 h-7 rounded-md bg-[var(--secondary)] text-[var(--foreground)] hover:opacity-80 cursor-pointer shrink-0 font-bold"
                   title="إغلاق"
                   aria-label="إغلاق"
                 >

@@ -767,13 +767,18 @@ export function initStudio(): () => void {
     const hint = document.getElementById('cadToolHint');
     if (badge) badge.textContent = info.name;
     if (hint) hint.textContent = info.hint;
-    const bar = document.getElementById('cadActionBar');
-    if (bar) bar.classList.toggle('hidden', tool === 'pan');
-    document.getElementById('cadPolyControls')?.classList.toggle('hidden', tool !== 'poly');
-    document.getElementById('cadRectControls')?.classList.toggle('hidden', tool !== 'rect');
-    document.getElementById('cadCircleControls')?.classList.toggle('hidden', tool !== 'circle');
-    document.getElementById('cadButtonControls')?.classList.toggle('hidden', tool !== 'buttons');
-    document.getElementById('cadNoteControls')?.classList.toggle('hidden', tool !== 'note');
+    const toggleEl = (id: string, hide: boolean) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.toggle('hidden', hide);
+      el.style.display = hide ? 'none' : '';
+    };
+    toggleEl('cadActionBar', tool === 'pan');
+    toggleEl('cadPolyControls', tool !== 'poly');
+    toggleEl('cadRectControls', tool !== 'rect');
+    toggleEl('cadCircleControls', tool !== 'circle');
+    toggleEl('cadButtonControls', tool !== 'buttons');
+    toggleEl('cadNoteControls', tool !== 'note');
     const vpEl = document.getElementById('viewport');
     if (vpEl) vpEl.style.cursor = tool === 'pan' ? 'grab' : tool === 'move' ? 'move' : 'crosshair';
     const blankBtn = document.getElementById('btnBlankCanvas');
