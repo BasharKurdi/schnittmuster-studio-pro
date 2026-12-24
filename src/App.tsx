@@ -798,7 +798,17 @@ export default function App() {
               >
                 <span id="cadToolBadge" className="font-semibold text-[var(--primary)] whitespace-nowrap" />
                 <span className="text-[var(--border)]" aria-hidden="true">|</span>
-                <span id="cadToolHint" className="text-[var(--muted-foreground)] truncate max-w-[220px] sm:max-w-[340px]" />
+                <span id="cadToolHint" className="text-[var(--muted-foreground)] truncate max-w-[180px] sm:max-w-[340px]" />
+                <button
+                  id="btnCadActionBarClose"
+                  type="button"
+                  onClick={() => document.getElementById('cadActionBar')?.classList.add('hidden')}
+                  className="ms-1 inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] cursor-pointer shrink-0"
+                  title="إغلاق"
+                  aria-label="إغلاق"
+                >
+                  ✕
+                </button>
                 <span id="rulerReadout" className="hidden font-mono font-semibold text-[var(--primary)] px-1.5" />
                 <div id="cadPolyControls" className="hidden inline-flex items-center gap-1.5">
                   <button

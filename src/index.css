@@ -81,6 +81,11 @@ html.dark body {
   box-shadow: var(--shadow-float);
 }
 
+#cadActionBar.hidden,
+#cadActionBar .hidden {
+  display: none !important;
+}
+
 input[type="range"] {
   accent-color: var(--primary);
   cursor: pointer;
