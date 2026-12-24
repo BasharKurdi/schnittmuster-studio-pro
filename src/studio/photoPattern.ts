@@ -1,4 +1,5 @@
 import { polylineLength, Pt, sampleCubic, sampleQuad } from './geometry';
+import { SHAPE_LIBRARY } from './shapeLibrary';
 
 export interface CustomPhotoPieceSpec {
   name: string;
@@ -1409,6 +1410,43 @@ export function buildExtraAccessoryPiecesFromPlan(
       note: ar ? 'صدرية السالوبيت الأمامية مع بطانتها.' : 'Vorderer Latz inkl. Beleg.',
       sewPts: [[0, 0], [11, 0], [15, 26], [0, 26]],
     }));
+  }
+
+  if (Array.isArray((plan as any).shapeIds) && (plan as any).shapeIds.length > 0) {
+    const shapeMetrics = {
+      bust: m.bust || 94,
+      waist,
+      hip: hipHalf * 2,
+      shoulder: m.shoulder || 41,
+      sleeveLength: m.sleeveLength || 60,
+      neckHalf,
+      armhole,
+      skirtLength: m.skirtLength || 60,
+    };
+    const seenIds = new Set<string>();
+    for (const rawId of (plan as any).shapeIds.slice(0, 10)) {
+      const sid = String(rawId || '').trim();
+      if (!sid || seenIds.has(sid)) continue;
+      const def = SHAPE_LIBRARY[sid];
+      if (!def) continue;
+      if (Array.from(existingNames).some((n) => n.includes(def.nameAr.toLowerCase()))) continue;
+      seenIds.add(sid);
+      existingNames.add(def.nameAr.toLowerCase());
+      const pts = def.buildPts(shapeMetrics);
+      pieces.push(normalizeDraftPiece({
+        id: nextId(`lib_${sid}`),
+        name: ar ? def.nameAr : def.nameEn,
+        pdfName: def.nameEn,
+        cutLabel: def.onFold
+          ? (ar ? `${def.cutQty}× على طية القماش` : `${def.cutQty}× im Stoffbruch`)
+          : `${def.cutQty}×`,
+        pdfCutLabel: def.onFold ? `${def.cutQty}x on fold` : `${def.cutQty}x`,
+        cutQty: def.cutQty,
+        onFold: def.onFold,
+        note: def.noteAr,
+        sewPts: pts,
+      }));
+    }
   }
 
   if (pieces.length === 0) return [];

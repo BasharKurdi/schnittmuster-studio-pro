@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import { ALL_SHAPE_IDS } from './src/studio/shapeLibrary.ts';
+
+const VALID_SHAPE_ID_SET = new Set(ALL_SHAPE_IDS);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -349,6 +352,8 @@ async function createApp() {
         `Analyze the garment photo(s) and extract its complete sewing-pattern construction blueprint.\n` +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
         (userNotes ? `Additional user tailoring note (HIGH PRIORITY): ${userNotes}\n` : '') +
+        `Also return "shapeIds": an array of up to 8 exact matching IDs from our 300-shape CAD library below for EVERY special collar, sleeve, cuff, pocket, skirt panel, yoke, hood, cape, placket, bow, strap, trim, pants detail, or abaya detail visible in the photo(s):\n` +
+        `${ALL_SHAPE_IDS.join(', ')}\n` +
         `Return the structured JSON specification.\nJSON Schema:\n${JSON.stringify(PATTERN_RESPONSE_SCHEMA)}`;
 
       const contents: any[] = [{ inlineData: { mimeType, data: cleanedB64 } }];
@@ -414,6 +419,9 @@ async function createApp() {
         bodiceStyle: ['standard', 'wrap', 'corset', 'draped'].includes(parsed?.bodiceStyle) ? parsed.bodiceStyle : 'standard',
         sleeveStyleDetail: ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing', 'bishop', 'tulip'].includes(parsed?.sleeveStyleDetail) ? parsed.sleeveStyleDetail : 'standard',
         skirtTiers: Math.round(clampNum(parsed?.skirtTiers, 1, 4, 1)),
+        shapeIds: Array.isArray(parsed?.shapeIds)
+          ? parsed.shapeIds.map((x: unknown) => String(x || '').trim()).filter((id: string) => VALID_SHAPE_ID_SET.has(id)).slice(0, 10)
+          : [],
       };
       res.json({ plan });
     } catch (err: any) {
