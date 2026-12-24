@@ -1600,7 +1600,7 @@ export function initStudio(): () => void {
     svg.querySelectorAll('.pattern-piece').forEach((el) => {
       el.addEventListener('click', (e) => {
         const tool = state.cad.tool;
-        if (tool === 'poly' || tool === 'rect' || tool === 'notch' || tool === 'dart' || tool === 'grain' || tool === 'ruler' || tool === 'addnode') return;
+        if (tool === 'poly' || tool === 'rect' || tool === 'split' || tool === 'notch' || tool === 'dart' || tool === 'grain' || tool === 'ruler' || tool === 'addnode') return;
         e.stopPropagation();
         selectPiece(el.getAttribute('data-piece-id'));
       });

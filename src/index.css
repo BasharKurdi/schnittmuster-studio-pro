@@ -115,6 +115,13 @@ a:focus-visible {
   cursor: pointer;
 }
 
+.pattern-piece text,
+.pattern-piece line,
+.pattern-piece polyline,
+.pattern-piece circle {
+  pointer-events: none;
+}
+
 .pattern-piece:hover .piece-fill {
   opacity: 0.22;
 }
