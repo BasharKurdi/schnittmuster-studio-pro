@@ -85,7 +85,7 @@ const PATTERN_RESPONSE_SCHEMA = {
     },
     collarType: {
       type: 'string',
-      enum: ['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl'],
+      enum: ['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl', 'peter_pan', 'sailor'],
     },
     lapelWidthCm: {
       type: 'number',
@@ -93,10 +93,28 @@ const PATTERN_RESPONSE_SCHEMA = {
     },
     neckline: {
       type: 'string',
-      enum: ['crew', 'vneck', 'boat', 'square'],
+      enum: ['crew', 'vneck', 'boat', 'square', 'sweetheart', 'off_shoulder', 'halter', 'one_shoulder', 'cowl'],
     },
+    necklineDepthCm: { type: 'number' },
+    backNeckDepthCm: { type: 'number' },
+    waistPosition: { type: 'string', enum: ['empire', 'high', 'natural', 'low'] },
+    gatherRatio: { type: 'number' },
+    slitLengthCm: { type: 'number' },
+    backTrainCm: { type: 'number' },
     hasPrincessSeam: { type: 'boolean' },
     hasBackYoke: { type: 'boolean' },
+    hasUpperYoke: { type: 'boolean' },
+    hasPeplum: { type: 'boolean' },
+    hasBowTie: { type: 'boolean' },
+    hasRuffleCollar: { type: 'boolean' },
+    hasCape: { type: 'boolean' },
+    hasOversizedBow: { type: 'boolean' },
+    hasFlaredCuff: { type: 'boolean' },
+    hasCorsetLacing: { type: 'boolean' },
+    hasKangarooPocket: { type: 'boolean' },
+    hasWeltPocket: { type: 'boolean' },
+    hasBeltLoops: { type: 'boolean' },
+    hasBib: { type: 'boolean' },
     hasChestPocket: { type: 'boolean' },
     hasHipPocket: { type: 'boolean' },
     hasPocketFlap: { type: 'boolean' },
@@ -105,11 +123,22 @@ const PATTERN_RESPONSE_SCHEMA = {
     hasBelt: { type: 'boolean' },
     skirtStyle: {
       type: 'string',
-      enum: ['aline', 'pencil', 'flared', 'straight'],
+      enum: ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle'],
     },
+    bodiceStyle: { type: 'string', enum: ['standard', 'wrap', 'corset', 'draped'] },
+    sleeveStyleDetail: { type: 'string', enum: ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing', 'bishop', 'tulip'] },
+    skirtTiers: { type: 'integer' },
     pantsFit: {
       type: 'string',
       enum: ['slim', 'straight', 'wide'],
+    },
+    pantsStyle: { type: 'string', enum: ['standard', 'palazzo', 'culotte', 'cargo', 'pleated_pants', 'jogger'] },
+    abayaStyle: { type: 'string', enum: ['standard', 'bisht', 'cloche', 'kaftan'] },
+    jacketStyle: { type: 'string', enum: ['standard', 'trench', 'bomber', 'blazer', 'cape'] },
+    shapeIds: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Up to 10 exact matching shape IDs from the 600-shape CAD library.',
     },
     detectedDetails: {
       type: 'array',
@@ -123,7 +152,7 @@ const PATTERN_RESPONSE_SCHEMA = {
     },
     customPieces: {
       type: 'array',
-      description: 'Only populate when category is "other" (e.g., cape, apron, tote bag, poncho) with 1-4 simple clean closed polygon pieces in cm.',
+      description: 'Up to 12 bespoke curved pattern pieces in cm for any unusual/asymmetric/draped detail not covered by shapeIds (8-16 clockwise [x,y] points for curves, or 4 points for straight strips).',
       items: {
         type: 'object',
         properties: {
@@ -349,11 +378,16 @@ async function createApp() {
         `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.`;
 
       const promptText =
-        `Analyze the garment photo(s) and extract its complete sewing-pattern construction blueprint.\n` +
+        `Analyze the garment photo(s) step-by-step using this 6-step tailoring checklist:\n` +
+        `Step 1 (Base Garment): Identify category, baseGarment, useTailoredDraft (true for jackets/coats/blazers/vests/hoodies), fabric, fit, and ease.\n` +
+        `Step 2 (Bodice & Neckline): Identify bodiceStyle, neckline, necklineDepthCm, backNeckDepthCm, collarType, lapelWidthCm, hasPrincessSeam, hasBackYoke, hasUpperYoke, hasCorsetLacing, hasCape, hasBib.\n` +
+        `Step 3 (Sleeves & Cuffs): Identify sleeveType, sleeveStyleDetail, hasCuff, hasFlaredCuff.\n` +
+        `Step 4 (Lower Body & Length): Identify skirtStyle, skirtTiers, waistPosition, gatherRatio, slitLengthCm, backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand.\n` +
+        `Step 5 (Closures, Pockets & Trims): Identify closure, buttonCount, isDoubleBreasted, hasChestPocket, hasHipPocket, hasPocketFlap, hasKangarooPocket, hasWeltPocket, hasBelt, hasBeltLoops, hasBowTie, hasRuffleCollar, hasOversizedBow.\n` +
+        `Step 6 (600-Shape Library & Bespoke Curves): Pick up to 10 exact matching IDs for "shapeIds" from the 600-shape CAD library below, plus up to 12 curved "customPieces" for any unique detail not covered.\n\n` +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
         (userNotes ? `Additional user tailoring note (HIGH PRIORITY): ${userNotes}\n` : '') +
-        `Also return "shapeIds": an array of up to 8 exact matching IDs from our 600-shape CAD library below for EVERY special collar, sleeve, cuff, pocket, skirt panel, yoke, hood, cape, placket, bow, strap, trim, pants detail, or abaya detail visible in the photo(s):\n` +
-        `${ALL_SHAPE_IDS.join(', ')}\n` +
+        `600-shape CAD library IDs:\n${ALL_SHAPE_IDS.join(', ')}\n` +
         `Return the structured JSON specification.\nJSON Schema:\n${JSON.stringify(PATTERN_RESPONSE_SCHEMA)}`;
 
       const contents: any[] = [{ inlineData: { mimeType, data: cleanedB64 } }];
@@ -403,17 +437,37 @@ async function createApp() {
         console.warn('[extract-pattern] self-audit skipped:', auditErr);
       }
 
+      const warnings: string[] = [];
+      const pickEnum = <T extends string>(val: unknown, allowed: readonly T[], fallback: T, labelAr: string): T => {
+        if (typeof val === 'string' && (allowed as readonly string[]).includes(val)) return val as T;
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+          warnings.push(`تم تعديل "${labelAr}" (${String(val)}) إلى القيمة القياسية (${fallback}).`);
+        }
+        return fallback;
+      };
+      const rawShapeIds: string[] = Array.isArray(parsed?.shapeIds)
+        ? parsed.shapeIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+        : [];
+      const validShapeIds = rawShapeIds.filter((id) => VALID_SHAPE_ID_SET.has(id)).slice(0, 10);
+      const invalidShapeIds = rawShapeIds.filter((id) => !VALID_SHAPE_ID_SET.has(id));
+      if (invalidShapeIds.length > 0) {
+        warnings.push(`تم تجاهل ${invalidShapeIds.length} شكل غير معروف من الذكاء الاصطناعي وتم استبداله بالأشكال المعتمدة.`);
+      }
+      if (!cleanedBackB64 && ['jacket', 'coat', 'blazer', 'dress', 'abaya'].includes(String(parsed?.category || ''))) {
+        warnings.push('لم يتم رفع صورة للظهر — تم تقدير تفاصيل الخلف تلقائياً (يمكنك إضافة صورة خلفية لدقة أعلى).');
+      }
+
       const plan = {
         ...sanitizePlan(parsed, lang, measurements),
-        neckline: ['crew', 'vneck', 'boat', 'square', 'sweetheart', 'off_shoulder', 'halter', 'one_shoulder', 'cowl'].includes(parsed?.neckline) ? parsed.neckline : 'crew',
-        collarType: ['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl', 'peter_pan', 'sailor'].includes(parsed?.collarType) ? parsed.collarType : 'none',
-        skirtStyle: ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle'].includes(parsed?.skirtStyle) ? parsed.skirtStyle : 'aline',
-        pantsStyle: ['standard', 'palazzo', 'culotte', 'cargo', 'pleated_pants', 'jogger'].includes(parsed?.pantsStyle) ? parsed.pantsStyle : 'standard',
-        abayaStyle: ['standard', 'bisht', 'cloche', 'kaftan'].includes(parsed?.abayaStyle) ? parsed.abayaStyle : 'standard',
-        jacketStyle: ['standard', 'trench', 'bomber', 'blazer', 'cape'].includes(parsed?.jacketStyle) ? parsed.jacketStyle : 'standard',
+        neckline: pickEnum(parsed?.neckline, ['crew', 'vneck', 'boat', 'square', 'sweetheart', 'off_shoulder', 'halter', 'one_shoulder', 'cowl'] as const, 'crew', 'فتحة الرقبة'),
+        collarType: pickEnum(parsed?.collarType, ['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl', 'peter_pan', 'sailor'] as const, 'none', 'الياقة'),
+        skirtStyle: pickEnum(parsed?.skirtStyle, ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle'] as const, 'aline', 'قصة التنورة'),
+        pantsStyle: pickEnum(parsed?.pantsStyle, ['standard', 'palazzo', 'culotte', 'cargo', 'pleated_pants', 'jogger'] as const, 'standard', 'قصة البنطال'),
+        abayaStyle: pickEnum(parsed?.abayaStyle, ['standard', 'bisht', 'cloche', 'kaftan'] as const, 'standard', 'قصة العباية'),
+        jacketStyle: pickEnum(parsed?.jacketStyle, ['standard', 'trench', 'bomber', 'blazer', 'cape'] as const, 'standard', 'قصة الجاكيت'),
         necklineDepthCm: clampNum(parsed?.necklineDepthCm, 4, 32, parsed?.neckline === 'vneck' ? 18 : parsed?.neckline === 'sweetheart' ? 16 : parsed?.neckline === 'square' ? 12 : 8.5),
         backNeckDepthCm: clampNum(parsed?.backNeckDepthCm, 2, 30, 2.8),
-        waistPosition: ['empire', 'high', 'natural', 'low'].includes(parsed?.waistPosition) ? parsed.waistPosition : 'natural',
+        waistPosition: pickEnum(parsed?.waistPosition, ['empire', 'high', 'natural', 'low'] as const, 'natural', 'موضع الخصر'),
         gatherRatio: clampNum(parsed?.gatherRatio, 1.0, 2.4, 1.0),
         slitLengthCm: clampNum(parsed?.slitLengthCm, 0, 55, 0),
         backTrainCm: clampNum(parsed?.backTrainCm, 0, 85, 0),
@@ -429,12 +483,11 @@ async function createApp() {
         hasWeltPocket: Boolean(parsed?.hasWeltPocket),
         hasBeltLoops: Boolean(parsed?.hasBeltLoops),
         hasBib: Boolean(parsed?.hasBib),
-        bodiceStyle: ['standard', 'wrap', 'corset', 'draped'].includes(parsed?.bodiceStyle) ? parsed.bodiceStyle : 'standard',
-        sleeveStyleDetail: ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing', 'bishop', 'tulip'].includes(parsed?.sleeveStyleDetail) ? parsed.sleeveStyleDetail : 'standard',
+        bodiceStyle: pickEnum(parsed?.bodiceStyle, ['standard', 'wrap', 'corset', 'draped'] as const, 'standard', 'قصة الصدر'),
+        sleeveStyleDetail: pickEnum(parsed?.sleeveStyleDetail, ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing', 'bishop', 'tulip'] as const, 'standard', 'تفصيل الكم'),
         skirtTiers: Math.round(clampNum(parsed?.skirtTiers, 1, 4, 1)),
-        shapeIds: Array.isArray(parsed?.shapeIds)
-          ? parsed.shapeIds.map((x: unknown) => String(x || '').trim()).filter((id: string) => VALID_SHAPE_ID_SET.has(id)).slice(0, 10)
-          : [],
+        shapeIds: validShapeIds,
+        warnings,
       };
       res.json({ plan });
     } catch (err: any) {

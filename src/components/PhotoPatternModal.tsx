@@ -184,8 +184,6 @@ export function PhotoPatternModal({
       }
       const extracted = data.plan as ExtractedPatternPlan;
       setPlan(extracted);
-      onApplyPlan(extracted);
-      onClose();
     } catch {
       setError('تعذر الاتصال بالخادم. يرجى المحاولة مرة أخرى.');
     } finally {
@@ -463,6 +461,11 @@ export function PhotoPatternModal({
                     </ol>
                   </div>
 
+                  {imageB64 && !backImageB64 && (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed">
+                      💡 نصيحة: للفساتين والجاكيتات المعقدة، إضافة صورة للظهر (اختياري) ترفع دقة استخراج تفاصيل الخلف والذيل.
+                    </div>
+                  )}
                   <button
                     type="button"
                     disabled={!imageB64 || loading}
@@ -492,6 +495,15 @@ export function PhotoPatternModal({
                       </div>
                     </div>
                   </div>
+
+                  {Array.isArray((plan as any).warnings) && (plan as any).warnings.length > 0 && (
+                    <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 space-y-1 text-[11px] text-amber-800 dark:text-amber-200">
+                      <div className="font-semibold">تنبيهات الفحص التلقائي:</div>
+                      {(plan as any).warnings.map((w: string, i: number) => (
+                        <div key={i}>• {w}</div>
+                      ))}
+                    </div>
+                  )}
 
                   {plan.detectedDetails.length > 0 && (
                     <div className="space-y-1.5">

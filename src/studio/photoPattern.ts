@@ -806,6 +806,21 @@ export function buildTailoredPiecesFromPlan(
     }
   }
 
+  const existingNames = new Set(pieces.map((p: any) => String(p.name || '').toLowerCase()));
+  const extraFromLib = buildExtraAccessoryPiecesFromPlan(
+    { ...plan, customPieces: [] },
+    m,
+    lang,
+    undefined,
+    0,
+  );
+  for (const ep of extraFromLib) {
+    const nm = String(ep.name || '').toLowerCase();
+    if (!nm || existingNames.has(nm)) continue;
+    existingNames.add(nm);
+    pieces.push(ep);
+  }
+
   return layoutPiecesOnSheet(pieces);
 }
 

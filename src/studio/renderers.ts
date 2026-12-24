@@ -531,6 +531,31 @@ export function renderGuideAndBom(state: any, currentNesting: any, currentLayout
     bom.push({ label: ar ? 'أزرار الأساور' : 'Manschettenknöpfe', val: ar ? '2 زر (11 مم)' : '2 Stück (11 mm)' });
   }
 
+  const pp = (state as any).photoPlan;
+  if (pp) {
+    const hasBom = (kw: string) => bom.some((b) => b.label.includes(kw));
+    if (pp.closure === 'zipper' && !hasBom('سحاب')) {
+      const zLen = Math.round(Math.min(70, Math.max(20, (pp.lengthCm || 60) * 0.75)));
+      bom.push({ label: ar ? 'سحاب رئيسي (من الصورة)' : 'Hauptreißverschluss (Foto)', val: `${zLen} cm` });
+    }
+    if ((pp.closure === 'buttons' || (pp.buttonCount || 0) > 0) && !hasBom('أزرار')) {
+      const cnt = Math.max(1, Math.round(pp.buttonCount || 5));
+      bom.push({ label: ar ? 'أزرار (من الصورة)' : 'Knöpfe (Foto)', val: ar ? `${cnt} أزرار` : `${cnt} Stück` });
+    }
+    if ((pp.collarType && pp.collarType !== 'none') && !hasBom('فازلين')) {
+      bom.push({ label: ar ? 'فازلين لاصق للياغة والمرد' : 'Bügeleinlage (Kragen/Beleg)', val: ar ? '50 × 90 سم' : '50 × 90 cm' });
+    }
+    if (pp.hasCorsetLacing) {
+      bom.push({ label: ar ? 'رباط وحلقات كورسيه + دعامات' : 'Korsett-Schnürung & Stäbchen', val: ar ? 'شريط 2.5 م + 8–10 دعامات' : '2,5 m Band + 8–10 Stäbchen' });
+    }
+    if ((pp.skirtTiers || 1) > 1) {
+      bom.push({ label: ar ? 'قماش إضافي لطبقات التنورة' : 'Zusatzstoff für Rockstufen', val: ar ? `${pp.skirtTiers} طبقات (+0.5–1.0 م)` : `${pp.skirtTiers} Stufen (+0,5–1,0 m)` });
+    }
+    if (pp.hasChestPocket || pp.hasHipPocket || pp.hasWeltPocket || pp.hasKangarooPocket) {
+      bom.push({ label: ar ? 'بطانة جيوب' : 'Taschenfutter', val: ar ? '30 × 50 سم قماش بطانة' : '30 × 50 cm Taschenstoff' });
+    }
+  }
+
   const bomList = document.getElementById('bomList');
   if (bomList) {
     bomList.innerHTML = bom
