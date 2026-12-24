@@ -693,10 +693,16 @@ export function generatePants(state: any) {
 
 export function generateDress(state: any) {
   const t = I18N[state.lang], m = state.m, p = state.posture;
+  const pg = state.photoGeo || null;
   const easeBust = getEffectiveEase(state, 6);
   const easeWaist = getEffectiveEase(state, 3);
   const easeHip = getEffectiveEase(state, 5);
-  const bodiceLen = m.backLength;
+  const waistMult =
+    pg?.waistPosition === 'empire' ? 0.72
+      : pg?.waistPosition === 'high' ? 0.88
+        : pg?.waistPosition === 'low' ? 1.12
+          : 1.0;
+  const bodiceLen = m.backLength * waistMult;
   const skirtLen = Math.max(35, m.dressLength - bodiceLen);
   const chestQBase = (m.bust + easeBust) / 4;
   const waistQ = (m.waist + easeWaist) / 4 + 2.5;
@@ -707,10 +713,15 @@ export function generateDress(state: any) {
   const shoulderDrop = 3.0 + p.shoulderSlope;
   const hasPlacket = state.opts.placket === 'buttonPlacket';
   const hasPleats = state.opts.hemDetail === 'pleats';
-  const hasSlit = state.opts.hemDetail === 'slit';
+  const slitLen = pg?.slitLengthCm && pg.slitLengthCm > 0 ? Math.min(skirtLen - 12, pg.slitLengthCm) : 22;
+  const hasSlit = state.opts.hemDetail === 'slit' || Boolean(pg?.slitLengthCm && pg.slitLengthCm > 0);
+  const gatherMult = pg?.gatherRatio && pg.gatherRatio > 1.05 ? Math.min(2.4, pg.gatherRatio) : 1.0;
 
   function makeBodice(isFront: boolean) {
-    const neckD = isFront ? (state.opts.dressNeck === 'vneck' ? 16 : (state.opts.dressNeck === 'square' ? 12 : 9)) : 2.8;
+    const defaultFrontNeckD = state.opts.dressNeck === 'vneck' ? 16 : (state.opts.dressNeck === 'square' ? 12 : 9);
+    const neckD = isFront
+      ? (pg?.necklineDepthCm ? Math.min(bodiceLen - 5, Math.max(5, pg.necklineDepthCm)) : defaultFrontNeckD)
+      : (pg?.backNeckDepthCm ? Math.min(bodiceLen - 5, Math.max(2, pg.backNeckDepthCm)) : 2.8);
     const fbaExtra = isFront ? p.fba / 2 : 0;
     const chestQ = chestQBase + fbaExtra;
     const onFold = isFront ? !hasPlacket : false;
@@ -761,19 +772,20 @@ export function generateDress(state: any) {
 
   const flare = state.opts.dressSkirt === 'straight' ? 1.5 : (state.opts.dressSkirt === 'flared' ? 18 : 9);
   const pleatExtra = hasPleats ? 6.0 : 0;
-  const hemQ = hipQ + flare + pleatExtra * 0.7;
+  const gatherExtraW = ((m.waist + easeWaist) / 4) * (gatherMult - 1.0);
+  const hemQ = hipQ + flare + pleatExtra * 0.7 + gatherExtraW * 1.15;
   const hipDepth = 20;
 
   function makeSkirt(isFront: boolean) {
-    const wNoDart = (m.waist + easeWaist) / 4 + pleatExtra;
+    const wNoDart = (m.waist + easeWaist) / 4 + pleatExtra + gatherExtraW;
     const onFold = isFront ? !hasPlacket : false;
-    const pWC: Pt = [0, 1.0], pWS: Pt = [wNoDart, 0], pHS: Pt = [hipQ + pleatExtra * 0.5, hipDepth];
+    const pWC: Pt = [0, 1.0], pWS: Pt = [wNoDart, 0], pHS: Pt = [hipQ + pleatExtra * 0.5 + gatherExtraW, hipDepth];
     const pHemS: Pt = [hemQ, skirtLen - (flare > 4 ? 1.2 : 0)], pHemC: Pt = [0, skirtLen];
     const waistPts = sampleQuad(pWC, [wNoDart * 0.55, 1.0], pWS, 12);
-    const sideUpper = sampleQuad(pWS, [hipQ + pleatExtra * 0.5, hipDepth * 0.45], pHS, 10);
+    const sideUpper = sampleQuad(pWS, [hipQ + pleatExtra * 0.5 + gatherExtraW, hipDepth * 0.45], pHS, 10);
     const hemPts = sampleQuad(pHemS, [hemQ * 0.5, skirtLen], pHemC, 12);
     const notches: any[] = [{ p: pHS, dir: [-1, 0], label: t.notches.hip }];
-    if (hasSlit && !isFront) notches.push({ p: [0, skirtLen - 22], dir: [1, 0], label: t.notches.slit });
+    if (hasSlit && !isFront) notches.push({ p: [0, skirtLen - slitLen], dir: [1, 0], label: t.notches.slit });
 
     return buildPiece(state, {
       id: isFront ? 'dress_skirt_front' : 'dress_skirt_back',
@@ -783,7 +795,9 @@ export function generateDress(state: any) {
       pdfCutLabel: onFold ? '1x on fold' : '2x mirrored',
       cutQty: onFold ? 1 : 2,
       onFold,
-      note: state.lang === 'ar' ? 'تُجمع مع خط خصر الصدر وتُطابق علامات الورك.' : 'An die Taillennaht des Oberteils nähen.',
+      note: gatherMult > 1.05
+        ? `زمّ خط الخصر بنسبة ×${gatherMult.toFixed(1)} قبل التجميع مع الصدر.`
+        : 'تُجمع مع خط خصر الصدر وتُطابق علامات الورك.',
       segments: [
         { type: 'seam', pts: waistPts },
         { type: 'seam', pts: sideUpper },

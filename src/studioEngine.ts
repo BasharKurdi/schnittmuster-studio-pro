@@ -1728,6 +1728,7 @@ export function initStudio(): () => void {
     btn.addEventListener('click', () => {
       state.garment = btn.dataset.garment || 'tshirt';
       state.photoPatternTitle = '';
+      (state as any).photoGeo = null;
       state.cad.blankMode = false;
       state.selectedPieceId = null;
       state.view.initialized = false;
@@ -2654,6 +2655,13 @@ export function initStudio(): () => void {
     state.fabric = plan.fabric || 'woven';
     state.garment = plan.baseGarment || 'shirt';
     state.photoPatternTitle = plan.garmentTitle || '';
+    (state as any).photoGeo = {
+      necklineDepthCm: plan.necklineDepthCm,
+      backNeckDepthCm: plan.backNeckDepthCm,
+      waistPosition: plan.waistPosition,
+      gatherRatio: plan.gatherRatio,
+      slitLengthCm: plan.slitLengthCm,
+    };
 
     // Map extracted garment options cleanly onto studio parameters
     state.opts.fit = plan.fit || 'regular';

@@ -25,6 +25,11 @@ export interface ExtractedPatternPlan {
   collarType: 'none' | 'lapel' | 'shirt' | 'stand' | 'hood' | 'shawl';
   lapelWidthCm: number;
   neckline: 'crew' | 'vneck' | 'boat' | 'square';
+  necklineDepthCm?: number;
+  backNeckDepthCm?: number;
+  waistPosition?: 'empire' | 'high' | 'natural' | 'low';
+  gatherRatio?: number;
+  slitLengthCm?: number;
   hasPrincessSeam: boolean;
   hasBackYoke: boolean;
   hasChestPocket: boolean;
@@ -229,7 +234,9 @@ export function buildTailoredPiecesFromPlan(
   const qHip = (hip + plan.easeHipCm) / 4;
   const halfSh = shoulder / 2 + (plan.category === 'coat' ? 1.4 : plan.category === 'jacket' ? 1.0 : 0.4);
   const neckW = Math.max(6.8, bust * 0.075 + (plan.category === 'coat' ? 0.8 : 0.4));
-  const frontNeckD = isLapel ? Math.min(bodyLen * 0.48, 22) : (plan.neckline === 'vneck' ? 16 : 8.5);
+  const frontNeckD = plan.necklineDepthCm
+    ? Math.min(bodyLen * 0.55, Math.max(5, plan.necklineDepthCm))
+    : (isLapel ? Math.min(bodyLen * 0.48, 22) : (plan.neckline === 'vneck' ? 16 : 8.5));
   const backNeckD = 2.6;
   const shDrop = 2.6;
   const armDepth = Math.max(19.5, bust * 0.195 + (plan.category === 'coat' ? 3.2 : 2.2));
