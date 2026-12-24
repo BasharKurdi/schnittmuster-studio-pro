@@ -257,40 +257,45 @@ function sanitizePlan(raw: any, lang: 'ar' | 'de', m: Record<string, number>) {
 async function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '25mb' }));
 
   app.post('/api/extract-pattern', async (req, res) => {
     try {
       const body = req.body || {};
-      const lang: 'ar' | 'de' = body.lang === 'ar' ? 'ar' : 'de';
+      const lang: 'ar' | 'de' = 'ar';
       const mimeType = typeof body.mimeType === 'string' ? body.mimeType.toLowerCase().trim() : '';
       const rawB64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
       const userNotes = sanitizeString(body.notes, 300, '');
 
       if (!ALLOWED_MIMES.has(mimeType)) {
-        res.status(400).json({
-          error: lang === 'ar'
-            ? 'يرجى رفع صورة بصيغة JPG أو PNG أو WebP.'
-            : 'Bitte lade ein Bild im Format JPG, PNG oder WebP hoch.',
-        });
+        res.status(400).json({ error: 'يرجى رفع صورة بصيغة JPG أو PNG أو WebP.' });
         return;
       }
 
       const cleanedB64 = rawB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
       if (!cleanedB64 || !/^[A-Za-z0-9+/=]+$/.test(cleanedB64)) {
-        res.status(400).json({
-          error: lang === 'ar' ? 'بيانات الصورة غير صالحة.' : 'Ungültige Bilddaten.',
-        });
+        res.status(400).json({ error: 'بيانات الصورة غير صالحة.' });
         return;
       }
-      const approxBytes = Math.floor((cleanedB64.length * 3) / 4);
-      if (approxBytes > MAX_IMAGE_BYTES) {
-        res.status(413).json({
-          error: lang === 'ar'
-            ? 'حجم الصورة كبير جداً (الحد الأقصى 6 ميجابايت).'
-            : 'Das Bild ist zu groß (maximal 6 MB).',
-        });
+      if (Math.floor((cleanedB64.length * 3) / 4) > MAX_IMAGE_BYTES) {
+        res.status(413).json({ error: 'حجم الصورة كبير جداً (الحد الأقصى 6 ميجابايت).' });
         return;
+      }
+
+      const backMimeType = typeof body.backMimeType === 'string' ? body.backMimeType.toLowerCase().trim() : '';
+      const rawBackB64 = typeof body.backImageBase64 === 'string' ? body.backImageBase64.trim() : '';
+      let cleanedBackB64 = '';
+      if (rawBackB64 && ALLOWED_MIMES.has(backMimeType)) {
+        const c = rawBackB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+        if (c && /^[A-Za-z0-9+/=]+$/.test(c) && Math.floor((c.length * 3) / 4) <= MAX_IMAGE_BYTES) cleanedBackB64 = c;
+      }
+
+      const detailMimeType = typeof body.detailMimeType === 'string' ? body.detailMimeType.toLowerCase().trim() : '';
+      const rawDetailB64 = typeof body.detailImageBase64 === 'string' ? body.detailImageBase64.trim() : '';
+      let cleanedDetailB64 = '';
+      if (rawDetailB64 && ALLOWED_MIMES.has(detailMimeType)) {
+        const c = rawDetailB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+        if (c && /^[A-Za-z0-9+/=]+$/.test(c) && Math.floor((c.length * 3) / 4) <= MAX_IMAGE_BYTES) cleanedDetailB64 = c;
       }
 
       const rawM = body.measurements && typeof body.measurements === 'object' ? body.measurements : {};
@@ -310,93 +315,93 @@ async function createApp() {
 
       const ai = getAiClient();
       if (!ai) {
-        res.status(503).json({
-          error: lang === 'ar'
-            ? 'مفتاح Gemini API غير مهيأ على الخادم. يرجى التحقق من Settings > Secrets.'
-            : 'Der Gemini API-Schlüssel ist auf dem Server nicht konfiguriert. Bitte prüfe Settings > Secrets.',
-        });
+        res.status(503).json({ error: 'مفتاح Gemini API غير مهيأ على الخادم. يرجى إضافة GEMINI_API_KEY.' });
         return;
       }
 
-      const langName = lang === 'ar' ? 'Arabic (العربية)' : 'German (Deutsch)';
+      const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+      const photoDesc =
+        cleanedBackB64 && cleanedDetailB64
+          ? 'You are given THREE photos of the SAME garment: Image 1 = FRONT, Image 2 = BACK, Image 3 = SIDE / DETAIL.'
+          : cleanedBackB64
+            ? 'You are given TWO photos of the SAME garment: Image 1 = FRONT and Image 2 = BACK.'
+            : cleanedDetailB64
+              ? 'You are given TWO photos of the SAME garment: Image 1 = FRONT and Image 2 = SIDE / DETAIL.'
+              : '';
+
       const systemInstruction =
         `You are a master bespoke tailor and 2D sewing-pattern CAD drafter (Müller & Sohn / Burda standard). ` +
-        `Analyze the garment shown in the photo carefully and return ONLY valid JSON matching the requested schema. ` +
-        `Write garmentTitle, detectedDetails, constructionNotes, and any customPieces names in ${langName}. ` +
-        `Be accurate about whether it is a jacket, coat, vest, hoodie, shirt, dress, skirt, pants, tshirt, abaya, or other garment. ` +
-        `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true and accurately identify closure type, lapel/collar style, princess seams, back yoke, chest/hip pockets, flaps, cuffs, hem band, sleeve construction (twoPiece for structured jackets/blazers/coats, setIn for casual jackets/hoodies), and realistic tailoring ease in cm calibrated to the user's measurements. ` +
-        `For standard t-shirts, shirts, dresses, skirts, pants, or abayas with no specialized jacket lapels/princess panels, set useTailoredDraft=false unless special tailored panels are clearly visible.`;
+        `Inspect the ENTIRE garment photo(s) with extreme precision — including dark fabrics, seams, darts, pleats, hoods, collars, trims, and closures. ` +
+        (photoDesc ? `${photoDesc} ` : '') +
+        `Return ONLY valid JSON matching the schema, including necklineDepthCm, backNeckDepthCm, waistPosition (empire/high/natural/low), gatherRatio (1.0-2.4), slitLengthCm (0-55), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter), skirtTiers (1-4), and customPieces (up to 8 pieces in cm for fur/shearling trim strips, shoulder straps, bows, ruffles, facings). ` +
+        `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية). ` +
+        `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.`;
 
       const promptText =
-        `Analyze this garment photo and extract its complete sewing-pattern construction blueprint.\n` +
+        `Analyze the garment photo(s) and extract its complete sewing-pattern construction blueprint.\n` +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
-        (userNotes ? `Additional user tailoring note: ${userNotes}\n` : '') +
-        `Return the structured JSON specification.`;
+        (userNotes ? `Additional user tailoring note (HIGH PRIORITY): ${userNotes}\n` : '') +
+        `Return the structured JSON specification.\nJSON Schema:\n${JSON.stringify(PATTERN_RESPONSE_SCHEMA)}`;
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction: systemInstruction,
-        input: [
-          {
-            type: 'image',
-            mime_type: mimeType,
-            data: cleanedB64,
-          },
-          {
-            type: 'text',
-            text: promptText,
-          },
-        ],
-        generation_config: {
-          thinking_level: 'low',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: PATTERN_RESPONSE_SCHEMA,
-        },
-        store: false,
+      const contents: any[] = [{ inlineData: { mimeType, data: cleanedB64 } }];
+      if (cleanedBackB64) contents.push({ inlineData: { mimeType: backMimeType, data: cleanedBackB64 } });
+      if (cleanedDetailB64) contents.push({ inlineData: { mimeType: detailMimeType, data: cleanedDetailB64 } });
+      contents.push(promptText);
+
+      const response = await ai.models.generateContent({
+        model,
+        contents,
+        config: { systemInstruction, responseMimeType: 'application/json' },
       });
 
-      const outText = (interaction.output_text || '').trim();
+      const outText = (response.text || '').trim();
       if (!outText) {
-        res.status(502).json({
-          error: lang === 'ar'
-            ? 'لم يتمكن المحرك من استخراج بيانات الباترون من هذه الصورة. جرب صورة أوضح للقطعة.'
-            : 'Aus diesem Foto konnten keine Schnittdaten extrahiert werden. Bitte versuche ein klareres Foto.',
-        });
+        res.status(502).json({ error: 'لم يتمكن المحرك من استخراج بيانات الباترون من هذه الصورة. جرب صورة أوضح للقطعة.' });
         return;
       }
 
-      const parsed = JSON.parse(outText);
-      const plan = sanitizePlan(parsed, lang, measurements);
+      let parsed = JSON.parse(outText);
+      try {
+        const auditContents: any[] = contents.slice(0, -1);
+        auditContents.push(
+          `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood vs collar, zipper/buttons, necklineDepthCm, waistPosition, gatherRatio, bodiceStyle, sleeveStyleDetail, skirtTiers, belt, pockets, straps, fur/trim strips in customPieces). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
+        );
+        const auditRes = await ai.models.generateContent({
+          model,
+          contents: auditContents,
+          config: { systemInstruction, responseMimeType: 'application/json' },
+        });
+        const auditedText = (auditRes.text || '').trim();
+        if (auditedText) parsed = JSON.parse(auditedText);
+      } catch (auditErr) {
+        console.warn('[extract-pattern] self-audit skipped:', auditErr);
+      }
+
+      const plan = {
+        ...sanitizePlan(parsed, lang, measurements),
+        necklineDepthCm: clampNum(parsed?.necklineDepthCm, 4, 32, parsed?.neckline === 'vneck' ? 18 : parsed?.neckline === 'square' ? 12 : 8.5),
+        backNeckDepthCm: clampNum(parsed?.backNeckDepthCm, 2, 30, 2.8),
+        waistPosition: ['empire', 'high', 'natural', 'low'].includes(parsed?.waistPosition) ? parsed.waistPosition : 'natural',
+        gatherRatio: clampNum(parsed?.gatherRatio, 1.0, 2.4, 1.0),
+        slitLengthCm: clampNum(parsed?.slitLengthCm, 0, 55, 0),
+        bodiceStyle: ['standard', 'wrap', 'corset', 'draped'].includes(parsed?.bodiceStyle) ? parsed.bodiceStyle : 'standard',
+        sleeveStyleDetail: ['standard', 'puff', 'bell', 'raglan', 'flutter'].includes(parsed?.sleeveStyleDetail) ? parsed.sleeveStyleDetail : 'standard',
+        skirtTiers: Math.round(clampNum(parsed?.skirtTiers, 1, 4, 1)),
+      };
       res.json({ plan });
     } catch (err: any) {
       const status = Number(err?.status || err?.statusCode) || 500;
       const msg = String(err?.message || 'Unexpected error');
-      const lang: 'ar' | 'de' = req.body?.lang === 'ar' ? 'ar' : 'de';
       if (status === 403 || msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')) {
-        res.status(403).json({
-          error: lang === 'ar'
-            ? 'مفتاح Gemini API غير صالح أو يفتقر للصلاحية. يرجى التحقق من Settings > Secrets.'
-            : 'Der Gemini API-Schlüssel ist ungültig oder hat keine Berechtigung. Bitte prüfe Settings > Secrets.',
-        });
+        res.status(403).json({ error: 'مفتاح Gemini API غير صالح أو يفتقر للصلاحية.' });
         return;
       }
       if (status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
-        res.status(429).json({
-          error: lang === 'ar'
-            ? 'تم تجاوز حد الطلبات المؤقت. يرجى المحاولة بعد قليل.'
-            : 'Das temporäre Anfrage-Limit wurde erreicht. Bitte versuche es in Kürze erneut.',
-        });
+        res.status(429).json({ error: 'تم تجاوز حد الطلبات المؤقت. يرجى المحاولة بعد قليل.' });
         return;
       }
       console.error('[extract-pattern]', err);
-      res.status(500).json({
-        error: lang === 'ar'
-          ? 'حدث خطأ أثناء تحليل الصورة. يرجى المحاولة مرة أخرى.'
-          : 'Bei der Bildanalyse ist ein Fehler aufgetreten. Bitte versuche es erneut.',
-      });
+      res.status(500).json({ error: 'حدث خطأ أثناء تحليل الصورة. يرجى المحاولة مرة أخرى.' });
     }
   });
 
