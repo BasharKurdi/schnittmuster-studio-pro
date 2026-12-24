@@ -287,30 +287,48 @@ export default async (req: Request) => {
       }
     }
 
+    const detailMimeType = typeof body.detailMimeType === 'string' ? body.detailMimeType.toLowerCase().trim() : '';
+    const rawDetailB64 = typeof body.detailImageBase64 === 'string' ? body.detailImageBase64.trim() : '';
+    let cleanedDetailB64 = '';
+    if (rawDetailB64 && ALLOWED_MIMES.has(detailMimeType)) {
+      const candidate = rawDetailB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+      if (candidate && /^[A-Za-z0-9+/=]+$/.test(candidate) && Math.floor((candidate.length * 3) / 4) <= MAX_IMAGE_BYTES) {
+        cleanedDetailB64 = candidate;
+      }
+    }
+
     const ai = new GoogleGenAI({});
-    const model = (Netlify.env.get('GEMINI_MODEL') || 'gemini-3.8-flash').trim();
+    const primaryModel = (Netlify.env.get('GEMINI_MODEL') || 'gemini-3.1-pro-preview').trim();
+    const fallbackModel = 'gemini-3.8-flash';
+
+    const photoDesc =
+      cleanedBackB64 && cleanedDetailB64
+        ? 'You are given THREE photos of the SAME garment: Image 1 = FRONT view, Image 2 = BACK view, Image 3 = SIDE / DETAIL close-up. Combine ALL details from all three views.'
+        : cleanedBackB64
+          ? 'You are given TWO photos of the SAME garment: Image 1 = FRONT view and Image 2 = BACK view. Combine all front AND back construction details.'
+          : cleanedDetailB64
+            ? 'You are given TWO photos of the SAME garment: Image 1 = FRONT view and Image 2 = SIDE / DETAIL close-up. Combine all details from both views.'
+            : '';
 
     const systemInstruction =
       `You are a master bespoke tailor and 2D sewing-pattern CAD drafter (Müller & Sohn / Burda standard). ` +
-      `Inspect the ENTIRE garment photo(s) with extreme precision — do NOT miss ANY visible construction detail. ` +
-      (cleanedBackB64
-        ? `You are given TWO photos of the SAME garment: Image 1 is the FRONT view and Image 2 is the BACK view. Combine all front AND back construction details (such as back zipper, back cutout/neckline, back yoke, back slit/vent, back darts, tie-back straps, buttons). `
-        : '') +
+      `Inspect the ENTIRE garment photo(s) with extreme precision — including dark fabrics, subtle seams, darts, pleats, hoods, collars, trims, and closures. ` +
+      (photoDesc ? `${photoDesc} ` : '') +
       `Check and report EVERY detail: ` +
       `1) Closure: visible or invisible zipper (front/back/side -> closure="zipper"), buttons & exact buttonCount & placket (closure="buttons"), open front, or pullover. ` +
-      `2) Neckline & collar: crew, vneck, boat, square, lapel, shirt, stand, hood, shawl. ` +
+      `2) Neckline & collar: crew, vneck, boat, square, lapel, shirt, stand, hood (set collarType="hood" whenever a hood is visible!), shawl. ` +
       `3) Straps, sleeves & cuffs: shoulder tie straps/ribbons, spaghetti straps, sleeveless, short, threequarter, setIn, twoPiece, cuffs, elastic. ` +
       `4) Waist & silhouette: belt/sash (hasBelt=true), princess seams, gathers/pleats, tiers/ruffles, slits, hem band, back yoke. ` +
       `5) Pockets: chest pockets (hasChestPocket), hip/side/patch pockets (hasHipPocket), pocket flaps (hasPocketFlap). ` +
       `6) customPieces: ALWAYS populate customPieces (up to 6 pieces in cm) for ANY extra visible pattern or trim pieces not in a plain base block — such as fur/shearling trim strips along seams or sleeves (شرائط الفرو على القصات والأكمام), collar latch/buckle tabs (لسان قفل الياقة), shoulder tie straps/ribbons (أربطة الكتف), bows (فيونكة), ruffles/tiers (كشكشة), neck/armhole facings (سجاف الرقبة), zipper facing (سجاف السحاب), or decorative sashes. ` +
-      `Return ONLY valid JSON matching the requested schema. Write garmentTitle, detectedDetails (6 to 8 thorough Arabic bullet points covering every detail), constructionNotes (4 to 6 practical Arabic sewing steps including zipper/buttons/straps/belt installation), and customPieces names in Arabic (العربية). ` +
+      `Return ONLY valid JSON matching the requested schema. Write garmentTitle, detectedDetails (6 to 8 thorough Arabic bullet points covering every detail), constructionNotes (4 to 6 practical Arabic sewing steps including zipper/buttons/straps/belt/hood installation), and customPieces names in Arabic (العربية). ` +
       `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true. ` +
       `For dresses, skirts, pants, shirts, t-shirts, or abayas, set useTailoredDraft=false unless it has structured jacket lapels/princess panels.`;
 
     const promptText =
-      `Analyze the garment photo${cleanedBackB64 ? 's (Image 1 = FRONT, Image 2 = BACK)' : ''} and extract its complete sewing-pattern construction blueprint without missing any detail.\n` +
+      `Analyze the garment photo(s) and extract its complete sewing-pattern construction blueprint without missing any detail.\n` +
       `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
-      (userNotes ? `Additional user tailoring note: ${userNotes}\n` : '') +
+      (userNotes ? `Additional user tailoring note (HIGH PRIORITY — follow this strictly): ${userNotes}\n` : '') +
       `Return the structured JSON specification.\nJSON Schema:\n` +
       JSON.stringify(PATTERN_RESPONSE_SCHEMA);
 
@@ -330,16 +348,37 @@ export default async (req: Request) => {
         },
       });
     }
+    if (cleanedDetailB64) {
+      contents.push({
+        inlineData: {
+          mimeType: detailMimeType,
+          data: cleanedDetailB64,
+        },
+      });
+    }
     contents.push(promptText);
 
-    const response = await ai.models.generateContent({
-      model,
-      contents,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-      },
-    });
+    let response: any;
+    try {
+      response = await ai.models.generateContent({
+        model: primaryModel,
+        contents,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+        },
+      });
+    } catch (primaryErr) {
+      console.warn('[extract-pattern] primary model failed, falling back to flash:', primaryErr);
+      response = await ai.models.generateContent({
+        model: fallbackModel,
+        contents,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+        },
+      });
+    }
 
     const outText = (response.text || '').trim();
     if (!outText) {

@@ -867,17 +867,48 @@ export function buildExtraAccessoryPiecesFromPlan(
     }));
   }
 
+  if (plan.collarType === 'hood' && !Array.from(existingNames).some((n) => n.includes('قبعة') || n.includes('hood'))) {
+    pieces.push(normalizeDraftPiece({
+      id: nextId('hood'),
+      name: ar ? 'القبعة (قطعتان)' : 'Kapuze (2-teilig)',
+      pdfName: '2-Piece Hood',
+      cutLabel: ar ? '2× متقابلان (+ 2× بطانة)' : '2× gegengleich (+ 2× Futter)',
+      pdfCutLabel: '2x mirrored (+ 2x lining)',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'خِط القوس الخلفي للقطعتين معاً ثم ركّب القبعة على فتحة الرقبة.' : 'Hintere Rundung schließen und in den Halsausschnitt einsetzen.',
+      sewPts: [
+        [0, 35],
+        [0, 4],
+        [6, 0],
+        [20, 0],
+        [27, 6],
+        [28, 22],
+        [23, 33],
+        [12, 36],
+      ],
+    }));
+  }
+
   if (plan.hasHipPocket && !Array.from(existingNames).some((n) => n.includes('جيب'))) {
     pieces.push(normalizeDraftPiece({
       id: nextId('hip_pocket'),
-      name: ar ? 'جيب جانبي / سفلي' : 'Hüfttasche',
-      pdfName: 'Hip Pocket',
-      cutLabel: '2×',
-      pdfCutLabel: '2x',
-      cutQty: 2,
+      name: ar ? 'كيس جيب جانبي' : 'Seitentaschenbeutel',
+      pdfName: 'Side Seam Pocket Bag',
+      cutLabel: ar ? '4× (قطعتان لكل جانب)' : '4× (2 pro Seite)',
+      pdfCutLabel: '4x (2 per side)',
+      cutQty: 4,
       onFold: false,
-      note: ar ? 'جيب جانبي أو سفلي للقطعة.' : 'Seitentasche / Hüfttasche.',
-      sewPts: [[0, 0], [15, 0], [15, 17], [0, 17]],
+      note: ar ? 'كيس جيب جانبي مخفي يُخاط في خط الجنب.' : 'Nahttaschenbeutel für die Seitennaht.',
+      sewPts: [
+        [0, 0],
+        [10, 0],
+        [16, 6],
+        [16, 20],
+        [12, 26],
+        [4, 26],
+        [0, 19],
+      ],
     }));
   }
 

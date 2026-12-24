@@ -66,7 +66,7 @@ async function compressImageToJpeg(file: File): Promise<{ dataUrl: string; base6
       el.onerror = () => reject(new Error('Image load failed'));
       el.src = bitmapUrl;
     });
-    const maxDim = 1400;
+    const maxDim = 1800;
     const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
     const w = Math.max(1, Math.round(img.naturalWidth * scale));
     const h = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -78,7 +78,7 @@ async function compressImageToJpeg(file: File): Promise<{ dataUrl: string; base6
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
     const base64 = dataUrl.split(',')[1] || '';
     return { dataUrl, base64, mimeType: 'image/jpeg' };
   } finally {
@@ -97,12 +97,16 @@ export function PhotoPatternModal({
   const t = COPY[lang];
   const fileRef = useRef<HTMLInputElement>(null);
   const backFileRef = useRef<HTMLInputElement>(null);
+  const detailFileRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [imageB64, setImageB64] = useState<string>('');
   const [mimeType, setMimeType] = useState<string>('image/jpeg');
   const [backPreviewUrl, setBackPreviewUrl] = useState<string>('');
   const [backImageB64, setBackImageB64] = useState<string>('');
   const [backMimeType, setBackMimeType] = useState<string>('image/jpeg');
+  const [detailPreviewUrl, setDetailPreviewUrl] = useState<string>('');
+  const [detailImageB64, setDetailImageB64] = useState<string>('');
+  const [detailMimeType, setDetailMimeType] = useState<string>('image/jpeg');
   const [notes, setNotes] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
@@ -139,6 +143,20 @@ export function PhotoPatternModal({
     }
   };
 
+  const handleDetailFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    setError('');
+    setPlan(null);
+    try {
+      const prepared = await compressImageToJpeg(file);
+      setDetailPreviewUrl(prepared.dataUrl);
+      setDetailImageB64(prepared.base64);
+      setDetailMimeType(prepared.mimeType);
+    } catch {
+      setError('تعذر قراءة الصورة التفصيلية.');
+    }
+  };
+
   const handleAnalyze = async () => {
     if (!imageB64 || loading) return;
     setLoading(true);
@@ -151,6 +169,7 @@ export function PhotoPatternModal({
           imageBase64: imageB64,
           mimeType,
           ...(backImageB64 ? { backImageBase64: backImageB64, backMimeType } : {}),
+          ...(detailImageB64 ? { detailImageBase64: detailImageB64, detailMimeType } : {}),
           lang,
           measurements,
           notes: notes.trim(),
@@ -176,9 +195,12 @@ export function PhotoPatternModal({
     setImageB64('');
     setBackPreviewUrl('');
     setBackImageB64('');
+    setDetailPreviewUrl('');
+    setDetailImageB64('');
     setNotes('');
     if (fileRef.current) fileRef.current.value = '';
     if (backFileRef.current) backFileRef.current.value = '';
+    if (detailFileRef.current) detailFileRef.current.value = '';
   };
 
   const pieceSummary = plan ? summarizeExtractedPieces(plan, lang) : [];
@@ -326,6 +348,51 @@ export function PhotoPatternModal({
                 </div>
               )}
 
+              {/* Optional Side / Detail Close-up Upload */}
+              <input
+                ref={detailFileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleDetailFile(e.target.files?.[0])}
+              />
+              {!detailPreviewUrl ? (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => detailFileRef.current?.click()}
+                  className="w-full py-2 px-3 rounded-xl border border-dashed border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)]/60 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <span>+ صورة جانبية أو تفصيلية (اختياري — للياقة، القبعة، الكم)</span>
+                </button>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+                    <span className="font-medium">صورة تفصيلية / جانبية</span>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setDetailPreviewUrl('');
+                        setDetailImageB64('');
+                        setPlan(null);
+                        if (detailFileRef.current) detailFileRef.current.value = '';
+                      }}
+                      className="text-red-500 hover:underline cursor-pointer"
+                    >
+                      إزالة
+                    </button>
+                  </div>
+                  <div className="relative rounded-xl overflow-hidden border border-[var(--border)] bg-[var(--background)]">
+                    <img
+                      src={detailPreviewUrl}
+                      alt="Uploaded garment detail view"
+                      className="w-full max-h-[140px] object-contain mx-auto block"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-1">
                 <label className="block text-[11px] font-medium text-[var(--muted-foreground)]">{t.noteLabel}</label>
                 <input
@@ -436,6 +503,90 @@ export function PhotoPatternModal({
                       </div>
                     </div>
                   )}
+
+                  {/* Interactive Tailor Check — 1-tap toggle before drawing */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-[11px] font-medium text-[var(--muted-foreground)]">
+                      مراجعة الخياط (تعديل سريع قبل الرسم)
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          {
+                            label: 'قبعة (Hood)',
+                            active: plan.collarType === 'hood',
+                            onClick: () =>
+                              setPlan({ ...plan, collarType: plan.collarType === 'hood' ? 'none' : 'hood' }),
+                          },
+                          {
+                            label: 'سحاب',
+                            active: plan.closure === 'zipper',
+                            onClick: () =>
+                              setPlan({ ...plan, closure: plan.closure === 'zipper' ? 'pullover' : 'zipper' }),
+                          },
+                          {
+                            label: 'أزرار',
+                            active: plan.closure === 'buttons',
+                            onClick: () =>
+                              setPlan({
+                                ...plan,
+                                closure: plan.closure === 'buttons' ? 'pullover' : 'buttons',
+                                buttonCount: plan.buttonCount || 5,
+                              }),
+                          },
+                          {
+                            label: 'حزام خصر',
+                            active: plan.hasBelt,
+                            onClick: () => setPlan({ ...plan, hasBelt: !plan.hasBelt }),
+                          },
+                          {
+                            label: 'جيب صدر',
+                            active: plan.hasChestPocket,
+                            onClick: () => setPlan({ ...plan, hasChestPocket: !plan.hasChestPocket }),
+                          },
+                          {
+                            label: 'جيوب جانبية',
+                            active: plan.hasHipPocket,
+                            onClick: () => setPlan({ ...plan, hasHipPocket: !plan.hasHipPocket }),
+                          },
+                          {
+                            label: 'أساور كم',
+                            active: plan.hasCuff,
+                            onClick: () => setPlan({ ...plan, hasCuff: !plan.hasCuff }),
+                          },
+                          {
+                            label: 'كمر سفلي',
+                            active: plan.hasHemBand,
+                            onClick: () => setPlan({ ...plan, hasHemBand: !plan.hasHemBand }),
+                          },
+                          {
+                            label: 'قصات برنسيس',
+                            active: plan.hasPrincessSeam,
+                            onClick: () => setPlan({ ...plan, hasPrincessSeam: !plan.hasPrincessSeam }),
+                          },
+                          {
+                            label: 'سفرة خلفية',
+                            active: plan.hasBackYoke,
+                            onClick: () => setPlan({ ...plan, hasBackYoke: !plan.hasBackYoke }),
+                          },
+                        ] as const
+                      ).map((chip) => (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          onClick={chip.onClick}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                            chip.active
+                              ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]'
+                              : 'bg-[var(--card)] text-[var(--muted-foreground)] border-[var(--border)] hover:text-[var(--foreground)]'
+                          }`}
+                        >
+                          {chip.active ? '✓ ' : '+ '}
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-medium text-[var(--muted-foreground)]">{t.piecesTitle}</div>
