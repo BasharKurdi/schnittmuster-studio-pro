@@ -1478,3 +1478,216 @@ export function buildExtraAccessoryPiecesFromPlan(
   return laid.map((p: any) => ({ ...p, y: (p.y || 0) + offsetY }));
 }
 
+export function buildBridalCorsetGownPieces(
+  plan: ExtractedPatternPlan,
+  m: Record<string, number>,
+  lang: 'ar' | 'de' = 'ar',
+): any[] {
+  const ar = lang === 'ar';
+  const pieces: any[] = [];
+  let idx = 1;
+  const nextId = (slug: string) => `bridal_${slug}_${idx++}_${Date.now()}`;
+
+  const pAny = plan as any;
+  const totalPanels = [6, 8, 10].includes(Number(pAny.corsetPanels)) ? Number(pAny.corsetPanels) : 8;
+  const halfPanels = totalPanels / 2; // 3, 4, or 5 panels per half-body
+  const hasBoning = Boolean(pAny.hasBoningChannels ?? true);
+  const backClosure: string = pAny.backClosureType || (pAny.hasCorsetLacing ? 'lacing' : 'invisible_zipper');
+  const isLacing = backClosure === 'lacing';
+
+  const bustHalf = Math.max(36, (m.bust || 94) / 2);
+  const waistHalf = Math.max(28, (m.waist || 76) / 2 - (isLacing ? 2.5 : 0.5));
+  const hipHalf = Math.max(40, (m.hip || 100) / 2);
+  const bodiceH = Math.max(28, Math.min(46, (m.backLength || 41) * 0.88));
+  const bustY = bodiceH * 0.36;
+  const waistY = bodiceH * 0.84;
+
+  const panelLabels: Record<number, { ar: string; en: string; fold?: boolean }[]> = {
+    3: [
+      { ar: 'كورسيه قطعة 1 – أمام منتصف', en: 'Corset 1 - Center Front', fold: true },
+      { ar: 'كورسيه قطعة 2 – جانب', en: 'Corset 2 - Side Panel' },
+      { ar: 'كورسيه قطعة 3 – خلف منتصف', en: 'Corset 3 - Center Back' },
+    ],
+    4: [
+      { ar: 'كورسيه قطعة 1 – أمام منتصف', en: 'Corset 1 - Center Front', fold: true },
+      { ar: 'كورسيه قطعة 2 – أمام جانبي', en: 'Corset 2 - Side Front' },
+      { ar: 'كورسيه قطعة 3 – خلف جانبي', en: 'Corset 3 - Side Back' },
+      { ar: 'كورسيه قطعة 4 – خلف منتصف', en: 'Corset 4 - Center Back' },
+    ],
+    5: [
+      { ar: 'كورسيه قطعة 1 – أمام منتصف', en: 'Corset 1 - Center Front', fold: true },
+      { ar: 'كورسيه قطعة 2 – أمام جانبي', en: 'Corset 2 - Side Front' },
+      { ar: 'كورسيه قطعة 3 – جانب', en: 'Corset 3 - Side Panel' },
+      { ar: 'كورسيه قطعة 4 – خلف جانبي', en: 'Corset 4 - Side Back' },
+      { ar: 'كورسيه قطعة 5 – خلف منتصف', en: 'Corset 5 - Center Back' },
+    ],
+  };
+
+  const defs = panelLabels[halfPanels] || panelLabels[4];
+  const baseTopW = bustHalf / halfPanels;
+  const baseWaistW = waistHalf / halfPanels;
+  const baseHemW = (waistHalf + (hipHalf - waistHalf) * 0.35) / halfPanels;
+
+  defs.forEach((def, i) => {
+    const isCenterFront = Boolean(def.fold);
+    const isCenterBack = i === defs.length - 1;
+    const topW = isCenterBack && isLacing ? Math.max(4.5, baseTopW - 1.25) : baseTopW;
+    const midW = isCenterBack && isLacing ? Math.max(4.0, baseWaistW - 1.25) : baseWaistW;
+    const hemW = isCenterBack && isLacing ? Math.max(4.5, baseHemW - 1.25) : baseHemW;
+    const topDrop = isCenterFront && pAny.neckline === 'sweetheart' ? 2.4 : isCenterBack ? 2.0 : 0.6;
+    const dxW = (topW - midW) * 0.5;
+    const dxH = (topW - hemW) * 0.5;
+
+    const leftX = isCenterFront ? 0 : dxW;
+    const rightX = isCenterFront ? midW : topW - dxW;
+    const leftHemX = isCenterFront ? 0 : dxH;
+    const rightHemX = isCenterFront ? hemW : topW - dxH;
+
+    const sewPts: [number, number][] = [
+      [0, topDrop],
+      [topW * 0.5, isCenterFront && pAny.neckline === 'sweetheart' ? 0 : topDrop * 0.6],
+      [topW, topDrop * 0.8],
+      [topW, bustY],
+      [rightX, waistY],
+      [rightHemX, bodiceH],
+      [leftHemX, bodiceH],
+      [leftX, waistY],
+      [0, bustY],
+    ];
+
+    const notches: any[] = [
+      { p: [topW, bustY], dir: [-1, 0], label: ar ? 'الصدر' : 'Bust' },
+      { p: [rightX, waistY], dir: [-1, 0], label: ar ? 'الخصر' : 'Waist' },
+    ];
+    if (!isCenterFront) {
+      notches.push(
+        { p: [0, bustY], dir: [1, 0], label: '' },
+        { p: [leftX, waistY], dir: [1, 0], label: '' },
+      );
+    }
+    const annotations: any[] = [];
+    if (hasBoning) {
+      annotations.push({ p: [topW * 0.5, bodiceH * 0.55], text: ar ? 'قناة سلك كورسيه' : 'Stäbchen-Tunnel' });
+    }
+
+    pieces.push(normalizeDraftPiece({
+      id: nextId(`corset_p${i + 1}`),
+      name: ar ? def.ar : def.en,
+      pdfName: def.en,
+      cutLabel: isCenterFront
+        ? (ar ? '1× على طية القماش (+ بطانة)' : '1× im Bruch (+ Futter)')
+        : (ar ? '2× من القماش (+ بطانة)' : '2× zuschneiden (+ Futter)'),
+      pdfCutLabel: isCenterFront ? '1x on fold (+ lining)' : '2x cut (+ lining)',
+      cutQty: isCenterFront ? 1 : 2,
+      onFold: isCenterFront,
+      foldEdge: isCenterFront ? [[0, topDrop], [0, bodiceH]] : null,
+      notches,
+      annotations,
+      note: ar
+        ? `قطعة كورسيه مُعايرة بدقة (${totalPanels} قطع دائرية)${hasBoning ? ' مع قناة سلك دعامة' : ''}.`
+        : `Maßgenaue Korsettbahn (${totalPanels} Teile)${hasBoning ? ' mit Stäbchentunnel' : ''}.`,
+      sewPts,
+    }));
+  });
+
+  // Modesty panel (Untertritt) when back lacing is active
+  if (isLacing) {
+    const modW = 14;
+    const modH = Math.max(24, bodiceH - 2);
+    pieces.push(normalizeDraftPiece({
+      id: nextId('corset_modesty'),
+      name: ar ? 'بطانة تحت رباط الكورسيه (لسان الظهر)' : 'Korsett-Untertritt (Schnürblende)',
+      pdfName: 'Corset Modesty Panel',
+      cutLabel: ar ? '2× من القماش (مقوى بالفازلين)' : '2× zuschneiden (Einlage)',
+      pdfCutLabel: '2x cut (interfaced)',
+      cutQty: 2,
+      onFold: false,
+      note: ar ? 'قطعة حماية خلف رباط الكورسيه لتغطية الظهر.' : 'Schutzblende unter der Rückenschnürung.',
+      sewPts: [[0, 0], [modW, 0], [modW - 1.5, modH], [1.5, modH]],
+    }));
+  }
+
+  // Multi-layer skirts matched to corset lower edge
+  const rawLayers = Array.isArray(pAny.skirtLayers) && pAny.skirtLayers.length > 0
+    ? pAny.skirtLayers
+    : [
+        { role: 'lining', style: 'aline', fabricType: 'بطانة ساتان', hasTrain: false },
+        { role: 'main', style: pAny.skirtStyle || 'aline', fabricType: 'قماش رئيسي', hasTrain: (pAny.backTrainCm || 0) > 0 },
+      ];
+
+  const baseSkirtLen = Math.max(60, (pAny.lengthCm || m.dressLength || 145) - bodiceH);
+  const trainCm = Math.max(0, Math.min(85, Number(pAny.backTrainCm) || 0));
+  const roleLabelAr: Record<string, string> = {
+    lining: 'بطانة',
+    tulle: 'تل',
+    main: 'قماش رئيسي',
+    lace_overlay: 'طبقة دانتيل علوية',
+  };
+
+  rawLayers.forEach((layer: any, li: number) => {
+    const role = String(layer.role || 'main');
+    const style = String(layer.style || 'aline');
+    const isLining = role === 'lining';
+    const layerLen = isLining ? Math.max(55, baseSkirtLen - 3) : baseSkirtLen;
+    const layerTrain = !isLining && layer.hasTrain ? Math.max(20, trainCm) : 0;
+
+    const waistW = style === 'gathered' ? waistHalf * 0.95 : waistHalf * 0.52;
+    const flareMult =
+      isLining ? 1.25 :
+      style === 'circle' ? 2.4 :
+      style === 'gathered' ? 2.1 :
+      style === 'mermaid' ? 1.65 :
+      1.75;
+    const hemW = Math.min(92, waistW * flareMult);
+    const labelName = ar
+      ? `طبقة التنورة ${li + 1}: ${roleLabelAr[role] || layer.fabricType || 'رئيسي'}`
+      : `Rock-Lage ${li + 1}: ${role}`;
+
+    const frontPts: [number, number][] = style === 'mermaid'
+      ? [
+          [0, 0],
+          [waistW, 0],
+          [Math.max(waistW + 3, hipHalf * 0.52), 20],
+          [Math.max(waistW + 1, hipHalf * 0.44), layerLen * 0.55],
+          [hemW, layerLen],
+          [0, layerLen],
+        ]
+      : [
+          [0, 0],
+          [waistW, 0],
+          [hemW, layerLen],
+          [0, layerLen + (layerTrain > 0 ? layerTrain * 0.45 : 0)],
+        ];
+
+    pieces.push(normalizeDraftPiece({
+      id: nextId(`skirt_layer_${li + 1}_${role}`),
+      name: labelName,
+      pdfName: `Skirt Layer ${li + 1} (${role})`,
+      cutLabel: ar
+        ? `2× على طية القماش (${layer.fabricType || roleLabelAr[role] || ''})`
+        : `2× im Stoffbruch (${role})`,
+      pdfCutLabel: `2x on fold (${role})`,
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, 0], [0, layerLen]],
+      notches: [{ p: [waistW * 0.5, 0], dir: [0, 1], label: ar ? 'الخصر' : 'Waist' }],
+      note: ar
+        ? `طبقة تنورة مطابقة لخصر الكورسيه (${style})${layerTrain > 0 ? ` + ذيل خلفي ${Math.round(layerTrain)} سم` : ''}.`
+        : `Rock-Lage passend zur Korsett-Taille (${style}).`,
+      sewPts: frontPts,
+    }));
+  });
+
+  // Also append any 600-shape library extras & customPieces without duplicates
+  const existingNames = new Set(pieces.map((p: any) => String(p.name || '').toLowerCase()));
+  const extraFromLib = buildExtraAccessoryPiecesFromPlan(plan, m, lang, undefined, 0);
+  for (const ep of extraFromLib) {
+    const nm = String(ep.name || '').toLowerCase();
+    if (!nm || existingNames.has(nm)) continue;
+    existingNames.add(nm);
+    pieces.push(ep);
+  }
+
+  return layoutPiecesOnSheet(pieces);
+}
+

@@ -554,6 +554,26 @@ export function renderGuideAndBom(state: any, currentNesting: any, currentLayout
     if (pp.hasChestPocket || pp.hasHipPocket || pp.hasWeltPocket || pp.hasKangarooPocket) {
       bom.push({ label: ar ? 'بطانة جيوب' : 'Taschenfutter', val: ar ? '30 × 50 سم قماش بطانة' : '30 × 50 cm Taschenstoff' });
     }
+    if (pp.isCorsetGown) {
+      const panels = pp.corsetPanels || 8;
+      if (pp.hasBoningChannels) {
+        bom.push({ label: ar ? 'أسلاك / دعامات كورسيه (Rigilene)' : 'Korsett-Stäbchen', val: ar ? `${panels + 2} قطعة (حوالي 3.5 م)` : `${panels + 2} Stück (ca. 3,5 m)` });
+      }
+      bom.push({ label: ar ? 'فازلين ثقيل لتقوية الكورسيه' : 'Starke Korsett-Einlage', val: ar ? '60 × 100 سم' : '60 × 100 cm' });
+      if (pp.backClosureType === 'lacing') {
+        bom.push({ label: ar ? 'حلقات معدنية ورباط ساتان للظهر' : 'Ösen & Schnürband', val: ar ? '16–20 حلقة + شريط 3.5 م' : '16–20 Ösen + 3,5 m Band' });
+      } else if (pp.backClosureType === 'button_loops') {
+        bom.push({ label: ar ? 'أزرار زفاف مغلفة + عراوي' : 'Brautknöpfe & Schlaufen', val: ar ? '14–18 زر مغلف' : '14–18 bezogene Knöpfe' });
+      }
+      const layers: any[] = Array.isArray(pp.skirtLayers) ? pp.skirtLayers : [];
+      layers.forEach((l, i) => {
+        const estM = l.role === 'tulle' ? '4.0 – 6.0 م' : l.role === 'lining' ? '2.5 م' : '3.0 – 4.5 م';
+        bom.push({
+          label: ar ? `قماش طبقة التنورة ${i + 1} (${l.fabricType || l.role})` : `Stoff Rock-Lage ${i + 1} (${l.role})`,
+          val: ar ? `${estM} (عرض 140–150 سم)` : `${estM} (140–150 cm breit)`,
+        });
+      });
+    }
   }
 
   const bomList = document.getElementById('bomList');
@@ -611,6 +631,24 @@ export function renderGuideAndBom(state: any, currentNesting: any, currentLayout
         note,
       );
     });
+  }
+
+  if (pp?.isCorsetGown) {
+    addStep('bridal_corset_seams',
+      '1) تجميع قطع الكورسيه وقنوات الأسلاك',
+      'خِط قطع الكورسيه بالترتيب (أمام منتصف ← جانبي ← ظهر) مع مطابقة علامات الصدر والخصر، ثم افتح الخياطات بالمكواة وثبّت قنوات الأسلاك الداعمة.',
+      '1) Korsettbahnen & Stäbchen nähen',
+      'Korsettbahnen der Reihe nach schließen (Brust-/Taillenknipse decken), Nahtzugaben auseinanderbügeln und Stäbchentunnel aufnähen.');
+    addStep('bridal_skirt_layers',
+      '2) تجهيز طبقات التنورة كل طبقة على حدة',
+      'أغلق جوانب كل طبقة (البطانة، التل، القماش الرئيسي، الدانتيل) وقم بزمّ خصر الطبقات المزمومة ليطابق خصر الكورسيه بدقة.',
+      '2) Rock-Lagen einzeln vorbereiten',
+      'Seitennähte jeder Lage (Futter, Tüll, Hauptrock, Spitze) schließen und geraffte Lagen exakt auf die Korsett-Taillenweite einhalten.');
+    addStep('bridal_join_closure',
+      '3) ربط الكورسيه بالتنورة وتركيب إغلاق الظهر',
+      'ثبّت طبقات التنورة معاً عند الخصر وخِطها بالطرف السفلي للكورسيه، ثم ركّب بطانة الكورسيه واللسان الخلفي مع الرباط أو السحاب المخفي.',
+      '3) Korsett & Rock verbinden + Rückenverschluss',
+      'Rock-Lagen an der Taille heften, an die Korsett-Unterkante nähen und Futter sowie Schnürung/Untertritt oder nahtverdeckten Reißverschluss einarbeiten.');
   }
 
   if (state.garment === 'abaya') {

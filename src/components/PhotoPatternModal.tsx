@@ -526,6 +526,74 @@ export function PhotoPatternModal({
                     <div className="text-[11px] font-medium text-[var(--muted-foreground)]">
                       مراجعة الخياط (تعديل سريع قبل الرسم)
                     </div>
+                    {((plan as any).isCorsetGown || plan.category === 'dress' || (Array.isArray((plan as any).skirtLayers) && (plan as any).skirtLayers.length > 0)) && (
+                      <div className="rounded-lg border border-[var(--primary)]/25 bg-[var(--primary)]/5 p-2.5 space-y-2 mb-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-1.5 font-semibold text-[var(--primary)] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean((plan as any).isCorsetGown)}
+                              onChange={(e) => setPlan({ ...(plan as any), isCorsetGown: e.target.checked })}
+                              className="accent-[var(--primary)]"
+                            />
+                            <span>كورسيه متعدد القطع وطبقات تنورة</span>
+                          </label>
+                          {(plan as any).isCorsetGown && (
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                value={(plan as any).corsetPanels || 8}
+                                onChange={(e) => setPlan({ ...(plan as any), corsetPanels: Number(e.target.value) })}
+                                className="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] text-[11px]"
+                              >
+                                <option value={6}>6 قطع كورسيه</option>
+                                <option value={8}>8 قطع كورسيه</option>
+                                <option value={10}>10 قطع كورسيه</option>
+                              </select>
+                              <select
+                                value={(plan as any).backClosureType || 'lacing'}
+                                onChange={(e) => setPlan({ ...(plan as any), backClosureType: e.target.value })}
+                                className="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] text-[11px]"
+                              >
+                                <option value="lacing">رباط كورسيه + لسان</option>
+                                <option value="invisible_zipper">سحاب مخفي</option>
+                                <option value="button_loops">عراوي أزرار زفاف</option>
+                              </select>
+                            </div>
+                          )}
+                        </div>
+                        {(plan as any).isCorsetGown && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => setPlan({ ...(plan as any), hasBoningChannels: !(plan as any).hasBoningChannels })}
+                              className={`px-2 py-0.5 rounded-md border cursor-pointer ${(plan as any).hasBoningChannels ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]' : 'bg-[var(--card)] border-[var(--border)]'}`}
+                            >
+                              قنوات أسلاك دعامات
+                            </button>
+                            {(['lining', 'tulle', 'main', 'lace_overlay'] as const).map((role) => {
+                              const layers: any[] = Array.isArray((plan as any).skirtLayers) ? (plan as any).skirtLayers : [];
+                              const active = layers.some((l) => l.role === role);
+                              const label = role === 'lining' ? 'طبقة بطانة' : role === 'tulle' ? 'طبقة تل' : role === 'main' ? 'قماش رئيسي' : 'طبقة دانتيل';
+                              return (
+                                <button
+                                  key={role}
+                                  type="button"
+                                  onClick={() => {
+                                    const next = active
+                                      ? layers.filter((l) => l.role !== role)
+                                      : [...layers, { role, style: role === 'tulle' ? 'gathered' : 'aline', fabricType: label, hasTrain: role !== 'lining' && ((plan as any).backTrainCm || 0) > 0 }];
+                                    setPlan({ ...(plan as any), skirtLayers: next });
+                                  }}
+                                  className={`px-2 py-0.5 rounded-md border cursor-pointer ${active ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-[var(--card)] border-[var(--border)]'}`}
+                                >
+                                  {active ? '✓ ' : '+ '}{label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1.5">
                       {(
                         [

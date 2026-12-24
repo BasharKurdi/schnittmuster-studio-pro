@@ -28,7 +28,7 @@ import {
   renderNesting,
 } from './studio/renderers';
 import { createExportManager, isFramedEnv, pdfEscape } from './studio/exports';
-import { buildExtraAccessoryPiecesFromPlan, buildTailoredPiecesFromPlan, ExtractedPatternPlan } from './studio/photoPattern';
+import { buildBridalCorsetGownPieces, buildExtraAccessoryPiecesFromPlan, buildTailoredPiecesFromPlan, ExtractedPatternPlan } from './studio/photoPattern';
 
 const STORAGE_PROFILES_KEY = 'pattern_studio_profiles_v2';
 const STORAGE_PROJECTS_KEY = 'pattern_studio_projects_v2';
@@ -3006,7 +3006,11 @@ export function initStudio(): () => void {
     }
     state.opts.dressSleeve = plan.sleeveType === 'sleeveless' ? 'sleeveless' : (plan.sleeveType === 'short' ? 'short' : 'long');
 
-    if (plan.useTailoredDraft) {
+    if ((plan as any).isCorsetGown) {
+      const pieces = buildBridalCorsetGownPieces(plan, state.m, state.lang);
+      state.cad.blankMode = true;
+      state.cad.customPieces = pieces;
+    } else if (plan.useTailoredDraft) {
       const pieces = buildTailoredPiecesFromPlan(plan, state.m, state.lang);
       state.cad.customPieces = pieces;
       state.cad.overrides = {};

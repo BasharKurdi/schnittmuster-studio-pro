@@ -140,6 +140,24 @@ const PATTERN_RESPONSE_SCHEMA = {
       items: { type: 'string' },
       description: 'Up to 10 exact matching shape IDs from the 600-shape CAD library.',
     },
+    isCorsetGown: { type: 'boolean', description: 'True for bridal/wedding gowns or structured evening corset dresses.' },
+    corsetPanels: { type: 'integer', description: 'Total bodice corset panels around body: 6, 8, or 10.' },
+    hasBoningChannels: { type: 'boolean', description: 'True when boning channels are needed along corset seams.' },
+    backClosureType: { type: 'string', enum: ['lacing', 'invisible_zipper', 'button_loops'] },
+    skirtLayers: {
+      type: 'array',
+      description: 'Detected skirt layers for bridal/evening gowns (lining, tulle, main, lace_overlay).',
+      items: {
+        type: 'object',
+        properties: {
+          role: { type: 'string', enum: ['lining', 'tulle', 'main', 'lace_overlay'] },
+          style: { type: 'string', enum: ['aline', 'circle', 'mermaid', 'gathered'] },
+          fabricType: { type: 'string' },
+          hasTrain: { type: 'boolean' },
+        },
+        required: ['role', 'style', 'fabricType', 'hasTrain'],
+      },
+    },
     detectedDetails: {
       type: 'array',
       items: { type: 'string' },
@@ -411,9 +429,9 @@ async function createApp() {
       const promptText =
         `Analyze the garment photo(s) step-by-step using this 6-step tailoring checklist:\n` +
         `Step 1 (Base Garment): Identify category, baseGarment, useTailoredDraft (true for jackets/coats/blazers/vests/hoodies), fabric, fit, and ease.\n` +
-        `Step 2 (Bodice & Neckline): Identify bodiceStyle, neckline, necklineDepthCm, backNeckDepthCm, collarType, lapelWidthCm, hasPrincessSeam, hasBackYoke, hasUpperYoke, hasCorsetLacing, hasCape, hasBib.\n` +
+        `Step 2 (Bodice & Neckline): Identify bodiceStyle, neckline, necklineDepthCm, backNeckDepthCm, collarType, lapelWidthCm, hasPrincessSeam, hasBackYoke, hasUpperYoke, hasCorsetLacing, hasCape, hasBib. For wedding/bridal/evening corset gowns, set isCorsetGown=true, corsetPanels (6, 8, or 10), hasBoningChannels (true/false), and backClosureType (lacing/invisible_zipper/button_loops).\n` +
         `Step 3 (Sleeves & Cuffs): Identify sleeveType, sleeveStyleDetail, hasCuff, hasFlaredCuff.\n` +
-        `Step 4 (Lower Body & Length): Identify skirtStyle, skirtTiers, waistPosition, gatherRatio, slitLengthCm, backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand.\n` +
+        `Step 4 (Lower Body & Length): Identify skirtStyle, skirtTiers, waistPosition, gatherRatio, slitLengthCm, backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand. For bridal/layered evening gowns, populate skirtLayers (lining, tulle, main, lace_overlay — each with style, fabricType in Arabic, and hasTrain).\n` +
         `Step 5 (Closures, Pockets & Trims): Identify closure, buttonCount, isDoubleBreasted, hasChestPocket, hasHipPocket, hasPocketFlap, hasKangarooPocket, hasWeltPocket, hasBelt, hasBeltLoops, hasBowTie, hasRuffleCollar, hasOversizedBow.\n` +
         `Step 6 (Targeted CAD Shapes & Bespoke Curves): Pick up to 10 exact matching IDs for "shapeIds" from the curated list below (${targetedShapeIds.length} relevant shapes), plus up to 12 curved "customPieces" for any unique detail not covered.\n\n` +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
@@ -511,6 +529,26 @@ async function createApp() {
         bodiceStyle: pickEnum(parsed?.bodiceStyle, ['standard', 'wrap', 'corset', 'draped'] as const, 'standard', 'قصة الصدر'),
         sleeveStyleDetail: pickEnum(parsed?.sleeveStyleDetail, ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing', 'bishop', 'tulip'] as const, 'standard', 'تفصيل الكم'),
         skirtTiers: Math.round(clampNum(parsed?.skirtTiers, 1, 4, 1)),
+        isCorsetGown: Boolean(parsed?.isCorsetGown || parsed?.bodiceStyle === 'corset' || parsed?.hasCorsetLacing),
+        corsetPanels: [6, 8, 10].includes(Number(parsed?.corsetPanels)) ? Number(parsed.corsetPanels) : 8,
+        hasBoningChannels: Boolean(parsed?.hasBoningChannels ?? (parsed?.isCorsetGown || parsed?.bodiceStyle === 'corset')),
+        backClosureType: pickEnum(
+          parsed?.backClosureType,
+          ['lacing', 'invisible_zipper', 'button_loops'] as const,
+          parsed?.hasCorsetLacing ? 'lacing' : 'invisible_zipper',
+          'إغلاق الظهر',
+        ),
+        skirtLayers: Array.isArray(parsed?.skirtLayers)
+          ? parsed.skirtLayers
+              .filter((l: any) => l && typeof l === 'object')
+              .slice(0, 6)
+              .map((l: any) => ({
+                role: ['lining', 'tulle', 'main', 'lace_overlay'].includes(l.role) ? l.role : 'main',
+                style: ['aline', 'circle', 'mermaid', 'gathered'].includes(l.style) ? l.style : 'aline',
+                fabricType: typeof l.fabricType === 'string' && l.fabricType.trim() ? l.fabricType.trim().slice(0, 40) : 'ساتان / قماش رئيسي',
+                hasTrain: Boolean(l.hasTrain),
+              }))
+          : [],
         shapeIds: validShapeIds,
         warnings,
       };
