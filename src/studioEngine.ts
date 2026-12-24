@@ -584,6 +584,8 @@ export function initStudio(): () => void {
       if (pt[1] > maxY) maxY = pt[1];
     }
     const shift = (p: Pt): Pt => [p[0] - minX, p[1] - minY];
+    if (Number.isFinite(obj.x)) obj.x = Math.max(0.5, obj.x + minX);
+    if (Number.isFinite(obj.y)) obj.y = Math.max(0.5, obj.y + minY);
     obj.sewPts = obj.sewPts.map(shift);
     if (obj.notches) obj.notches = obj.notches.map((n: any) => ({ ...n, p: shift(n.p) }));
     if (obj.darts) obj.darts = obj.darts.map((d: Pt[]) => d.map(shift));
@@ -709,25 +711,18 @@ export function initStudio(): () => void {
   function scaleSelectedPiece(factor: number) {
     const id = state.selectedPieceId;
     if (!id) return;
-    const live = currentLayout?.pieces.find((p: any) => p.id === id);
-    if (!live || !Array.isArray(live.sewPts) || live.sewPts.length < 3) return;
     pushUndoSnapshot();
-    const scaledPts: Pt[] = live.sewPts.map((pt: Pt) => [pt[0] * factor, pt[1] * factor]);
-    const cIdx = state.cad.customPieces.findIndex((p: any) => p.id === id);
-    if (cIdx >= 0) {
-      const cp = state.cad.customPieces[cIdx];
-      cp.sewPts = scaledPts;
-      if (Array.isArray(cp.grainline)) cp.grainline = cp.grainline.map((pt: Pt) => [pt[0] * factor, pt[1] * factor]);
-      if (Array.isArray(cp.foldEdge)) cp.foldEdge = cp.foldEdge.map((pt: Pt) => [pt[0] * factor, pt[1] * factor]);
-      cp.w = Math.max(2, (cp.w || 10) * factor);
-      cp.h = Math.max(2, (cp.h || 10) * factor);
-      cp.dims = [
-        { a: [0, cp.h - 1.5] as Pt, b: [cp.w, cp.h - 1.5] as Pt, label: `${cp.w.toFixed(1)} cm` },
-        { a: [1.5, 0] as Pt, b: [1.5, cp.h] as Pt, label: `${cp.h.toFixed(1)} cm` },
-      ];
-    } else {
-      state.cad.overrides[id] = { ...(state.cad.overrides[id] || {}), customPts: scaledPts };
-    }
+    const obj = ensurePieceOverride(id);
+    if (!obj || !Array.isArray(obj.sewPts) || obj.sewPts.length < 3) return;
+    const sc = (pt: Pt): Pt => [pt[0] * factor, pt[1] * factor];
+    obj.sewPts = obj.sewPts.map(sc);
+    if (Array.isArray(obj.notches)) obj.notches = obj.notches.map((n: any) => ({ ...n, p: sc(n.p) }));
+    if (Array.isArray(obj.darts)) obj.darts = obj.darts.map((d: Pt[]) => d.map(sc));
+    if (Array.isArray(obj.buttons)) obj.buttons = obj.buttons.map((b: any) => ({ ...b, p: sc(b.p) }));
+    if (Array.isArray(obj.annotations)) obj.annotations = obj.annotations.map((a: any) => ({ ...a, p: sc(a.p) }));
+    if (Array.isArray(obj.grainline)) obj.grainline = [sc(obj.grainline[0]), sc(obj.grainline[1])];
+    if (Array.isArray(obj.foldEdge)) obj.foldEdge = [sc(obj.foldEdge[0]), sc(obj.foldEdge[1])];
+    normalizePieceLocal(obj);
     recomputeAndRenderViews();
   }
 
@@ -1606,7 +1601,7 @@ export function initStudio(): () => void {
     svg.querySelectorAll('.pattern-piece').forEach((el) => {
       el.addEventListener('click', (e) => {
         const tool = state.cad.tool;
-        if (tool === 'poly' || tool === 'rect' || tool === 'split' || tool === 'spread' || tool === 'offset' || tool === 'pleat' || tool === 'join' || tool === 'smooth' || tool === 'notch' || tool === 'dart' || tool === 'grain' || tool === 'ruler' || tool === 'addnode') return;
+        if (tool !== 'pan' && tool !== 'move' && tool !== 'node') return;
         e.stopPropagation();
         selectPiece(el.getAttribute('data-piece-id'));
       });
@@ -1775,9 +1770,10 @@ export function initStudio(): () => void {
 
   on('btnQuickScaleUp', 'click', () => scaleSelectedPiece(1.05));
   on('btnQuickScaleDown', 'click', () => scaleSelectedPiece(0.95));
-  on('btnQuickRotate', 'click', () => rotateSelectedPiece());
+  on('btnQuickRotate', 'click', () => rotateSelectedPiece90());
   on('btnQuickMirror', 'click', () => mirrorSelectedPiece());
   on('btnQuickDelete', 'click', () => deleteSelectedPiece());
+  on('btnCadActionBarClose', 'click', () => setCadTool('pan'));
 
   document.querySelectorAll<HTMLElement>('.garment-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2596,7 +2592,7 @@ export function initStudio(): () => void {
           // Hide or remove second piece
           const cIdx = state.cad.customPieces.findIndex((cp: any) => cp.id === p2.id);
           if (cIdx >= 0) state.cad.customPieces.splice(cIdx, 1);
-          else if (!state.cad.hiddenPieceIds.includes(p2.id)) state.cad.hiddenPieceIds.push(p2.id);
+          else state.cad.overrides[p2.id] = { ...(state.cad.overrides[p2.id] || {}), deleted: true };
           selectPiece(p1.id);
           recomputeAndRenderViews();
           showToast('تم دمج القطعتين بنجاح');

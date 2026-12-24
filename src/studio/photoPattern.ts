@@ -112,6 +112,7 @@ function normalizeDraftPiece(p: any) {
   return {
     ...p,
     sewPts,
+    cutPts: sewPts,
     notches,
     darts,
     buttons,

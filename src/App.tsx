@@ -703,9 +703,10 @@ export default function App() {
                     id="btnQuickDelete"
                     type="button"
                     title="حذف القطعة"
+                    aria-label="حذف القطعة"
                     className="px-2 py-1 rounded-md hover:bg-red-500/15 text-red-600 cursor-pointer"
                   >
-                    ✕
+                    🗑
                   </button>
                 </div>
               </div>
@@ -782,7 +783,7 @@ export default function App() {
               <div
                 id="seamCheckPanel"
                 dir={lang === 'ar' ? 'rtl' : 'ltr'}
-                className="hidden absolute top-14 end-3 z-25 w-[min(360px,calc(100vw-24px))] max-h-[60dvh] overflow-y-auto custom-scroll glass-panel rounded-xl border border-[var(--border)] p-3 text-xs space-y-2"
+                className="hidden absolute top-14 end-3 z-30 w-[min(360px,calc(100vw-24px))] max-h-[60dvh] overflow-y-auto custom-scroll glass-panel rounded-xl border border-[var(--border)] p-3 text-xs space-y-2"
               >
                 <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--border)]">
                   <span id="lblSeamCheckHeader" className="font-semibold text-[var(--foreground)]" />
@@ -1258,7 +1259,7 @@ export default function App() {
               {/* Floating Piece Inspector (Appears cleanly only when a pattern piece is selected) */}
               <div
                 id="pieceInspector"
-                className="hidden absolute bottom-14 lg:bottom-3 left-3 lg:left-[88px] right-3 sm:right-auto sm:w-80 z-25 glass-panel border border-[var(--border)] rounded-xl p-3.5 text-xs space-y-2.5"
+                className="hidden absolute bottom-14 lg:bottom-3 left-3 lg:left-[88px] right-3 sm:right-auto sm:w-80 z-30 glass-panel border border-[var(--border)] rounded-xl p-3.5 text-xs space-y-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <input
