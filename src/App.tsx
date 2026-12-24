@@ -296,6 +296,15 @@ export default function App() {
                   DXF CAD
                 </button>
               </div>
+              <button
+                id="btnExportAamaDXF"
+                type="button"
+                onClick={() => setExportMenuOpen(false)}
+                className="w-full py-2 px-2.5 rounded-lg border border-[var(--primary)]/30 bg-[var(--primary)]/8 hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] text-[var(--primary)] font-medium text-center transition-colors cursor-pointer flex items-center justify-between"
+              >
+                <span>DXF AAMA / ASTM</span>
+                <span className="text-[10px] opacity-80">CLO3D · Gerber</span>
+              </button>
             </div>
           </div>
 
@@ -1395,6 +1404,41 @@ export default function App() {
               </div>
 
               <div className="lg:col-span-6 space-y-6">
+                <div className="rounded-xl border border-[var(--primary)]/30 bg-[var(--primary)]/5 p-5 space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-semibold text-sm text-[var(--primary)]">قياس تلقائي من الصورة (بالذكاء الاصطناعي)</h3>
+                    <span className="px-2 py-0.5 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-[10px] font-medium">A4 / الطول</span>
+                  </div>
+                  <p className="text-[var(--muted-foreground)] leading-relaxed">
+                    ارفع صورة كاملة للشخص مع إدخال الطول (سم)، أو صورة مسطحة للقطعة وبجانبها ورقة A4 لاستخراج المقاسات تلقائياً بدون شريط قياس.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      id="photoMeasureMode"
+                      defaultValue="body"
+                      className="h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs cursor-pointer"
+                    >
+                      <option value="body">صورة كاملة + الطول (سم)</option>
+                      <option value="flatlay">صورة مسطحة + ورقة A4</option>
+                    </select>
+                    <input
+                      id="photoMeasureHeight"
+                      type="number"
+                      min="80"
+                      max="220"
+                      defaultValue="168"
+                      dir="ltr"
+                      placeholder="الطول (سم)"
+                      className="h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] font-mono text-xs"
+                    />
+                  </div>
+                  <label className="flex items-center justify-center gap-2 w-full h-9 px-3 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium hover:opacity-90 cursor-pointer">
+                    <span>📷 رفع صورة واستخراج المقاسات تلقائياً</span>
+                    <input id="photoMeasureFile" type="file" accept="image/*" className="hidden" />
+                  </label>
+                  <div id="photoMeasureStatus" className="hidden text-[11px] text-[var(--muted-foreground)] leading-relaxed" />
+                </div>
+
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 space-y-3.5 text-xs">
                   <h3 id="lblEstimatorTitle" className="font-semibold text-sm" />
                   <p id="lblEstimatorDesc" className="text-[var(--muted-foreground)] leading-relaxed" />

@@ -453,6 +453,65 @@ async function createApp() {
     }
   });
 
+  app.post('/api/estimate-measurements', async (req, res) => {
+    try {
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (!apiKey) {
+        res.status(503).json({ error: 'مفتاح Gemini API غير مُعد على الخادم.' });
+        return;
+      }
+      const body = req.body || {};
+      const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+      const mimeType = typeof body.mimeType === 'string' && ALLOWED_MIMES.has(body.mimeType) ? body.mimeType : 'image/jpeg';
+      const mode: 'body' | 'flatlay' = body.mode === 'flatlay' ? 'flatlay' : 'body';
+      const heightCm = Math.max(80, Math.min(220, Number(body.heightCm) || 168));
+      const cleanedB64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
+      if (!cleanedB64 || cleanedB64.length < 100) {
+        res.status(400).json({ error: 'يرجى رفع صورة واضحة أولاً.' });
+        return;
+      }
+
+      const ai = new GoogleGenAI({ apiKey });
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const prompt =
+        mode === 'flatlay'
+          ? `Analyze this flat-lay garment photo. Look for an A4 paper sheet (21.0 × 29.7 cm) or credit card (8.56 × 5.4 cm) or ruler as a scale reference if visible, and estimate the full body/garment tailoring measurements in cm. Return ONLY valid JSON with keys: bust, waist, hip, shoulder, backLength, topLength, sleeveLength, dressLength, skirtLength, inseam (all numbers in cm), confidence (0-100), noteAr (short Arabic note explaining the scale reference used).`
+          : `Analyze this full-body photo of a person whose height is ${heightCm} cm. Using human anthropometric proportions calibrated to ${heightCm} cm height, estimate realistic tailoring body measurements in cm. Return ONLY valid JSON with keys: bust, waist, hip, shoulder, backLength, topLength, sleeveLength, dressLength, skirtLength, inseam (all numbers in cm), confidence (0-100), noteAr (short Arabic note explaining the estimation).`;
+
+      const response = await ai.models.generateContent({
+        model,
+        contents: [{ inlineData: { mimeType, data: cleanedB64 } }, prompt],
+        config: { responseMimeType: 'application/json', temperature: 0.1 },
+      });
+
+      const raw = (response?.text || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const parsed = JSON.parse(raw);
+      const clamp = (v: unknown, min: number, max: number, fb: number) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.round(Math.max(min, Math.min(max, n)) * 10) / 10 : fb;
+      };
+      res.json({
+        measurements: {
+          bust: clamp(parsed?.bust, 50, 160, 94),
+          waist: clamp(parsed?.waist, 45, 150, 76),
+          hip: clamp(parsed?.hip, 55, 170, 100),
+          shoulder: clamp(parsed?.shoulder, 24, 65, 41),
+          backLength: clamp(parsed?.backLength, 22, 60, 42),
+          topLength: clamp(parsed?.topLength, 30, 100, 64),
+          sleeveLength: clamp(parsed?.sleeveLength, 25, 80, 60),
+          dressLength: clamp(parsed?.dressLength, 55, 165, 110),
+          skirtLength: clamp(parsed?.skirtLength, 30, 120, 65),
+          inseam: clamp(parsed?.inseam, 35, 100, 78),
+        },
+        confidence: clamp(parsed?.confidence, 40, 99, 82),
+        noteAr: typeof parsed?.noteAr === 'string' && parsed.noteAr.trim() ? parsed.noteAr.trim() : 'تم تقدير المقاسات تلقائياً من الصورة بنجاح.',
+      });
+    } catch (err: any) {
+      console.error('[estimate-measurements]', err);
+      res.status(500).json({ error: 'تعذر قراءة المقاسات من الصورة. يرجى المحاولة بصورة أوضح.' });
+    }
+  });
+
   if (IS_PROD) {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));

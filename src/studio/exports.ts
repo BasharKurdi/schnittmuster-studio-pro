@@ -742,6 +742,81 @@ export function createExportManager(
     });
   }
 
+  function exportAamaDXF() {
+    const layout = getLayout();
+    const multiLayouts = getMultiLayouts();
+    const allLayouts = state.multiSizeEnabled && multiLayouts.length > 0 ? multiLayouts : [{ size: state.activeSize, layout }];
+    const dxf: string[] = [];
+    const w = (c: number, v: string | number) => { dxf.push(String(c)); dxf.push(String(v)); };
+    w(0, 'SECTION'); w(2, 'HEADER');
+    w(9, '$ACADVER'); w(1, 'AC1015');
+    w(9, '$INSUNITS'); w(70, 4);
+    w(0, 'ENDSEC');
+    w(0, 'SECTION'); w(2, 'ENTITIES');
+
+    const mmX = (x: number) => (x * 10).toFixed(3);
+    const mmY = (y: number, h: number) => ((h - y) * 10).toFixed(3);
+    const addPoly = (pts: Pt[], ox: number, oy: number, sheetH: number, layer: string, closed = true) => {
+      if (!pts || pts.length < 2) return;
+      w(0, 'POLYLINE'); w(8, layer); w(66, 1); w(70, closed ? 1 : 0);
+      for (const pt of pts) {
+        w(0, 'VERTEX'); w(8, layer); w(10, mmX(ox + pt[0])); w(20, mmY(oy + pt[1], sheetH)); w(30, '0.0');
+      }
+      w(0, 'SEQEND');
+    };
+    const addLine = (x1: number, y1: number, x2: number, y2: number, sheetH: number, layer: string) => {
+      w(0, 'LINE'); w(8, layer);
+      w(10, mmX(x1)); w(20, mmY(y1, sheetH)); w(30, '0.0');
+      w(11, mmX(x2)); w(21, mmY(y2, sheetH)); w(31, '0.0');
+    };
+    const addText = (x: number, y: number, sheetH: number, text: string, layer: string, heightMm = 8) => {
+      w(0, 'TEXT'); w(8, layer);
+      w(10, mmX(x)); w(20, mmY(y, sheetH)); w(30, '0.0');
+      w(40, heightMm); w(1, text.replace(/[\r\n]+/g, ' '));
+    };
+
+    let totalPieces = 0;
+    for (const entry of allLayouts) {
+      const L = entry.layout || layout;
+      const sh = L.height || layout.height;
+      for (const p of (L.pieces || [])) {
+        totalPieces++;
+        // AAMA Layer 1: Boundary / Cut line
+        addPoly(p.cutPts && p.cutPts.length >= 3 ? p.cutPts : p.sewPts, p.x, p.y, sh, '1', true);
+        // AAMA Layer 14: Sew line
+        addPoly(p.sewPts, p.x, p.y, sh, '14', true);
+        // AAMA Layer 4: Notches
+        for (const n of (p.notches || [])) {
+          addLine(p.x + n.p[0], p.y + n.p[1], p.x + n.p[0] + n.dir[0] * 1.0, p.y + n.p[1] + n.dir[1] * 1.0, sh, '4');
+        }
+        // AAMA Layer 7: Grainline
+        if (p.grainline && p.grainline.length === 2) {
+          addLine(p.x + p.grainline[0][0], p.y + p.grainline[0][1], p.x + p.grainline[1][0], p.y + p.grainline[1][1], sh, '7');
+        }
+        // AAMA Layer 8: Internal lines (Darts & Fold)
+        for (const d of (p.darts || [])) addPoly(d, p.x, p.y, sh, '8', false);
+        if (p.foldEdge && p.foldEdge.length === 2) {
+          addLine(p.x + p.foldEdge[0][0], p.y + p.foldEdge[0][1], p.x + p.foldEdge[1][0], p.y + p.foldEdge[1][1], sh, '8');
+        }
+        // AAMA Layer 15: Piece Name & Size
+        addText(p.x + (p.w || 10) * 0.5, p.y + (p.h || 10) * 0.5, sh, `${p.pdfName || p.name} [${entry.size}]`, '15', 7);
+      }
+    }
+    w(0, 'ENDSEC'); w(0, 'EOF');
+    const dxfText = dxf.join('\r\n') + '\r\n';
+    const fname = `pattern_${state.garment}_${state.activeSize}_AAMA_ASTM.dxf`;
+    const previewSvg = buildExportPreviewSvg(layout, 'A0', false);
+    deliverExport({
+      blob: new Blob([dxfText], { type: 'application/dxf' }),
+      filename: fname,
+      kind: 'dxf',
+      metaText: `AAMA / ASTM DXF (mm · Layers 1/4/7/8/14/15) · ${totalPieces} pieces · CLO3D / Optitex / Gerber`,
+      rawText: dxfText,
+      previewSvg,
+      layout: null,
+    });
+  }
+
   function revealAndCopyExportCode() {
     if (!activeExport || activeExport.rawText === null) return false;
     const text = activeExport.rawText;
@@ -768,6 +843,7 @@ export function createExportManager(
     exportLayeredPDF,
     exportSVG,
     exportDXF,
+    exportAamaDXF,
     switchExportPdfTab,
     openExportFullscreen,
     revealAndCopyExportCode,

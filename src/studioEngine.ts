@@ -1865,6 +1865,45 @@ export function initStudio(): () => void {
   on('btnExportBeamer', 'click', () => exporter.exportLayeredPDF('beamer'));
   on('btnExportSVG', 'click', () => exporter.exportSVG());
   on('btnExportDXF', 'click', () => exporter.exportDXF());
+  on('btnExportAamaDXF', 'click', () => exporter.exportAamaDXF());
+  on('photoMeasureFile', 'change', async (ev) => {
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const statusEl = document.getElementById('photoMeasureStatus');
+    const mode = (document.getElementById('photoMeasureMode') as HTMLSelectElement | null)?.value || 'body';
+    const heightCm = parseFloat((document.getElementById('photoMeasureHeight') as HTMLInputElement | null)?.value || '168') || 168;
+    if (statusEl) {
+      statusEl.classList.remove('hidden');
+      statusEl.textContent = 'جاري تحليل الصورة واستخراج المقاسات بالذكاء الاصطناعي...';
+    }
+    try {
+      const dataUrl: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('read_failed'));
+        reader.readAsDataURL(file);
+      });
+      const resp = await fetch('/api/estimate-measurements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: dataUrl, mimeType: file.type || 'image/jpeg', mode, heightCm }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.measurements) throw new Error(data?.error || 'فشل تحليل الصورة');
+      Object.assign(state.m, data.measurements);
+      renderControls();
+      recomputeAndRenderViews();
+      if (statusEl) {
+        statusEl.textContent = `✓ ${data.noteAr || 'تم تطبيق المقاسات تلقائياً'} (الدقة: ${data.confidence || 85}%)`;
+      }
+      showToast('تم استخراج وتطبيق المقاسات من الصورة بنجاح');
+    } catch (err: any) {
+      if (statusEl) statusEl.textContent = `✕ ${err?.message || 'تعذر قراءة المقاسات من الصورة.'}`;
+    } finally {
+      input.value = '';
+    }
+  });
   on('inspClose', 'click', () => selectPiece(null));
 
   // Live Beamer controls
