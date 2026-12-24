@@ -706,6 +706,31 @@ export function initStudio(): () => void {
     recomputeAndRenderViews();
   }
 
+  function scaleSelectedPiece(factor: number) {
+    const id = state.selectedPieceId;
+    if (!id) return;
+    const live = currentLayout?.pieces.find((p: any) => p.id === id);
+    if (!live || !Array.isArray(live.sewPts) || live.sewPts.length < 3) return;
+    pushUndoSnapshot();
+    const scaledPts: Pt[] = live.sewPts.map((pt: Pt) => [pt[0] * factor, pt[1] * factor]);
+    const cIdx = state.cad.customPieces.findIndex((p: any) => p.id === id);
+    if (cIdx >= 0) {
+      const cp = state.cad.customPieces[cIdx];
+      cp.sewPts = scaledPts;
+      if (Array.isArray(cp.grainline)) cp.grainline = cp.grainline.map((pt: Pt) => [pt[0] * factor, pt[1] * factor]);
+      if (Array.isArray(cp.foldEdge)) cp.foldEdge = cp.foldEdge.map((pt: Pt) => [pt[0] * factor, pt[1] * factor]);
+      cp.w = Math.max(2, (cp.w || 10) * factor);
+      cp.h = Math.max(2, (cp.h || 10) * factor);
+      cp.dims = [
+        { a: [0, cp.h - 1.5] as Pt, b: [cp.w, cp.h - 1.5] as Pt, label: `${cp.w.toFixed(1)} cm` },
+        { a: [1.5, 0] as Pt, b: [1.5, cp.h] as Pt, label: `${cp.h.toFixed(1)} cm` },
+      ];
+    } else {
+      state.cad.overrides[id] = { ...(state.cad.overrides[id] || {}), customPts: scaledPts };
+    }
+    recomputeAndRenderViews();
+  }
+
   function setCadTool(tool: string) {
     state.cad.tool = tool;
     state.cad.draftPts = [];
@@ -1664,6 +1689,7 @@ export function initStudio(): () => void {
     const t = T();
     const box = document.getElementById('pieceInspector');
     const badge = document.getElementById('selectedPieceBadge');
+    const quickBar = document.getElementById('selectedPieceQuickBar');
     if (!box || !badge) return;
     const p = currentLayout?.pieces.find((x: any) => x.id === state.selectedPieceId);
     if (!p) {
@@ -1671,12 +1697,20 @@ export function initStudio(): () => void {
       badge.classList.add('hidden');
       badge.classList.remove('sm:inline-flex');
       badge.textContent = '';
+      if (quickBar) {
+        quickBar.classList.add('hidden');
+        quickBar.classList.remove('flex');
+      }
       return;
     }
     box.setAttribute('dir', t.dir);
     badge.textContent = p.name;
     badge.classList.remove('hidden');
     badge.classList.add('sm:inline-flex');
+    if (quickBar) {
+      quickBar.classList.remove('hidden');
+      quickBar.classList.add('flex');
+    }
     const nameInp = document.getElementById('inspNameInput') as HTMLInputElement | null;
     if (nameInp && document.activeElement !== nameInp) nameInp.value = p.name;
     const cutEl = document.getElementById('inspCut');
@@ -1723,6 +1757,12 @@ export function initStudio(): () => void {
   const on = (id: string, ev: string, fn: EventListener, opts?: AddEventListenerOptions) => {
     document.getElementById(id)?.addEventListener(ev, fn, { ...opts, signal });
   };
+
+  on('btnQuickScaleUp', 'click', () => scaleSelectedPiece(1.05));
+  on('btnQuickScaleDown', 'click', () => scaleSelectedPiece(0.95));
+  on('btnQuickRotate', 'click', () => rotateSelectedPiece());
+  on('btnQuickMirror', 'click', () => mirrorSelectedPiece());
+  on('btnQuickDelete', 'click', () => deleteSelectedPiece());
 
   document.querySelectorAll<HTMLElement>('.garment-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2716,8 +2756,16 @@ export function initStudio(): () => void {
         state.m.topLength = Math.max(45, Math.min(95, Math.round(plan.lengthCm)));
       }
       state.cad.blankMode = false;
-      state.cad.customPieces = buildExtraAccessoryPiecesFromPlan(plan, state.m, state.lang);
+      state.cad.customPieces = [];
       state.cad.overrides = {};
+      const basePieces = generatePiecesForCurrentState(state) || [];
+      let baseMaxY = 0;
+      for (const bp of basePieces) {
+        const bottom = (bp.y || 0) + (bp.h || 0);
+        if (bottom > baseMaxY) baseMaxY = bottom;
+      }
+      const startY = baseMaxY > 10 ? baseMaxY + 6 : 125;
+      state.cad.customPieces = buildExtraAccessoryPiecesFromPlan(plan, state.m, state.lang, startY);
     }
 
     state.selectedPieceId = null;

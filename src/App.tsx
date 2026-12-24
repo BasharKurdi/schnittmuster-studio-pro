@@ -643,8 +643,8 @@ export default function App() {
             <div id="viewport" dir="ltr" className="flex-1 relative overflow-hidden canvas-grab select-none min-h-0">
               <svg id="patternSvg" className="w-full h-full block" xmlns="http://www.w3.org/2000/svg" />
 
-              {/* Floating Top-Start: Quiet Sheet Info & Coordinates */}
-              <div className="absolute top-3 start-3 z-20 flex items-center gap-2 max-w-[calc(100%-156px)] sm:max-w-[54%] pointer-events-none">
+              {/* Floating Top-Start: Quiet Sheet Info & Coordinates + Selected Piece Quick Actions */}
+              <div className="absolute top-3 start-3 z-20 flex flex-col items-start gap-1.5 max-w-[calc(100%-156px)] sm:max-w-[54%] pointer-events-none">
                 <div
                   dir={lang === 'ar' ? 'rtl' : 'ltr'}
                   className="glass-panel border border-[var(--border)] rounded-lg px-3 py-1.5 flex items-center gap-2 text-xs min-w-0 pointer-events-auto"
@@ -661,6 +661,52 @@ export default function App() {
                   >
                     X: 0.0 · Y: 0.0 cm
                   </span>
+                </div>
+                <div
+                  id="selectedPieceQuickBar"
+                  dir="rtl"
+                  className="hidden items-center gap-1 glass-panel border border-[var(--border)] rounded-lg p-1 text-[11px] pointer-events-auto"
+                >
+                  <button
+                    id="btnQuickScaleUp"
+                    type="button"
+                    title="تكبير القطعة +5%"
+                    className="px-2 py-1 rounded-md hover:bg-[var(--secondary)] text-[var(--foreground)] font-mono font-medium cursor-pointer"
+                  >
+                    +5%
+                  </button>
+                  <button
+                    id="btnQuickScaleDown"
+                    type="button"
+                    title="تصغير القطعة -5%"
+                    className="px-2 py-1 rounded-md hover:bg-[var(--secondary)] text-[var(--foreground)] font-mono font-medium cursor-pointer"
+                  >
+                    −5%
+                  </button>
+                  <button
+                    id="btnQuickRotate"
+                    type="button"
+                    title="تدوير 90°"
+                    className="px-2 py-1 rounded-md hover:bg-[var(--secondary)] text-[var(--foreground)] cursor-pointer"
+                  >
+                    ↻ 90°
+                  </button>
+                  <button
+                    id="btnQuickMirror"
+                    type="button"
+                    title="عكس القطعة"
+                    className="px-2 py-1 rounded-md hover:bg-[var(--secondary)] text-[var(--foreground)] cursor-pointer"
+                  >
+                    ⇄
+                  </button>
+                  <button
+                    id="btnQuickDelete"
+                    type="button"
+                    title="حذف القطعة"
+                    className="px-2 py-1 rounded-md hover:bg-red-500/15 text-red-600 cursor-pointer"
+                  >
+                    ✕
+                  </button>
                 </div>
               </div>
 

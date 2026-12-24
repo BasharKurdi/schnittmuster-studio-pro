@@ -61,16 +61,30 @@ function dedupePts(pts: Pt[]): Pt[] {
   return out;
 }
 
+function smoothCurvedPolygon(pts: Pt[]): Pt[] {
+  if (pts.length < 6) return pts;
+  const out: Pt[] = [];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[i];
+    const p1 = pts[(i + 1) % n];
+    out.push([p0[0] * 0.75 + p1[0] * 0.25, p0[1] * 0.75 + p1[1] * 0.25]);
+    out.push([p0[0] * 0.25 + p1[0] * 0.75, p0[1] * 0.25 + p1[1] * 0.75]);
+  }
+  return out;
+}
+
 function normalizeDraftPiece(p: any) {
+  const rawPts = smoothCurvedPolygon(dedupePts(p.sewPts as Pt[]));
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const pt of p.sewPts as Pt[]) {
+  for (const pt of rawPts) {
     if (pt[0] < minX) minX = pt[0];
     if (pt[1] < minY) minY = pt[1];
     if (pt[0] > maxX) maxX = pt[0];
     if (pt[1] > maxY) maxY = pt[1];
   }
   const shift = (pt: Pt): Pt => [pt[0] - minX, pt[1] - minY];
-  const sewPts = dedupePts((p.sewPts as Pt[]).map(shift));
+  const sewPts = rawPts.map(shift);
   const w = Math.max(2, maxX - minX);
   const h = Math.max(2, maxY - minY);
   const notches = (p.notches || []).map((n: any) => ({ ...n, p: shift(n.p) }));
@@ -788,6 +802,7 @@ export function buildExtraAccessoryPiecesFromPlan(
   plan: ExtractedPatternPlan,
   m: Record<string, number>,
   lang: 'ar' | 'de' = 'ar',
+  startY?: number,
 ): any[] {
   const ar = lang === 'ar';
   const waist = m.waist || 76;
@@ -994,7 +1009,7 @@ export function buildExtraAccessoryPiecesFromPlan(
 
   if (pieces.length === 0) return [];
   const laid = layoutPiecesOnSheet(pieces);
-  // Shift below the base garment pieces so they never overlap on the 2D canvas
-  return laid.map((p: any) => ({ ...p, y: (p.y || 0) + 125 }));
+  const offsetY = typeof startY === 'number' && Number.isFinite(startY) ? Math.max(0, startY - 18) : 125;
+  return laid.map((p: any) => ({ ...p, y: (p.y || 0) + offsetY }));
 }
 
