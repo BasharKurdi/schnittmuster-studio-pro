@@ -77,7 +77,9 @@ async function compressImageToJpeg(file: File): Promise<{ dataUrl: string; base6
     if (!ctx) throw new Error('Canvas unavailable');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
+    ctx.filter = 'contrast(1.12) brightness(1.04) saturate(1.05)';
     ctx.drawImage(img, 0, 0, w, h);
+    ctx.filter = 'none';
     const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
     const base64 = dataUrl.split(',')[1] || '';
     return { dataUrl, base64, mimeType: 'image/jpeg' };

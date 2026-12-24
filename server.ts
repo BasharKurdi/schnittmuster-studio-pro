@@ -331,7 +331,8 @@ async function createApp() {
 
       const systemInstruction =
         `You are a master bespoke tailor and 2D sewing-pattern CAD drafter (Müller & Sohn / Burda standard). ` +
-        `Inspect the ENTIRE garment photo(s) with extreme precision — including dark fabrics, lace/sheer yokes, seams, darts, pleats, hoods, collars, trims, trains, pockets, capes, bows, lacing, and closures. ` +
+        `The photo(s) may be a studio e-commerce image OR a casual phone photo (laid flat on a bed/floor, hanging on a hanger, slightly angled, wrinkled, dim indoor lighting, or busy background). ` +
+        `ALWAYS ignore background clutter, hangers, mannequins, hands, hair, and fabric wrinkles; mentally normalize perspective and inspect dark fabrics closely for real seams, darts, pleats, zippers, buttons, pockets, hoods, collars, trims, trains, capes, bows, and lacing. ` +
         (photoDesc ? `${photoDesc} ` : '') +
         `Return ONLY valid JSON matching the schema, including: ` +
         `neckline (crew/vneck/boat/square/sweetheart/off_shoulder/halter/one_shoulder/cowl), necklineDepthCm, backNeckDepthCm, ` +
