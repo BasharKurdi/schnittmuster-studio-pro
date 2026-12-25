@@ -16,6 +16,17 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 
 const ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const MAX_TRAINING_IMAGE_BYTES = Math.floor(1.5 * 1024 * 1024);
+
+const TAILORING_RECOGNITION_RULES = [
+  'TAILORING RECOGNITION RULES (STRICT):',
+  '- Jackets / Coats / Blazers / Vests / Hoodies: ALWAYS set useTailoredDraft=true; check single vs double-breasted overlap, lapel/shawl/stand/hood collar, princess seams, back yoke, two-piece vs set-in sleeves, welt/flap/chest/hip/kangaroo pockets, hem band, and belt.',
+  '- Bridal / Evening Corset Gowns: set isCorsetGown=true, bodiceStyle="corset", corsetPanels (6/8/10), hasBoningChannels=true, backClosureType (lacing/invisible_zipper/button_loops), backTrainCm, and populate skirtLayers (lining, tulle, main, lace_overlay) with accurate styles.',
+  '- Abayas / Kaftans: set category="abaya", abayaStyle (standard/bisht/cloche/kaftan), check open vs closed front, kimono/batwing/bell/classic sleeves, and tie belt.',
+  '- Pants / Skirts: detect waistPosition (empire/high/natural/low), waistbandWidthCm, shapingType (darts/pleats/gathers/none), pleatCount & pleatDepthCm, slitLengthCm & slitPosition (back/side/front), and accurate skirtStyle (aline/pencil/flared/straight/mermaid/circle/pleated/gathered) or pantsStyle (standard/palazzo/culotte/cargo/pleated_pants/jogger).',
+  '- Collars & Necklines: measure necklineDepthCm, necklineWidthCm, backNeckDepthCm, strapWidthCm (when sleeveless/strapped), and lapelWidthCm; never confuse sweetheart/square/boat/vneck/off_shoulder/halter/cowl.',
+  '- Motifs / Prints / 3D Flowers: distinguish flat prints or allover_pattern (needsTemplate=false) from sewn 3D fabric elements like flower_3d, applique, patch, or lace_trim (needsTemplate=true), with accurate targetPiece, layoutType, offsets, and cm dimensions.',
+].join('\n');
 
 function getAiClient() {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -341,7 +352,7 @@ function sanitizePlan(raw: any, lang: 'ar' | 'de', m: Record<string, number>) {
 async function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '25mb' }));
+  app.use(express.json({ limit: '40mb' }));
   app.use('/icons', express.static(path.resolve(__dirname, 'public/icons')));
 
   app.post('/api/extract-pattern', async (req, res) => {
@@ -424,11 +435,69 @@ async function createApp() {
         `collarType (none/lapel/shirt/stand/hood/shawl/peter_pan/sailor), hasBowTie, hasRuffleCollar, ` +
         `waistPosition (empire/high/natural/low), gatherRatio (1.0-2.4), slitLengthCm (0-55), backTrainCm (0-85), hasUpperYoke, hasPeplum, ` +
         `hasCape (true if shoulder cape/capelet), hasOversizedBow (true if big decorative waist/back bow), hasFlaredCuff (true if bell/ruffled wrist cuff), hasCorsetLacing (true if lace-up corset back), hasKangarooPocket (true if hoodie kangaroo pocket), hasWeltPocket (true if tailored welt pocket), hasBeltLoops (true if waist belt loops), hasBib (true if overall/dungaree bib & straps), ` +
-        `skirtStyle (aline/pencil/flared/straight/mermaid/circle), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter/batwing/bishop/tulip), skirtTiers (1-4), ` +
+        `skirtStyle (aline/pencil/flared/straight/mermaid/circle/pleated/gathered), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter/batwing/bishop/tulip), skirtTiers (1-4), ` +
         `pantsStyle (standard/palazzo/culotte/cargo/pleated_pants/jogger), abayaStyle (standard/bisht/cloche/kaftan), jacketStyle (standard/trench/bomber/blazer/cape), ` +
         `lengthCm (mini ~85, knee ~100, midi ~118, floor ~145), and customPieces (up to 12 bespoke curved pattern pieces in cm for any unusual/asymmetric/draped detail not covered by shapeIds — use 8 to 16 clockwise [x,y] points in cm for smooth organic curves, or 4 points for straight strips/bands). ` +
         `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية). ` +
-        `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.`;
+        `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.\n\n` +
+        TAILORING_RECOGNITION_RULES;
+
+      const userMarkings = Array.isArray(body.userMarkings)
+        ? body.userMarkings
+            .slice(0, 15)
+            .filter((mk: any) => mk && typeof mk === 'object' && typeof mk.label === 'string' && mk.label.trim())
+            .map((mk: any) => ({
+              label: sanitizeString(mk.label, 60),
+              xPct: Math.round(clampNum(mk.xPct, 0, 100, 0)),
+              yPct: Math.round(clampNum(mk.yPct, 0, 100, 0)),
+              wPct: Math.round(clampNum(mk.wPct, 0, 100, 0)),
+              hPct: Math.round(clampNum(mk.hPct, 0, 100, 0)),
+            }))
+        : [];
+
+      const learnedCorrections = Array.isArray(body.learnedCorrections)
+        ? body.learnedCorrections
+            .slice(0, 10)
+            .map((c: unknown) => sanitizeString(c, 180))
+            .filter(Boolean)
+        : [];
+
+      const trainingParts: any[] = [];
+      if (Array.isArray(body.trainingExamples) && body.trainingExamples.length > 0) {
+        const validExamples = body.trainingExamples
+          .slice(0, 3)
+          .filter((ex: any) => ex && typeof ex === 'object' && (typeof ex.summary === 'string' || typeof ex.title === 'string'));
+        if (validExamples.length > 0) {
+          trainingParts.push(
+            `FEW-SHOT REFERENCE EXAMPLES (CHEAT SHEET ONLY — DO NOT DRAFT THESE GARMENTS; use them only to calibrate how this tailor labels and interprets details):`,
+          );
+          validExamples.forEach((ex: any, idx: number) => {
+            const title = sanitizeString(ex.title, 80, `Example ${idx + 1}`);
+            const category = sanitizeString(ex.category, 30, '');
+            const summary = sanitizeString(ex.summary, 400, '');
+            const exMarkings = Array.isArray(ex.markings)
+              ? ex.markings
+                  .slice(0, 10)
+                  .filter((mk: any) => mk && typeof mk === 'object' && typeof mk.label === 'string' && mk.label.trim())
+                  .map((mk: any) => `${sanitizeString(mk.label, 40)} @(${Math.round(clampNum(mk.xPct, 0, 100, 0))}%,${Math.round(clampNum(mk.yPct, 0, 100, 0))}%)`)
+              : [];
+            const rawExB64 = typeof ex.imageBase64 === 'string' ? ex.imageBase64.trim() : '';
+            const exMime = typeof ex.mimeType === 'string' ? ex.mimeType.toLowerCase().trim() : 'image/jpeg';
+            if (rawExB64 && ALLOWED_MIMES.has(exMime)) {
+              const c = rawExB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+              if (c && /^[A-Za-z0-9+/=]+$/.test(c) && Math.floor((c.length * 3) / 4) <= MAX_TRAINING_IMAGE_BYTES) {
+                trainingParts.push({ inlineData: { mimeType: exMime, data: c } });
+              }
+            }
+            trainingParts.push(
+              `[REFERENCE EXAMPLE ${idx + 1} — NOT TARGET] Title: ${title}${category ? ` | Category: ${category}` : ''}` +
+              (summary ? ` | Verified Tailor Summary: ${summary}` : '') +
+              (exMarkings.length ? ` | Markings: ${exMarkings.join('; ')}` : ''),
+            );
+          });
+          trainingParts.push(`--- END OF REFERENCE EXAMPLES. THE FOLLOWING PHOTO(S) ARE THE ACTUAL TARGET GARMENT TO ANALYZE AND DRAFT ---`);
+        }
+      }
 
       const imageParts: any[] = [{ inlineData: { mimeType, data: cleanedB64 } }];
       if (cleanedBackB64) imageParts.push({ inlineData: { mimeType: backMimeType, data: cleanedBackB64 } });
@@ -482,8 +551,20 @@ async function createApp() {
       // Step B: Targeted shape list for the detected garment group(s) (+ safety net if unclear)
       const targetedShapeIds = getShapeIdsForGarment(detectedGroups);
 
+      const markingsBlock = userMarkings.length
+        ? `HIGHEST PRIORITY — User-drawn markings on the current target photo (x%, y%, width%, height%):\n` +
+          userMarkings.map((mk: { label: string; xPct: number; yPct: number; wPct: number; hPct: number }, i: number) => `  ${i + 1}. "${mk.label}" at x=${mk.xPct}%, y=${mk.yPct}%, w=${mk.wPct}%, h=${mk.hPct}%`).join('\n') +
+          `\nYou MUST honor every user marking above in the extracted JSON.\n`
+        : '';
+
+      const correctionsBlock = learnedCorrections.length
+        ? `HIGH PRIORITY — Learned past tailor corrections (NEVER repeat these mistakes):\n` +
+          learnedCorrections.map((rule: string, i: number) => `  ${i + 1}. ${rule}`).join('\n') +
+          `\n`
+        : '';
+
       const promptText =
-        `Analyze the garment photo(s) step-by-step using this 6-step tailoring checklist:\n` +
+        `Analyze the TARGET garment photo(s) step-by-step using this 6-step tailoring checklist:\n` +
         `Step 1 (Base Garment): Identify category, baseGarment, useTailoredDraft (true for jackets/coats/blazers/vests/hoodies), fabric, fabricSpecific (e.g. denim/satin/wool/chiffon/jersey/cotton/linen/leather/tulle/lace), stretchPercent (0-50), fit, and ease.\n` +
         `Step 2 (Bodice & Neckline): Identify bodiceStyle, neckline, necklineDepthCm, necklineWidthCm (10-32), backNeckDepthCm, strapWidthCm (1-10 if strapped/sleeveless), collarType, lapelWidthCm, hasPrincessSeam, hasBackYoke, hasUpperYoke, hasCorsetLacing, hasCape, hasBib. For wedding/bridal/evening corset gowns, set isCorsetGown=true, corsetPanels (6, 8, or 10), hasBoningChannels (true/false), and backClosureType (lacing/invisible_zipper/button_loops).\n` +
         `Step 3 (Sleeves & Cuffs): Identify sleeveType, sleeveStyleDetail, hasCuff, hasFlaredCuff.\n` +
@@ -492,10 +573,12 @@ async function createApp() {
         `Step 6 (Targeted CAD Shapes & Bespoke Curves): Pick up to 10 exact matching IDs for "shapeIds" from the curated list below (${targetedShapeIds.length} relevant shapes), plus up to 12 curved "customPieces" for any unique detail not covered.\n\n` +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
         (userNotes ? `Additional user tailoring note (HIGH PRIORITY): ${userNotes}\n` : '') +
+        markingsBlock +
+        correctionsBlock +
         `Relevant CAD shape IDs (${targetedShapeIds.length}):\n${targetedShapeIds.join(', ')}\n` +
         `Return the structured JSON specification.\nJSON Schema:\n${JSON.stringify(PATTERN_RESPONSE_SCHEMA)}`;
 
-      const contents: any[] = [...imageParts, promptText];
+      const contents: any[] = [...trainingParts, ...imageParts, promptText];
 
       let parsed: any = null;
       for (let attempt = 1; attempt <= 2 && !parsed; attempt++) {

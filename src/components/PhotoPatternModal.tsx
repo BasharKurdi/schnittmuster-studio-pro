@@ -1,6 +1,17 @@
 import React, { useRef, useState } from 'react';
 import { ExtractedPatternPlan, summarizeExtractedPieces } from '../studio/photoPattern';
 import { TechnicalFlatSketch } from './TechnicalFlatSketch';
+import { PhotoAnnotator } from './PhotoAnnotator';
+import { TrainingLibraryModal } from './TrainingLibraryModal';
+import {
+  PhotoMarking,
+  listTrainingExamples,
+  saveTrainingExample,
+  listLearnedCorrections,
+  addLearnedCorrections,
+  diffPlanCorrections,
+  resizeImageDataUrl,
+} from '../studio/trainingStore';
 
 interface PhotoPatternModalProps {
   open: boolean;
@@ -114,7 +125,12 @@ export function PhotoPatternModal({
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [plan, setPlan] = useState<ExtractedPatternPlan | null>(null);
+  const [originalPlan, setOriginalPlan] = useState<ExtractedPatternPlan | null>(null);
   const [dragActive, setDragActive] = useState<boolean>(false);
+  const [trainingOpen, setTrainingOpen] = useState<boolean>(false);
+  const [annotateMode, setAnnotateMode] = useState<boolean>(false);
+  const [userMarkings, setUserMarkings] = useState<PhotoMarking[]>([]);
+  const [savedExampleMsg, setSavedExampleMsg] = useState<string>('');
 
   if (!open) return null;
 
@@ -122,6 +138,10 @@ export function PhotoPatternModal({
     if (!file) return;
     setError('');
     setPlan(null);
+    setOriginalPlan(null);
+    setUserMarkings([]);
+    setAnnotateMode(false);
+    setSavedExampleMsg('');
     try {
       const prepared = await compressImageToJpeg(file);
       setPreviewUrl(prepared.dataUrl);
@@ -164,7 +184,36 @@ export function PhotoPatternModal({
     if (!imageB64 || loading) return;
     setLoading(true);
     setError('');
+    setSavedExampleMsg('');
     try {
+      const [allExamples, allCorrections] = await Promise.all([
+        listTrainingExamples().catch(() => []),
+        Promise.resolve(listLearnedCorrections()),
+      ]);
+
+      const trainingExamples = allExamples.slice(0, 3).map((ex) => {
+        const commaIdx = ex.imageDataUrl.indexOf(',');
+        const imageBase64 = commaIdx >= 0 ? ex.imageDataUrl.slice(commaIdx + 1) : '';
+        return {
+          title: ex.title,
+          category: ex.category,
+          imageBase64,
+          mimeType: 'image/jpeg',
+          markings: ex.markings,
+          summary: ex.summary,
+        };
+      });
+
+      const learnedCorrections = allCorrections.slice(0, 10).map((c) => c.rule);
+
+      const formattedMarkings = userMarkings.slice(0, 15).map((m) => ({
+        label: m.label,
+        xPct: m.xPct,
+        yPct: m.yPct,
+        wPct: m.wPct,
+        hPct: m.hPct,
+      }));
+
       const resp = await fetch('/api/extract-pattern', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -176,6 +225,9 @@ export function PhotoPatternModal({
           lang,
           measurements,
           notes: notes.trim(),
+          ...(formattedMarkings.length ? { userMarkings: formattedMarkings } : {}),
+          ...(trainingExamples.length ? { trainingExamples } : {}),
+          ...(learnedCorrections.length ? { learnedCorrections } : {}),
         }),
       });
       const data = await resp.json().catch(() => ({}));
@@ -185,6 +237,7 @@ export function PhotoPatternModal({
       }
       const extracted = data.plan as ExtractedPatternPlan;
       setPlan(extracted);
+      setOriginalPlan(JSON.parse(JSON.stringify(extracted)));
     } catch {
       setError('تعذر الاتصال بالخادم. يرجى المحاولة مرة أخرى.');
     } finally {
@@ -192,8 +245,39 @@ export function PhotoPatternModal({
     }
   };
 
+  const handleSaveAsExample = async () => {
+    if (!plan || !previewUrl) return;
+    try {
+      const thumb = await resizeImageDataUrl(previewUrl, 600);
+      const summaryParts = [
+        `الفئة: ${plan.category}`,
+        `الرقبة: ${plan.neckline}`,
+        `الياقة: ${plan.collarType}`,
+        `الأكمام: ${plan.sleeveType}`,
+        `الإغلاق: ${plan.closure}`,
+        (plan as any).isCorsetGown ? `كورسيه ${(plan as any).corsetPanels || 8} قطع` : '',
+        notes.trim() ? `ملاحظات: ${notes.trim()}` : '',
+      ].filter(Boolean);
+
+      await saveTrainingExample({
+        id: `ex_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        createdAt: Date.now(),
+        title: plan.garmentTitle || 'مثال تدريبي',
+        category: plan.category || 'dress',
+        imageDataUrl: thumb,
+        markings: userMarkings,
+        summary: summaryParts.join(' | '),
+        notes: notes.trim() || undefined,
+      });
+      setSavedExampleMsg('تم الحفظ في مكتبة التدريب بنجاح ✓');
+    } catch {
+      setSavedExampleMsg('تعذر حفظ المثال التدريبي.');
+    }
+  };
+
   const handleReset = () => {
     setPlan(null);
+    setOriginalPlan(null);
     setError('');
     setPreviewUrl('');
     setImageB64('');
@@ -202,6 +286,9 @@ export function PhotoPatternModal({
     setDetailPreviewUrl('');
     setDetailImageB64('');
     setNotes('');
+    setUserMarkings([]);
+    setAnnotateMode(false);
+    setSavedExampleMsg('');
     if (fileRef.current) fileRef.current.value = '';
     if (backFileRef.current) backFileRef.current.value = '';
     if (detailFileRef.current) detailFileRef.current.value = '';
@@ -233,15 +320,25 @@ export function PhotoPatternModal({
             </h2>
             <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">{t.subtitle}</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={loading}
-            aria-label={t.close}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] cursor-pointer shrink-0 disabled:opacity-40"
-          >
-            ✕
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTrainingOpen(true)}
+              disabled={loading}
+              className="px-2.5 py-1.5 rounded-lg border border-[var(--primary)]/35 bg-[var(--primary)]/10 text-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40"
+            >
+              تدريب الذكاء الاصطناعي
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={loading}
+              aria-label={t.close}
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] cursor-pointer shrink-0 disabled:opacity-40"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -289,21 +386,59 @@ export function PhotoPatternModal({
                 </button>
               ) : (
                 <div className="space-y-2">
-                  <div className="relative rounded-xl overflow-hidden border border-[var(--border)] bg-[var(--background)]">
-                    <img
-                      src={previewUrl}
-                      alt="Uploaded garment"
-                      className="w-full max-h-[200px] sm:max-h-[280px] object-contain mx-auto block"
+                  {annotateMode ? (
+                    <PhotoAnnotator
+                      imageUrl={previewUrl}
+                      markings={userMarkings}
+                      onChange={setUserMarkings}
+                      compact
                     />
+                  ) : (
+                    <div className="relative rounded-xl overflow-hidden border border-[var(--border)] bg-[var(--background)]">
+                      <img
+                        src={previewUrl}
+                        alt="Uploaded garment"
+                        className="w-full max-h-[200px] sm:max-h-[280px] object-contain mx-auto block"
+                      />
+                      {userMarkings.length > 0 && (
+                        <span className="absolute top-2 start-2 px-2 py-0.5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] text-[10px] font-semibold">
+                          {userMarkings.length} علامات
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => setAnnotateMode((v) => !v)}
+                      className={`flex-1 py-1.5 px-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                        annotateMode
+                          ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]'
+                          : 'border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--foreground)]'
+                      }`}
+                    >
+                      {annotateMode ? 'إنهاء التحديد' : 'تحديد نقاط على الصورة'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => fileRef.current?.click()}
+                      className="py-1.5 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {t.changePhoto}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => fileRef.current?.click()}
-                    className="w-full py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {t.changePhoto}
-                  </button>
+                  {plan && userMarkings.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={handleAnalyze}
+                      className="w-full py-1.5 rounded-lg bg-[var(--primary)]/12 border border-[var(--primary)]/35 text-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      إعادة التحليل مع التحديدات ({userMarkings.length})
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -495,7 +630,19 @@ export function PhotoPatternModal({
                         </span>
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={handleSaveAsExample}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] text-[11px] font-medium text-[var(--foreground)] shrink-0 cursor-pointer"
+                    >
+                      حفظ كمثال تدريبي
+                    </button>
                   </div>
+                  {savedExampleMsg && (
+                    <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                      {savedExampleMsg}
+                    </div>
+                  )}
 
                   {Array.isArray((plan as any).warnings) && (plan as any).warnings.length > 0 && (
                     <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 space-y-1 text-[11px] text-amber-800 dark:text-amber-200">
@@ -793,6 +940,10 @@ export function PhotoPatternModal({
               <button
                 type="button"
                 onClick={() => {
+                  if (originalPlan) {
+                    const diffs = diffPlanCorrections(originalPlan, plan);
+                    if (diffs.length > 0) addLearnedCorrections(diffs);
+                  }
                   onApplyPlan(plan);
                   onClose();
                 }}
@@ -823,6 +974,7 @@ export function PhotoPatternModal({
           )}
         </div>
       </div>
+      <TrainingLibraryModal open={trainingOpen} onClose={() => setTrainingOpen(false)} />
     </div>
   );
 }
