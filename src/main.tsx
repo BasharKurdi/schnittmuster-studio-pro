@@ -1,8 +1,12 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import TrainerApp from './components/TrainerApp.tsx';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+const isTrainerRoute =
+  typeof window !== 'undefined' && window.location.pathname.startsWith('/trainer');
+
+createRoot(document.getElementById('root')!).render(isTrainerRoute ? <TrainerApp /> : <App />);
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

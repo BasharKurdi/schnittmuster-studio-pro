@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ExtractedPatternPlan, summarizeExtractedPieces } from '../studio/photoPattern';
 import { TechnicalFlatSketch } from './TechnicalFlatSketch';
 import { PhotoAnnotator } from './PhotoAnnotator';
@@ -131,6 +131,29 @@ export function PhotoPatternModal({
   const [annotateMode, setAnnotateMode] = useState<boolean>(false);
   const [userMarkings, setUserMarkings] = useState<PhotoMarking[]>([]);
   const [savedExampleMsg, setSavedExampleMsg] = useState<string>('');
+  const [driveStatus, setDriveStatus] = useState<{ connected: boolean; count: number }>({
+    connected: false,
+    count: 0,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetch('/api/training/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          setDriveStatus({
+            connected: Boolean(data.connected),
+            count: Number(data.count || 0),
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -248,7 +271,6 @@ export function PhotoPatternModal({
   const handleSaveAsExample = async () => {
     if (!plan || !previewUrl) return;
     try {
-      const thumb = await resizeImageDataUrl(previewUrl, 600);
       const summaryParts = [
         `الفئة: ${plan.category}`,
         `الرقبة: ${plan.neckline}`,
@@ -259,17 +281,47 @@ export function PhotoPatternModal({
         notes.trim() ? `ملاحظات: ${notes.trim()}` : '',
       ].filter(Boolean);
 
-      await saveTrainingExample({
-        id: `ex_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      const id = `ex_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const itemMeta = {
+        id,
         createdAt: Date.now(),
         title: plan.garmentTitle || 'مثال تدريبي',
         category: plan.category || 'dress',
-        imageDataUrl: thumb,
         markings: userMarkings,
         summary: summaryParts.join(' | '),
         notes: notes.trim() || undefined,
+      };
+
+      if (driveStatus.connected) {
+        try {
+          const driveThumb = await resizeImageDataUrl(previewUrl, 768);
+          const commaIdx = driveThumb.indexOf(',');
+          const imageBase64 = commaIdx >= 0 ? driveThumb.slice(commaIdx + 1) : '';
+          const resp = await fetch('/api/training/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              item: itemMeta,
+              imageBase64,
+              mimeType: 'image/jpeg',
+            }),
+          });
+          if (resp.ok) {
+            setDriveStatus((prev) => ({ ...prev, count: prev.count + 1 }));
+            setSavedExampleMsg('تم الحفظ في مكتبة Google Drive بنجاح ✓');
+            return;
+          }
+        } catch {
+          // Fall through to local IndexedDB fallback
+        }
+      }
+
+      const thumb = await resizeImageDataUrl(previewUrl, 600);
+      await saveTrainingExample({
+        ...itemMeta,
+        imageDataUrl: thumb,
       });
-      setSavedExampleMsg('تم الحفظ في مكتبة التدريب بنجاح ✓');
+      setSavedExampleMsg('تم الحفظ في مكتبة التدريب المحلية بنجاح ✓');
     } catch {
       setSavedExampleMsg('تعذر حفظ المثال التدريبي.');
     }
@@ -320,7 +372,19 @@ export function PhotoPatternModal({
             </h2>
             <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">{t.subtitle}</p>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+            {driveStatus.connected && (
+              <span className="px-2 py-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
+                Drive: {driveStatus.count} مثال نشط
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => window.open('/trainer', '_blank', 'noopener,noreferrer')}
+              className="px-2.5 py-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition-colors cursor-pointer"
+            >
+              ورشة التدريب (/trainer)
+            </button>
             <button
               type="button"
               onClick={() => setTrainingOpen(true)}
@@ -635,7 +699,7 @@ export function PhotoPatternModal({
                       onClick={handleSaveAsExample}
                       className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] text-[11px] font-medium text-[var(--foreground)] shrink-0 cursor-pointer"
                     >
-                      حفظ كمثال تدريبي
+                      {driveStatus.connected ? 'حفظ كمثال تدريبي في Drive' : 'حفظ كمثال تدريبي'}
                     </button>
                   </div>
                   {savedExampleMsg && (
@@ -942,7 +1006,16 @@ export function PhotoPatternModal({
                 onClick={() => {
                   if (originalPlan) {
                     const diffs = diffPlanCorrections(originalPlan, plan);
-                    if (diffs.length > 0) addLearnedCorrections(diffs);
+                    if (diffs.length > 0) {
+                      addLearnedCorrections(diffs);
+                      if (driveStatus.connected) {
+                        fetch('/api/training/corrections', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ corrections: diffs }),
+                        }).catch(() => {});
+                      }
+                    }
                   }
                   onApplyPlan(plan);
                   onClose();

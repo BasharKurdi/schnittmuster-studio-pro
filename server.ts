@@ -37,6 +37,82 @@ function getAiClient() {
   });
 }
 
+const DRIVE_CACHE_TTL_MS = 30_000;
+let driveListCache: { ts: number; items: any[] } | null = null;
+let driveCorrectionsCache: { ts: number; corrections: any[] } | null = null;
+
+function isDriveBridgeConfigured(): boolean {
+  return Boolean((process.env.DRIVE_BRIDGE_URL || '').trim() && (process.env.DRIVE_BRIDGE_SECRET || '').trim());
+}
+
+function invalidateDriveListCache() {
+  driveListCache = null;
+}
+
+function invalidateDriveCorrectionsCache() {
+  driveCorrectionsCache = null;
+}
+
+async function callDriveBridge(action: string, payload: Record<string, any> = {}): Promise<any> {
+  const url = (process.env.DRIVE_BRIDGE_URL || '').trim();
+  const secret = (process.env.DRIVE_BRIDGE_SECRET || '').trim();
+  if (!url || !secret) {
+    return { ok: false, configured: false };
+  }
+  const resp = await fetch(url, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ secret, action, ...payload }),
+  });
+  const text = await resp.text();
+  let data: any = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(`Drive bridge returned non-JSON response (${resp.status})`);
+  }
+  if (!resp.ok) {
+    throw new Error(data?.error || `Drive bridge HTTP ${resp.status}`);
+  }
+  return { configured: true, ...data };
+}
+
+async function getDriveListCached(): Promise<{ configured: boolean; items: any[] }> {
+  if (!isDriveBridgeConfigured()) return { configured: false, items: [] };
+  if (driveListCache && Date.now() - driveListCache.ts < DRIVE_CACHE_TTL_MS) {
+    return { configured: true, items: driveListCache.items };
+  }
+  const res = await callDriveBridge('list');
+  const items = Array.isArray(res?.items) ? res.items : [];
+  driveListCache = { ts: Date.now(), items };
+  return { configured: true, items };
+}
+
+async function getDriveCorrectionsCached(): Promise<{ configured: boolean; corrections: any[] }> {
+  if (!isDriveBridgeConfigured()) return { configured: false, corrections: [] };
+  if (driveCorrectionsCache && Date.now() - driveCorrectionsCache.ts < DRIVE_CACHE_TTL_MS) {
+    return { configured: true, corrections: driveCorrectionsCache.corrections };
+  }
+  const res = await callDriveBridge('get_corrections');
+  const corrections = Array.isArray(res?.corrections) ? res.corrections : [];
+  driveCorrectionsCache = { ts: Date.now(), corrections };
+  return { configured: true, corrections };
+}
+
+function categoryMatchesGroups(category: string, groups: ShapeGroupKey[]): boolean {
+  if (!groups.length) return true;
+  const c = String(category || '').toLowerCase();
+  const map: Partial<Record<ShapeGroupKey, string[]>> = {
+    outerwear: ['jacket', 'coat', 'blazer', 'vest', 'hoodie'],
+    dress: ['dress', 'gown', 'bridal'],
+    top: ['tshirt', 'shirt', 'blouse', 'top'],
+    bottoms: ['pants', 'skirt', 'trousers'],
+    abaya: ['abaya', 'kaftan', 'bisht'],
+  };
+  return groups.some((g) => (map[g] || []).includes(c));
+}
+
 const PATTERN_RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
@@ -355,6 +431,133 @@ async function createApp() {
   app.use(express.json({ limit: '40mb' }));
   app.use('/icons', express.static(path.resolve(__dirname, 'public/icons')));
 
+  app.get('/api/training/status', async (_req, res) => {
+    if (!isDriveBridgeConfigured()) {
+      res.json({ configured: false, connected: false, folder: '', count: 0 });
+      return;
+    }
+    try {
+      const ping = await callDriveBridge('ping');
+      res.json({
+        configured: true,
+        connected: Boolean(ping?.ok !== false),
+        folder: sanitizeString(ping?.folder, 120, ''),
+        count: Math.max(0, Math.round(Number(ping?.count) || 0)),
+      });
+    } catch (err: any) {
+      console.warn('[training/status]', err?.message || err);
+      res.json({ configured: true, connected: false, folder: '', count: 0, error: String(err?.message || 'Drive unreachable') });
+    }
+  });
+
+  app.get('/api/training/list', async (_req, res) => {
+    try {
+      const data = await getDriveListCached();
+      res.json(data);
+    } catch (err: any) {
+      console.warn('[training/list]', err?.message || err);
+      res.status(502).json({ configured: isDriveBridgeConfigured(), items: [], error: String(err?.message || 'Drive list failed') });
+    }
+  });
+
+  app.post('/api/training/save', async (req, res) => {
+    if (!isDriveBridgeConfigured()) {
+      res.status(503).json({ ok: false, configured: false, error: 'Google Drive Bridge غير مُعد على الخادم.' });
+      return;
+    }
+    try {
+      const body = req.body || {};
+      const result = await callDriveBridge('save', {
+        item: body.item,
+        imageBase64: body.imageBase64,
+        mimeType: body.mimeType || 'image/jpeg',
+      });
+      invalidateDriveListCache();
+      res.json(result);
+    } catch (err: any) {
+      console.error('[training/save]', err);
+      res.status(502).json({ ok: false, error: String(err?.message || 'Drive save failed') });
+    }
+  });
+
+  app.delete('/api/training/:id', async (req, res) => {
+    if (!isDriveBridgeConfigured()) {
+      res.status(503).json({ ok: false, configured: false, error: 'Google Drive Bridge غير مُعد على الخادم.' });
+      return;
+    }
+    try {
+      const id = sanitizeString(req.params.id, 120, '');
+      if (!id) {
+        res.status(400).json({ ok: false, error: 'Missing id' });
+        return;
+      }
+      const result = await callDriveBridge('delete', { id });
+      invalidateDriveListCache();
+      res.json(result);
+    } catch (err: any) {
+      console.error('[training/delete]', err);
+      res.status(502).json({ ok: false, error: String(err?.message || 'Drive delete failed') });
+    }
+  });
+
+  app.get('/api/training/image/:fileId', async (req, res) => {
+    if (!isDriveBridgeConfigured()) {
+      res.status(503).send('Drive not configured');
+      return;
+    }
+    try {
+      const fileId = sanitizeString(req.params.fileId, 160, '');
+      if (!fileId) {
+        res.status(400).send('Missing fileId');
+        return;
+      }
+      const result = await callDriveBridge('get_image', { fileId });
+      const rawB64 = typeof result?.imageBase64 === 'string' ? result.imageBase64.trim() : '';
+      if (!rawB64) {
+        res.status(404).send('Image not found');
+        return;
+      }
+      const cleaned = rawB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+      const mime = typeof result?.mimeType === 'string' && ALLOWED_MIMES.has(result.mimeType.toLowerCase().trim())
+        ? result.mimeType.toLowerCase().trim()
+        : 'image/jpeg';
+      const buf = Buffer.from(cleaned, 'base64');
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(buf);
+    } catch (err: any) {
+      console.warn('[training/image]', err?.message || err);
+      res.status(502).send('Failed to load image');
+    }
+  });
+
+  app.get('/api/training/corrections', async (_req, res) => {
+    try {
+      const data = await getDriveCorrectionsCached();
+      res.json(data);
+    } catch (err: any) {
+      console.warn('[training/corrections GET]', err?.message || err);
+      res.status(502).json({ configured: isDriveBridgeConfigured(), corrections: [], error: String(err?.message || 'Drive corrections failed') });
+    }
+  });
+
+  app.post('/api/training/corrections', async (req, res) => {
+    if (!isDriveBridgeConfigured()) {
+      res.status(503).json({ ok: false, configured: false, error: 'Google Drive Bridge غير مُعد على الخادم.' });
+      return;
+    }
+    try {
+      const body = req.body || {};
+      const corrections = Array.isArray(body.corrections) ? body.corrections : [];
+      const result = await callDriveBridge('save_corrections', { corrections });
+      invalidateDriveCorrectionsCache();
+      res.json(result);
+    } catch (err: any) {
+      console.error('[training/corrections POST]', err);
+      res.status(502).json({ ok: false, error: String(err?.message || 'Drive save_corrections failed') });
+    }
+  });
+
   app.post('/api/extract-pattern', async (req, res) => {
     try {
       const body = req.body || {};
@@ -548,6 +751,75 @@ async function createApp() {
         console.warn('[extract-pattern] Step A fast classification fallback:', fastErr);
       }
 
+      // Step A.5: Optionally merge matching Google Drive training examples & corrections (non-blocking)
+      const mergedCorrections: string[] = [...learnedCorrections];
+      const mergedTrainingParts: any[] = [...trainingParts];
+      if (isDriveBridgeConfigured()) {
+        try {
+          const [listRes, corrRes] = await Promise.all([
+            getDriveListCached(),
+            getDriveCorrectionsCached(),
+          ]);
+          const seenCorr = new Set(mergedCorrections);
+          for (const c of corrRes.corrections) {
+            const rule = sanitizeString(typeof c === 'string' ? c : c?.rule, 180);
+            if (rule && !seenCorr.has(rule) && mergedCorrections.length < 10) {
+              seenCorr.add(rule);
+              mergedCorrections.push(rule);
+            }
+          }
+          const matchedItems = listRes.items.filter((it: any) => categoryMatchesGroups(it?.category, detectedGroups));
+          const fallbackItems = listRes.items.filter((it: any) => !matchedItems.includes(it));
+          const chosen = [...matchedItems, ...fallbackItems].slice(0, 3);
+          const ids = chosen.map((it: any) => it?.id).filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
+          if (ids.length > 0) {
+            const exRes = await callDriveBridge('get_examples', { ids });
+            const driveExamples = Array.isArray(exRes?.examples) ? exRes.examples.slice(0, 3) : [];
+            if (driveExamples.length > 0) {
+              const driveParts: any[] = [];
+              if (mergedTrainingParts.length === 0) {
+                driveParts.push(
+                  `FEW-SHOT REFERENCE EXAMPLES (CHEAT SHEET ONLY — DO NOT DRAFT THESE GARMENTS; use them only to calibrate how this tailor labels and interprets details):`,
+                );
+              }
+              driveExamples.forEach((ex: any, idx: number) => {
+                const title = sanitizeString(ex?.title, 80, `Drive Example ${idx + 1}`);
+                const category = sanitizeString(ex?.category, 30, '');
+                const summary = sanitizeString(ex?.summary, 400, '');
+                const exMarkings = Array.isArray(ex?.markings)
+                  ? ex.markings
+                      .slice(0, 10)
+                      .filter((mk: any) => mk && typeof mk === 'object' && typeof mk.label === 'string' && mk.label.trim())
+                      .map((mk: any) => `${sanitizeString(mk.label, 40)} @(${Math.round(clampNum(mk.xPct, 0, 100, 0))}%,${Math.round(clampNum(mk.yPct, 0, 100, 0))}%)`)
+                  : [];
+                const rawExB64 = typeof ex?.imageBase64 === 'string' ? ex.imageBase64.trim() : '';
+                const exMime = typeof ex?.mimeType === 'string' ? ex.mimeType.toLowerCase().trim() : 'image/jpeg';
+                if (rawExB64 && ALLOWED_MIMES.has(exMime)) {
+                  const c = rawExB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+                  if (c && /^[A-Za-z0-9+/=]+$/.test(c) && Math.floor((c.length * 3) / 4) <= MAX_TRAINING_IMAGE_BYTES) {
+                    driveParts.push({ inlineData: { mimeType: exMime, data: c } });
+                  }
+                }
+                driveParts.push(
+                  `[DRIVE REFERENCE EXAMPLE ${idx + 1} — NOT TARGET] Title: ${title}${category ? ` | Category: ${category}` : ''}` +
+                  (summary ? ` | Verified Tailor Summary: ${summary}` : '') +
+                  (exMarkings.length ? ` | Markings: ${exMarkings.join('; ')}` : ''),
+                );
+              });
+              if (mergedTrainingParts.length === 0) {
+                driveParts.push(`--- END OF REFERENCE EXAMPLES. THE FOLLOWING PHOTO(S) ARE THE ACTUAL TARGET GARMENT TO ANALYZE AND DRAFT ---`);
+                mergedTrainingParts.push(...driveParts);
+              } else {
+                // Insert before the closing separator of mergedTrainingParts
+                mergedTrainingParts.splice(mergedTrainingParts.length - 1, 0, ...driveParts);
+              }
+            }
+          }
+        } catch (driveErr) {
+          console.warn('[extract-pattern] Drive training lookup skipped:', driveErr);
+        }
+      }
+
       // Step B: Targeted shape list for the detected garment group(s) (+ safety net if unclear)
       const targetedShapeIds = getShapeIdsForGarment(detectedGroups);
 
@@ -557,9 +829,9 @@ async function createApp() {
           `\nYou MUST honor every user marking above in the extracted JSON.\n`
         : '';
 
-      const correctionsBlock = learnedCorrections.length
+      const correctionsBlock = mergedCorrections.length
         ? `HIGH PRIORITY — Learned past tailor corrections (NEVER repeat these mistakes):\n` +
-          learnedCorrections.map((rule: string, i: number) => `  ${i + 1}. ${rule}`).join('\n') +
+          mergedCorrections.map((rule: string, i: number) => `  ${i + 1}. ${rule}`).join('\n') +
           `\n`
         : '';
 
@@ -578,7 +850,7 @@ async function createApp() {
         `Relevant CAD shape IDs (${targetedShapeIds.length}):\n${targetedShapeIds.join(', ')}\n` +
         `Return the structured JSON specification.\nJSON Schema:\n${JSON.stringify(PATTERN_RESPONSE_SCHEMA)}`;
 
-      const contents: any[] = [...trainingParts, ...imageParts, promptText];
+      const contents: any[] = [...mergedTrainingParts, ...imageParts, promptText];
 
       let parsed: any = null;
       for (let attempt = 1; attempt <= 2 && !parsed; attempt++) {
