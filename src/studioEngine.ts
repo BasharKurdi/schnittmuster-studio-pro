@@ -1718,9 +1718,8 @@ export function initStudio(): () => void {
       quickBar.classList.remove('hidden');
       quickBar.classList.add('flex');
     }
-    const hideInspectorBox = state.cad.tool !== 'pan' || window.innerWidth < 1024;
-    box.classList.toggle('hidden', hideInspectorBox);
-    box.style.display = hideInspectorBox ? 'none' : '';
+    box.classList.add('hidden');
+    box.style.display = 'none';
     const nameInp = document.getElementById('inspNameInput') as HTMLInputElement | null;
     if (nameInp && document.activeElement !== nameInp) nameInp.value = p.name;
     const cutEl = document.getElementById('inspCut');
