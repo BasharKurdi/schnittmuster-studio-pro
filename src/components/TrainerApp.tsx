@@ -349,10 +349,12 @@ function downloadTextFile(filename: string, content: string, mime = 'application
 export const TrainerApp: React.FC = () => {
   const [tab, setTab] = useState<'workshop' | 'library'>('workshop');
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
+  const [driveError, setDriveError] = useState<string | undefined>(undefined);
   const [driveItems, setDriveItems] = useState<DriveTrainingItem[]>([]);
   const [driveCount, setDriveCount] = useState<number>(0);
   const [loadingDrive, setLoadingDrive] = useState(false);
   const [showSketch, setShowSketch] = useState(true);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -375,24 +377,35 @@ export const TrainerApp: React.FC = () => {
     setToast(msg);
     setTimeout(() => {
       setToast((cur) => (cur === msg ? null : cur));
-    }, 3000);
+    }, 3500);
   }, []);
 
   const fetchDriveList = useCallback(async () => {
     setLoadingDrive(true);
     try {
-      const res = await fetch('/api/training/list');
-      if (!res.ok) {
-        setDriveConnected(false);
-        return;
-      }
-      const data = await res.json();
-      setDriveConnected(data?.connected !== false && data?.configured !== false);
-      const list = Array.isArray(data?.items) ? data.items : [];
+      const [statusRes, listRes] = await Promise.all([
+        fetch('/api/training/status').catch(() => null),
+        fetch('/api/training/list').catch(() => null),
+      ]);
+
+      const statusData = statusRes ? await statusRes.json().catch(() => null) : null;
+      const listData = listRes ? await listRes.json().catch(() => null) : null;
+
+      const isConnected = Boolean(statusData?.connected === true);
+      setDriveConnected(isConnected);
+      setDriveError(
+        !isConnected
+          ? String(statusData?.error || listData?.error || 'Google Drive غير متصل — تحقق من إعدادات الخادم')
+          : undefined,
+      );
+
+      const list = Array.isArray(listData?.items) ? listData.items : [];
       setDriveItems(list);
-      setDriveCount(list.length);
+      const countFromStatus = Number(statusData?.count);
+      setDriveCount(list.length > 0 ? list.length : Number.isFinite(countFromStatus) ? countFromStatus : 0);
     } catch {
       setDriveConnected(false);
+      setDriveError('تعذر الاتصال بالخادم للتحقق من Google Drive');
     } finally {
       setLoadingDrive(false);
     }
@@ -602,6 +615,7 @@ export const TrainerApp: React.FC = () => {
     async (item: QueueItem) => {
       if (savingId) return;
       setSavingId(item.id);
+      setSaveError(null);
       try {
         const resizedDataUrl = await resizeImageDataUrl(item.imageDataUrl, 768);
         const commaIdx = resizedDataUrl.indexOf(',');
@@ -660,11 +674,10 @@ export const TrainerApp: React.FC = () => {
         } finally {
           clearTimeout(timeoutId);
         }
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err?.error || 'فشل الحفظ في Google Drive');
-        }
         const savedData = await res.json().catch(() => ({}));
+        if (!res.ok || savedData?.ok !== true) {
+          throw new Error(savedData?.error || 'تعذر الحفظ في Google Drive');
+        }
         const savedItem: DriveTrainingItem = {
           ...itemObj,
           ...(savedData?.item || {}),
@@ -683,14 +696,16 @@ export const TrainerApp: React.FC = () => {
         }
 
         updateQueueItem(item.id, { status: 'saved', errorMsg: undefined });
+        setSaveError(null);
         showToast(`تم حفظ "${itemObj.title}" في Google Drive ✅`);
         advanceToNext(item.id);
       } catch (err: any) {
-        if (err?.name === 'AbortError') {
-          showToast('انتهت مهلة الحفظ (30 ثانية) — تحقق من الاتصال وحاول مرة أخرى');
-        } else {
-          showToast(err?.message || 'حدث خطأ أثناء الحفظ');
-        }
+        const msg =
+          err?.name === 'AbortError'
+            ? 'انتهت مهلة الحفظ (30 ثانية) — تحقق من الاتصال وحاول مرة أخرى'
+            : err?.message || 'تعذر الحفظ في Google Drive';
+        setSaveError(msg);
+        showToast(msg);
       } finally {
         setSavingId(null);
       }
@@ -825,8 +840,8 @@ export const TrainerApp: React.FC = () => {
               Google Drive متصل ✅ ({driveCount} مثال)
             </span>
           ) : driveConnected === false ? (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-              Google Drive غير متصل بعد — تحقق من إعدادات الخادم
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-300">
+              ❌ Google Drive غير متصل{driveError ? `: ${driveError}` : ''}
             </span>
           ) : (
             <span className="text-xs text-slate-500">جاري فحص اتصال Drive...</span>
@@ -1370,6 +1385,18 @@ export const TrainerApp: React.FC = () => {
                   </div>
 
                   <div className="sticky bottom-0 z-10 -mx-3.5 px-3.5 bg-white/95 backdrop-blur border-t border-slate-200 pt-2.5 pb-1 mt-auto flex flex-col gap-2">
+                    {saveError && (
+                      <div className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 flex items-center justify-between gap-2">
+                        <span>❌ {saveError}</span>
+                        <button
+                          type="button"
+                          onClick={() => setSaveError(null)}
+                          className="text-rose-500 hover:text-rose-800 font-bold cursor-pointer shrink-0"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
                     <button
                       type="button"
                       disabled={savingId === selectedItem.id}

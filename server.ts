@@ -57,23 +57,32 @@ async function callDriveBridge(action: string, payload: Record<string, any> = {}
   const url = (process.env.DRIVE_BRIDGE_URL || '').trim();
   const secret = (process.env.DRIVE_BRIDGE_SECRET || '').trim();
   if (!url || !secret) {
-    return { ok: false, configured: false };
+    return { ok: false, configured: false, error: 'DRIVE_BRIDGE_URL أو DRIVE_BRIDGE_SECRET غير مُعد.' };
   }
   const resp = await fetch(url, {
     method: 'POST',
     redirect: 'follow',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ secret, action, ...payload }),
   });
-  const text = await resp.text();
+  const rawText = await resp.text();
   let data: any = null;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(rawText);
   } catch {
-    throw new Error(`Drive bridge returned non-JSON response (${resp.status})`);
+    const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+    return {
+      ok: false,
+      configured: true,
+      error: `Drive Bridge returned non-JSON (HTTP ${resp.status}): ${snippet || 'empty response'}`,
+    };
   }
-  if (!resp.ok) {
-    throw new Error(data?.error || `Drive bridge HTTP ${resp.status}`);
+  if (!resp.ok || data?.ok !== true) {
+    return {
+      ok: false,
+      configured: true,
+      error: data?.error || `Drive Bridge error (HTTP ${resp.status})`,
+    };
   }
   return { configured: true, ...data };
 }
@@ -438,9 +447,19 @@ async function createApp() {
     }
     try {
       const ping = await callDriveBridge('ping');
-      const connected = Boolean(ping?.ok !== false);
+      const folder = sanitizeString(ping?.folder, 120, '');
+      if (ping?.ok !== true || !folder) {
+        res.json({
+          configured: Boolean(ping?.configured),
+          connected: false,
+          folder: '',
+          count: 0,
+          error: ping?.error || 'Drive Bridge ping failed',
+        });
+        return;
+      }
       let count = Math.max(0, Math.round(Number(ping?.count) || 0));
-      if (connected && count === 0) {
+      if (count === 0) {
         if (driveListCache && driveListCache.items.length > 0) {
           count = driveListCache.items.length;
         } else {
@@ -452,8 +471,8 @@ async function createApp() {
       }
       res.json({
         configured: true,
-        connected,
-        folder: sanitizeString(ping?.folder, 120, ''),
+        connected: true,
+        folder,
         count,
       });
     } catch (err: any) {
@@ -484,20 +503,26 @@ async function createApp() {
         imageBase64: body.imageBase64,
         mimeType: body.mimeType || 'image/jpeg',
       });
+      if (result?.ok !== true) {
+        res.status(502).json({ ok: false, error: result?.error || 'تعذر الحفظ في Google Drive' });
+        return;
+      }
       invalidateDriveListCache();
       let total = Number.isFinite(Number(result?.total)) ? Number(result.total) : undefined;
       if (total === undefined) {
         try {
           const listRes = await callDriveBridge('list');
-          const items = Array.isArray(listRes?.items) ? listRes.items : [];
-          driveListCache = { ts: Date.now(), items };
-          total = items.length;
+          if (listRes?.ok === true) {
+            const items = Array.isArray(listRes?.items) ? listRes.items : [];
+            driveListCache = { ts: Date.now(), items };
+            total = items.length;
+          }
         } catch {}
       }
       res.json(total !== undefined ? { ...result, total } : result);
     } catch (err: any) {
       console.error('[training/save]', err);
-      res.status(502).json({ ok: false, error: String(err?.message || 'Drive save failed') });
+      res.status(502).json({ ok: false, error: String(err?.message || 'تعذر الحفظ في Google Drive') });
     }
   });
 
@@ -513,14 +538,20 @@ async function createApp() {
         return;
       }
       const result = await callDriveBridge('delete', { id });
+      if (result?.ok !== true) {
+        res.status(502).json({ ok: false, error: result?.error || 'تعذر الحذف من Google Drive' });
+        return;
+      }
       invalidateDriveListCache();
       let total = Number.isFinite(Number(result?.total)) ? Number(result.total) : undefined;
       if (total === undefined) {
         try {
           const listRes = await callDriveBridge('list');
-          const items = Array.isArray(listRes?.items) ? listRes.items : [];
-          driveListCache = { ts: Date.now(), items };
-          total = items.length;
+          if (listRes?.ok === true) {
+            const items = Array.isArray(listRes?.items) ? listRes.items : [];
+            driveListCache = { ts: Date.now(), items };
+            total = items.length;
+          }
         } catch {}
       }
       res.json(total !== undefined ? { ...result, total } : result);
