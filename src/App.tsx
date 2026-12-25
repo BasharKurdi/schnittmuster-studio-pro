@@ -656,7 +656,7 @@ export default function App() {
               <div className="absolute top-3 start-3 z-20 flex flex-col items-start gap-1.5 max-w-[calc(100%-156px)] sm:max-w-[54%] pointer-events-none">
                 <div
                   dir={lang === 'ar' ? 'rtl' : 'ltr'}
-                  className="glass-panel border border-[var(--border)] rounded-lg px-3 py-1.5 flex items-center gap-2 text-xs min-w-0 pointer-events-auto"
+                  className="hidden"
                 >
                   <span id="canvasTitle" className="font-medium text-[var(--foreground)] truncate" />
                   <span
