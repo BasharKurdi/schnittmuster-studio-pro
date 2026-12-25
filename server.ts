@@ -50,6 +50,14 @@ const PATTERN_RESPONSE_SCHEMA = {
       type: 'string',
       enum: ['woven', 'woven_stretch', 'jersey', 'rib_stretch'],
     },
+    fabricSpecific: {
+      type: 'string',
+      description: 'Specific fabric type spotted (e.g. denim, satin, wool, chiffon, jersey, cotton, linen, leather, tulle, lace).',
+    },
+    stretchPercent: {
+      type: 'number',
+      description: 'Estimated horizontal fabric stretch percentage (0 to 50).',
+    },
     fit: {
       type: 'string',
       enum: ['slim', 'regular', 'oversized'],
@@ -96,10 +104,17 @@ const PATTERN_RESPONSE_SCHEMA = {
       enum: ['crew', 'vneck', 'boat', 'square', 'sweetheart', 'off_shoulder', 'halter', 'one_shoulder', 'cowl'],
     },
     necklineDepthCm: { type: 'number' },
+    necklineWidthCm: { type: 'number', description: 'Total neckline opening width in cm (10 to 32).' },
     backNeckDepthCm: { type: 'number' },
+    strapWidthCm: { type: 'number', description: 'Shoulder strap width in cm if sleeveless/strapped (1 to 10).' },
+    waistbandWidthCm: { type: 'number', description: 'Finished waistband height/width in cm (2 to 12).' },
     waistPosition: { type: 'string', enum: ['empire', 'high', 'natural', 'low'] },
     gatherRatio: { type: 'number' },
+    shapingType: { type: 'string', enum: ['darts', 'pleats', 'gathers', 'none'] },
+    pleatCount: { type: 'integer', description: 'Number of pleats on front/skirt/pants (0 to 12).' },
+    pleatDepthCm: { type: 'number', description: 'Depth of each pleat in cm (0 to 8).' },
     slitLengthCm: { type: 'number' },
+    slitPosition: { type: 'string', enum: ['back', 'side', 'front'] },
     backTrainCm: { type: 'number' },
     hasPrincessSeam: { type: 'boolean' },
     hasBackYoke: { type: 'boolean' },
@@ -123,7 +138,7 @@ const PATTERN_RESPONSE_SCHEMA = {
     hasBelt: { type: 'boolean' },
     skirtStyle: {
       type: 'string',
-      enum: ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle'],
+      enum: ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle', 'pleated', 'gathered'],
     },
     bodiceStyle: { type: 'string', enum: ['standard', 'wrap', 'corset', 'draped'] },
     sleeveStyleDetail: { type: 'string', enum: ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing', 'bishop', 'tulip'] },
@@ -469,10 +484,10 @@ async function createApp() {
 
       const promptText =
         `Analyze the garment photo(s) step-by-step using this 6-step tailoring checklist:\n` +
-        `Step 1 (Base Garment): Identify category, baseGarment, useTailoredDraft (true for jackets/coats/blazers/vests/hoodies), fabric, fit, and ease.\n` +
-        `Step 2 (Bodice & Neckline): Identify bodiceStyle, neckline, necklineDepthCm, backNeckDepthCm, collarType, lapelWidthCm, hasPrincessSeam, hasBackYoke, hasUpperYoke, hasCorsetLacing, hasCape, hasBib. For wedding/bridal/evening corset gowns, set isCorsetGown=true, corsetPanels (6, 8, or 10), hasBoningChannels (true/false), and backClosureType (lacing/invisible_zipper/button_loops).\n` +
+        `Step 1 (Base Garment): Identify category, baseGarment, useTailoredDraft (true for jackets/coats/blazers/vests/hoodies), fabric, fabricSpecific (e.g. denim/satin/wool/chiffon/jersey/cotton/linen/leather/tulle/lace), stretchPercent (0-50), fit, and ease.\n` +
+        `Step 2 (Bodice & Neckline): Identify bodiceStyle, neckline, necklineDepthCm, necklineWidthCm (10-32), backNeckDepthCm, strapWidthCm (1-10 if strapped/sleeveless), collarType, lapelWidthCm, hasPrincessSeam, hasBackYoke, hasUpperYoke, hasCorsetLacing, hasCape, hasBib. For wedding/bridal/evening corset gowns, set isCorsetGown=true, corsetPanels (6, 8, or 10), hasBoningChannels (true/false), and backClosureType (lacing/invisible_zipper/button_loops).\n` +
         `Step 3 (Sleeves & Cuffs): Identify sleeveType, sleeveStyleDetail, hasCuff, hasFlaredCuff.\n` +
-        `Step 4 (Lower Body & Length): Identify skirtStyle, skirtTiers, waistPosition, gatherRatio, slitLengthCm, backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand. For bridal/layered evening gowns, populate skirtLayers (lining, tulle, main, lace_overlay — each with style, fabricType in Arabic, and hasTrain).\n` +
+        `Step 4 (Lower Body & Length): Identify skirtStyle (aline/pencil/flared/straight/mermaid/circle/pleated/gathered), skirtTiers, waistPosition (empire/high/natural/low), waistbandWidthCm (2-12), shapingType (darts/pleats/gathers/none), pleatCount (0-12), pleatDepthCm (0-8), gatherRatio, slitLengthCm, slitPosition (back/side/front), backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand. For bridal/layered evening gowns, populate skirtLayers (lining, tulle, main, lace_overlay — each with style, fabricType in Arabic, and hasTrain).\n` +
         `Step 5 (Closures, Pockets, Trims & Motifs): Identify closure, buttonCount, isDoubleBreasted, hasChestPocket, hasHipPocket, hasPocketFlap, hasKangarooPocket, hasWeltPocket, hasBelt, hasBeltLoops, hasBowTie, hasRuffleCollar, hasOversizedBow. Also populate "motifs" for any visible print/logo, 3D flower, embroidery, patch, lace border, or allover fabric pattern — clearly distinguish layoutType ("single", "mirrored_pair", "border_edge", or "allover_pattern"), give offsetTopCm & offsetCenterCm and widthCm/heightCm scaled to the user's bust=${measurements.bust} cm, and set needsTemplate=true ONLY for sewn fabric 3D parts (flower_3d, patch, applique, lace_trim — NEVER for print or allover_pattern).\n` +
         `Step 6 (Targeted CAD Shapes & Bespoke Curves): Pick up to 10 exact matching IDs for "shapeIds" from the curated list below (${targetedShapeIds.length} relevant shapes), plus up to 12 curved "customPieces" for any unique detail not covered.\n\n` +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
@@ -541,17 +556,26 @@ async function createApp() {
 
       const plan = {
         ...sanitizePlan(parsed, lang, measurements),
+        fabricSpecific: sanitizeString(parsed?.fabricSpecific, 40, ''),
+        stretchPercent: Math.round(clampNum(parsed?.stretchPercent, 0, 50, parsed?.fabric === 'rib_stretch' ? 40 : parsed?.fabric === 'jersey' ? 25 : parsed?.fabric === 'woven_stretch' ? 8 : 0)),
         neckline: pickEnum(parsed?.neckline, ['crew', 'vneck', 'boat', 'square', 'sweetheart', 'off_shoulder', 'halter', 'one_shoulder', 'cowl'] as const, 'crew', 'فتحة الرقبة'),
         collarType: pickEnum(parsed?.collarType, ['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl', 'peter_pan', 'sailor'] as const, 'none', 'الياقة'),
-        skirtStyle: pickEnum(parsed?.skirtStyle, ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle'] as const, 'aline', 'قصة التنورة'),
+        skirtStyle: pickEnum(parsed?.skirtStyle, ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle', 'pleated', 'gathered'] as const, 'aline', 'قصة التنورة'),
         pantsStyle: pickEnum(parsed?.pantsStyle, ['standard', 'palazzo', 'culotte', 'cargo', 'pleated_pants', 'jogger'] as const, 'standard', 'قصة البنطال'),
         abayaStyle: pickEnum(parsed?.abayaStyle, ['standard', 'bisht', 'cloche', 'kaftan'] as const, 'standard', 'قصة العباية'),
         jacketStyle: pickEnum(parsed?.jacketStyle, ['standard', 'trench', 'bomber', 'blazer', 'cape'] as const, 'standard', 'قصة الجاكيت'),
         necklineDepthCm: clampNum(parsed?.necklineDepthCm, 4, 32, parsed?.neckline === 'vneck' ? 18 : parsed?.neckline === 'sweetheart' ? 16 : parsed?.neckline === 'square' ? 12 : 8.5),
+        necklineWidthCm: parsed?.necklineWidthCm !== undefined ? clampNum(parsed?.necklineWidthCm, 10, 32, 18) : undefined,
         backNeckDepthCm: clampNum(parsed?.backNeckDepthCm, 2, 30, 2.8),
+        strapWidthCm: parsed?.strapWidthCm !== undefined ? clampNum(parsed?.strapWidthCm, 1, 10, 3.5) : undefined,
+        waistbandWidthCm: parsed?.waistbandWidthCm !== undefined ? clampNum(parsed?.waistbandWidthCm, 2, 12, 4) : undefined,
         waistPosition: pickEnum(parsed?.waistPosition, ['empire', 'high', 'natural', 'low'] as const, 'natural', 'موضع الخصر'),
         gatherRatio: clampNum(parsed?.gatherRatio, 1.0, 2.4, 1.0),
+        shapingType: pickEnum(parsed?.shapingType, ['darts', 'pleats', 'gathers', 'none'] as const, 'darts', 'تشكيل الخصر'),
+        pleatCount: Math.round(clampNum(parsed?.pleatCount, 0, 12, 0)),
+        pleatDepthCm: clampNum(parsed?.pleatDepthCm, 0, 8, 0),
         slitLengthCm: clampNum(parsed?.slitLengthCm, 0, 55, 0),
+        slitPosition: pickEnum(parsed?.slitPosition, ['back', 'side', 'front'] as const, 'back', 'موضع الفتحة'),
         backTrainCm: clampNum(parsed?.backTrainCm, 0, 85, 0),
         hasUpperYoke: Boolean(parsed?.hasUpperYoke),
         hasPeplum: Boolean(parsed?.hasPeplum),

@@ -16,6 +16,14 @@ export function getEffectiveEase(state: any, baseEase: number): number {
   return Math.round((baseEase * f.mult + f.delta) * 10) / 10;
 }
 
+export function isHighStretch(state: any): boolean {
+  return (
+    state.fabric === 'jersey' ||
+    state.fabric === 'rib_stretch' ||
+    (Number(state.photoGeo?.stretchPercent) || 0) >= 25
+  );
+}
+
 export function polylineLength(pts: Pt[]): number {
   let sum = 0;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -479,23 +487,38 @@ export function generateTShirt(state: any) {
 
 export function generateSkirt(state: any) {
   const t = I18N[state.lang], m = state.m, p = state.posture;
-  const len = m.skirtLength, hipDepth = 20;
+  const pg = state.photoGeo || null;
+  const highStretch = isHighStretch(state);
+  const len = m.skirtLength;
+  const hipDepth =
+    pg?.waistPosition === 'high' || pg?.waistPosition === 'empire' ? 23
+      : pg?.waistPosition === 'low' ? 16
+        : 20;
   const isElastic = state.opts.waistband === 'elastic';
   const hasPleats = state.opts.hemDetail === 'pleats';
-  const hasSlit = state.opts.hemDetail === 'slit';
+  const isPencil = state.opts.skirtStyle === 'pencil' || pg?.skirtStyle === 'pencil';
+  const rawSlitLen = Number(pg?.slitLengthCm) > 0
+    ? Number(pg.slitLengthCm)
+    : (state.opts.hemDetail === 'slit' ? 18 : (isPencil ? 17 : 0));
+  const slitLen = rawSlitLen > 0 ? Math.min(Math.max(8, len - 10), rawSlitLen) : 0;
+  const hasSlit = slitLen > 0;
+  const slitPos: 'back' | 'side' | 'front' = pg?.slitPosition === 'side' || pg?.slitPosition === 'front' ? pg.slitPosition : 'back';
   const hasPlacket = state.opts.placket === 'buttonPlacket';
   const easeHip = getEffectiveEase(state, 4);
   const pleatExtra = hasPleats ? 6.0 : 0;
+  const dartIntake = isElastic || hasPleats || highStretch ? 0 : 2.5;
 
-  const waistQ = (isElastic ? (m.hip + easeHip + 2) / 4 : (m.waist + Math.max(0, easeHip - 1)) / 4 + 2.5) + pleatExtra;
+  const waistQ = (isElastic ? (m.hip + easeHip + 2) / 4 : (m.waist + Math.max(0, easeHip - 1)) / 4 + dartIntake) + pleatExtra;
   const hipQ = (m.hip + easeHip) / 4 + pleatExtra * 0.65;
   const flare = state.opts.skirtStyle === 'pencil' ? -2.5 : (state.opts.skirtStyle === 'flared' ? 14 : 6.5);
   const hemQ = Math.max(hipQ * 0.78, hipQ + flare);
 
   function makePanel(isFront: boolean) {
-    const dartW = isElastic || hasPleats ? 0 : (isFront ? 2.2 : 2.8);
+    const dartW = isElastic || hasPleats || highStretch ? 0 : (isFront ? 2.2 : 2.8);
     const dartL = isFront ? 10 : 13;
-    const onFold = isFront ? !hasPlacket : (isElastic && p.swayback === 0 && !hasSlit);
+    const onFold = isFront
+      ? (!hasPlacket && !(hasSlit && slitPos === 'front'))
+      : (isElastic && p.swayback === 0 && !(hasSlit && slitPos === 'back'));
     const swayDrop = (!isFront && p.swayback > 0) ? p.swayback * 0.65 : 0;
 
     const pWaistC: Pt = [0, (isFront ? 1.2 : 1.5) + swayDrop];
@@ -515,7 +538,11 @@ export function generateSkirt(state: any) {
       notches.push({ p: [waistQ * 0.35, 1.0], dir: [0, 1], label: t.notches.pleat });
       notches.push({ p: [waistQ * 0.58, 0.7], dir: [0, 1], label: t.notches.pleat });
     }
-    if (hasSlit && !isFront) notches.push({ p: [0, len - 18], dir: [1, 0], label: t.notches.slit });
+    if (hasSlit) {
+      if (slitPos === 'back' && !isFront) notches.push({ p: [0, len - slitLen], dir: [1, 0], label: t.notches.slit });
+      else if (slitPos === 'front' && isFront) notches.push({ p: [0, len - slitLen], dir: [1, 0], label: t.notches.slit });
+      else if (slitPos === 'side') notches.push({ p: [hemQ, len - slitLen], dir: [-1, 0], label: t.notches.slit });
+    }
 
     return buildPiece(state, {
       id: isFront ? 'skirt_front' : 'skirt_back',
@@ -546,7 +573,9 @@ export function generateSkirt(state: any) {
     });
   }
 
-  const bandLen = (isElastic ? m.hip + 8 : m.waist + 5) / 2, bandH = 8.0;
+  const bandLen = (isElastic ? m.hip + 8 : m.waist + 5) / 2;
+  const finishedBandW = Number(pg?.waistbandWidthCm) > 0 ? Math.max(2, Math.min(12, Number(pg.waistbandWidthCm))) : 4.0;
+  const bandH = finishedBandW * 2;
   const waistband = buildPiece(state, {
     id: 'skirt_band',
     name: isElastic ? t.pieceNames.elasticBand : t.pieceNames.waistband,
@@ -557,7 +586,7 @@ export function generateSkirt(state: any) {
     onFold: true,
     note: isElastic
       ? (state.lang === 'ar' ? 'مرّر الشريط المطاطي داخل الحزام.' : 'Gummiband in den Tunnel einziehen.')
-      : (state.lang === 'ar' ? 'يُقوى بالفازلين ويُطوى طولياً (4 سم جاهز).' : 'Mit Vlieseline verstärken (4 cm fertig).'),
+      : (state.lang === 'ar' ? `يُقوى بالفازلين ويُطوى طولياً (${finishedBandW.toFixed(1)} سم جاهز).` : `Mit Vlieseline verstärken (${finishedBandW.toFixed(1)} cm fertig).`),
     segments: [
       { type: 'seam', pts: [[0, 0], [bandLen, 0]] },
       { type: 'seam', pts: [[bandLen, 0], [bandLen, bandH]] },
@@ -573,7 +602,13 @@ export function generateSkirt(state: any) {
 
 export function generatePants(state: any) {
   const t = I18N[state.lang], m = state.m, p = state.posture;
-  const rise = m.rise + (state.opts.riseStyle === 'high' ? 3.5 : 0);
+  const pg = state.photoGeo || null;
+  const highStretch = isHighStretch(state);
+  const riseAdj =
+    pg?.waistPosition === 'high' || pg?.waistPosition === 'empire' ? 3.5
+      : pg?.waistPosition === 'low' ? -3.0
+        : (state.opts.riseStyle === 'high' ? 3.5 : 0);
+  const rise = Math.max(16, m.rise + riseAdj);
   const totalLen = rise + m.inseam;
   const kneeY = rise + m.inseam * 0.44, hipY = rise * 0.72;
   const baseEase = state.opts.pantsFit === 'slim' ? 2 : (state.opts.pantsFit === 'wide' ? 9 : 4.5);
@@ -585,7 +620,7 @@ export function generatePants(state: any) {
 
   const fHipHalf = (m.hip + legEase) / 8 + pleatExtra * 0.35;
   const fCrotchExt = m.hip * 0.048;
-  const fWaistW = (m.waist + 2) / 4 + 2.0 + pleatExtra;
+  const fWaistW = (m.waist + 2) / 4 + (highStretch ? 0 : 2.0) + pleatExtra;
   const fKneeHalf = hemHalfBase + (state.opts.pantsFit === 'wide' ? 0.5 : 2.2);
 
   const fWaistIn: Pt = [-fHipHalf + 1.2, 1.0], fWaistOut: Pt = [fWaistIn[0] + fWaistW, 0];
@@ -623,7 +658,7 @@ export function generatePants(state: any) {
     ],
     grainline: [[0, rise + 3], [0, totalLen - 8]],
     notches: fNotches,
-    darts: hasPleats ? [] : [[[-0.8, 0.7], [0, 10], [0.8, 0.6]]],
+    darts: hasPleats || highStretch ? [] : [[[-0.8, 0.7], [0, 10], [0.8, 0.6]]],
     dims: [
       { a: [-hemHalfBase, totalLen - 3], b: [hemHalfBase, totalLen - 3], label: `${(hemHalfBase * 2).toFixed(1)} cm` },
       { a: [fWaistOut[0] - 2, 0], b: [fWaistOut[0] - 2, totalLen], label: `${totalLen.toFixed(0)} cm` },
@@ -631,7 +666,7 @@ export function generatePants(state: any) {
   });
 
   const bHipHalf = (m.hip + legEase + 4) / 8, bCrotchExt = m.hip * 0.088;
-  const bWaistW = (m.waist + 2) / 4 + 3.0, bKneeHalf = fKneeHalf + 1.5, bHemHalf = hemHalfBase + 1.2;
+  const bWaistW = (m.waist + 2) / 4 + (highStretch ? 0 : 3.0), bKneeHalf = fKneeHalf + 1.5, bHemHalf = hemHalfBase + 1.2;
   const bWaistIn: Pt = [-bHipHalf + 3.2, -2.5 + p.swayback * 0.5], bWaistOut: Pt = [bWaistIn[0] + bWaistW, 0.5];
   const bKneeOut: Pt = [bKneeHalf, kneeY], bHemOut: Pt = [bHemHalf, totalLen];
   const bHemIn: Pt = [-bHemHalf, totalLen], bKneeIn: Pt = [-bKneeHalf, kneeY];
@@ -664,11 +699,13 @@ export function generatePants(state: any) {
       { p: bKneeOut, dir: [-1, 0], label: t.notches.knee },
       { p: bKneeIn, dir: [1, 0], label: t.notches.knee },
     ],
-    darts: [[[0.5, -1.2 + p.swayback * 0.3], [1.2, 12], [3.2, -0.6]]],
+    darts: highStretch ? [] : [[[0.5, -1.2 + p.swayback * 0.3], [1.2, 12], [3.2, -0.6]]],
     dims: [{ a: [-bHemHalf, totalLen - 3], b: [bHemHalf, totalLen - 3], label: `${(bHemHalf * 2).toFixed(1)} cm` }],
   });
 
-  const bandHalf = (m.waist + 6) / 2, bandH = 8.0;
+  const bandHalf = (m.waist + 6) / 2;
+  const finishedBandW = Number(pg?.waistbandWidthCm) > 0 ? Math.max(2, Math.min(12, Number(pg.waistbandWidthCm))) : 4.0;
+  const bandH = finishedBandW * 2;
   const waistband = buildPiece(state, {
     id: 'pants_band',
     name: t.pieceNames.pantsBand,
@@ -677,7 +714,7 @@ export function generatePants(state: any) {
     pdfCutLabel: '1x on fold',
     cutQty: 1,
     onFold: true,
-    note: state.lang === 'ar' ? 'يُقوى بالفازلين ويُطوى طولياً (4 سم جاهز).' : 'Mit Einlage verstärken (4 cm fertig).',
+    note: state.lang === 'ar' ? `يُقوى بالفازلين ويُطوى طولياً (${finishedBandW.toFixed(1)} سم جاهز).` : `Mit Einlage verstärken (${finishedBandW.toFixed(1)} cm fertig).`,
     segments: [
       { type: 'seam', pts: [[0, 0], [bandHalf, 0]] },
       { type: 'seam', pts: [[bandHalf, 0], [bandHalf, bandH]] },
@@ -694,6 +731,7 @@ export function generatePants(state: any) {
 export function generateDress(state: any) {
   const t = I18N[state.lang], m = state.m, p = state.posture;
   const pg = state.photoGeo || null;
+  const highStretch = isHighStretch(state);
   const easeBust = getEffectiveEase(state, 6);
   const easeWaist = getEffectiveEase(state, 3);
   const easeHip = getEffectiveEase(state, 5);
@@ -705,16 +743,24 @@ export function generateDress(state: any) {
   const bodiceLen = m.backLength * waistMult;
   const skirtLen = Math.max(35, m.dressLength - bodiceLen);
   const chestQBase = (m.bust + easeBust) / 4;
-  const waistQ = (m.waist + easeWaist) / 4 + 2.5;
+  const skipBodiceDart = highStretch && pg?.bodiceStyle !== 'corset';
+  const waistQ = (m.waist + easeWaist) / 4 + (skipBodiceDart ? 0 : 2.5);
   const hipQ = (m.hip + easeHip) / 4;
   const halfShoulder = m.shoulder / 2;
-  const neckW = m.bust * 0.08 + 1.0;
+  const neckW = Number(pg?.necklineWidthCm) > 0
+    ? Math.max(5.5, Math.min(halfShoulder - 2, Number(pg.necklineWidthCm) / 2))
+    : m.bust * 0.08 + 1.0;
   const armholeD = m.bust * 0.185 + 2.2 + p.bicepAdj * 0.25;
   const shoulderDrop = 3.0 + p.shoulderSlope;
   const hasPlacket = state.opts.placket === 'buttonPlacket';
   const hasPleats = state.opts.hemDetail === 'pleats';
-  const slitLen = pg?.slitLengthCm && pg.slitLengthCm > 0 ? Math.min(skirtLen - 12, pg.slitLengthCm) : 22;
-  const hasSlit = state.opts.hemDetail === 'slit' || Boolean(pg?.slitLengthCm && pg.slitLengthCm > 0);
+  const isPencilDress = state.opts.dressSkirt === 'pencil' || pg?.skirtStyle === 'pencil';
+  const rawSlitLen = Number(pg?.slitLengthCm) > 0
+    ? Number(pg.slitLengthCm)
+    : (state.opts.hemDetail === 'slit' ? 22 : (isPencilDress ? 17 : 0));
+  const slitLen = rawSlitLen > 0 ? Math.min(Math.max(8, skirtLen - 12), rawSlitLen) : 0;
+  const hasSlit = slitLen > 0;
+  const slitPos: 'back' | 'side' | 'front' = pg?.slitPosition === 'side' || pg?.slitPosition === 'front' ? pg.slitPosition : 'back';
   const gatherMult = pg?.gatherRatio && pg.gatherRatio > 1.05 ? Math.min(2.4, pg.gatherRatio) : 1.0;
 
   function makeBodice(isFront: boolean) {
@@ -750,7 +796,7 @@ export function generateDress(state: any) {
     const armPts = sampleCubic(pShoulder, [halfShoulder - (isFront ? 1.5 : 0.6), armholeD * 0.58], [chestQ - 3.2, armholeD], pArmB, 16);
 
     const dartX = waistQ * 0.44;
-    const darts: Pt[][] = [[[dartX - 1.25, bLen], [dartX, armholeD + 4], [dartX + 1.25, bLen]]];
+    const darts: Pt[][] = skipBodiceDart ? [] : [[[dartX - 1.25, bLen], [dartX, armholeD + 4], [dartX + 1.25, bLen]]];
     if (isCorset) {
       const dartX2 = waistQ * 0.72;
       darts.push([[dartX2 - 1.0, bLen], [dartX2, armholeD + 5], [dartX2 + 1.0, bLen]]);
@@ -798,7 +844,7 @@ export function generateDress(state: any) {
     const isMermaid = pg?.skirtStyle === 'mermaid';
     const isCircle = pg?.skirtStyle === 'circle';
     const wNoDart = (m.waist + easeWaist) / 4 + pleatExtra + gatherExtraW;
-    const onFold = isFront ? !hasPlacket : false;
+    const onFold = isFront ? (!hasPlacket && !(hasSlit && slitPos === 'front')) : false;
 
     if (isCircle) {
       const rInner = Math.max(10, ((m.waist + easeWaist) / 4) / (Math.PI / 2));
@@ -852,7 +898,11 @@ export function generateDress(state: any) {
       : [pHS, pHemS];
     const hemPts = sampleQuad(pHemS, [hemFinal * 0.45, skirtLen + trainExtra * 0.65], pHemC, 14);
     const notches: any[] = [{ p: pHS, dir: [-1, 0], label: t.notches.hip }];
-    if (hasSlit && !isFront) notches.push({ p: [0, skirtLen - slitLen], dir: [1, 0], label: t.notches.slit });
+    if (hasSlit) {
+      if (slitPos === 'back' && !isFront) notches.push({ p: [0, skirtLen - slitLen], dir: [1, 0], label: t.notches.slit });
+      else if (slitPos === 'front' && isFront) notches.push({ p: [0, skirtLen - slitLen], dir: [1, 0], label: t.notches.slit });
+      else if (slitPos === 'side') notches.push({ p: [hemFinal, skirtLen - slitLen], dir: [-1, 0], label: t.notches.slit });
+    }
 
     return buildPiece(state, {
       id: isFront ? 'dress_skirt_front' : 'dress_skirt_back',

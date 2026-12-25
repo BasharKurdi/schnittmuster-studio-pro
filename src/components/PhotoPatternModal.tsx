@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { ExtractedPatternPlan, summarizeExtractedPieces } from '../studio/photoPattern';
+import { TechnicalFlatSketch } from './TechnicalFlatSketch';
 
 interface PhotoPatternModalProps {
   open: boolean;
@@ -520,6 +521,9 @@ export function PhotoPatternModal({
                       </div>
                     </div>
                   )}
+
+                  {/* Live B&W Technical Flat Sketch (Front & Back) */}
+                  <TechnicalFlatSketch plan={plan} lang={lang} />
 
                   {/* Interactive Tailor Check — 1-tap toggle before drawing */}
                   <div className="space-y-1.5 pt-1">

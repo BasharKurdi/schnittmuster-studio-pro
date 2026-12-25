@@ -14,6 +14,8 @@ export interface ExtractedPatternPlan {
   baseGarment: 'tshirt' | 'shirt' | 'dress' | 'skirt' | 'pants' | 'abaya';
   useTailoredDraft: boolean;
   fabric: 'woven' | 'woven_stretch' | 'jersey' | 'rib_stretch';
+  fabricSpecific?: string;
+  stretchPercent?: number;
   fit: 'slim' | 'regular' | 'oversized';
   closure: 'buttons' | 'zipper' | 'open' | 'pullover';
   buttonCount: number;
@@ -28,9 +30,16 @@ export interface ExtractedPatternPlan {
   neckline: 'crew' | 'vneck' | 'boat' | 'square';
   necklineDepthCm?: number;
   backNeckDepthCm?: number;
+  necklineWidthCm?: number;
+  strapWidthCm?: number;
+  waistbandWidthCm?: number;
   waistPosition?: 'empire' | 'high' | 'natural' | 'low';
   gatherRatio?: number;
   slitLengthCm?: number;
+  slitPosition?: 'back' | 'side' | 'front';
+  shapingType?: 'darts' | 'pleats' | 'gathers' | 'none';
+  pleatCount?: number;
+  pleatDepthCm?: number;
   backTrainCm?: number;
   hasUpperYoke?: boolean;
   bodiceStyle?: 'standard' | 'wrap' | 'corset' | 'draped';
@@ -44,7 +53,7 @@ export interface ExtractedPatternPlan {
   hasCuff: boolean;
   hasHemBand: boolean;
   hasBelt: boolean;
-  skirtStyle: 'aline' | 'pencil' | 'flared' | 'straight';
+  skirtStyle: 'aline' | 'pencil' | 'flared' | 'straight' | 'pleated' | 'gathered';
   pantsFit: 'slim' | 'straight' | 'wide';
   detectedDetails: string[];
   constructionNotes: string[];
@@ -99,6 +108,17 @@ function normalizeDraftPiece(p: any) {
   const darts = (p.darts || []).map((d: Pt[]) => d.map(shift));
   const buttons = (p.buttons || []).map((b: any) => ({ ...b, p: shift(b.p) }));
   const annotations = (p.annotations || []).map((a: any) => ({ ...a, p: shift(a.p) }));
+  const pleatMarks = (p.pleatMarks || []).map((pm: any) => ({
+    ...pm,
+    a: shift(pm.a),
+    b: shift(pm.b),
+    ...(pm.target ? { target: shift(pm.target) } : {}),
+  }));
+  const gatherMarks = (p.gatherMarks || []).map((gm: any) => ({
+    ...gm,
+    a: shift(gm.a),
+    b: shift(gm.b),
+  }));
   const grainline = p.grainline
     ? [shift(p.grainline[0]), shift(p.grainline[1])]
     : [[w * 0.5, Math.min(4, h * 0.18)], [w * 0.5, Math.max(h - 4, h * 0.82)]];
@@ -117,6 +137,9 @@ function normalizeDraftPiece(p: any) {
     darts,
     buttons,
     annotations,
+    pleatMarks,
+    gatherMarks,
+    needsInterfacing: Boolean(p.needsInterfacing || /interfac|فازلين|vlieseline|einlage/i.test(`${p.pdfCutLabel || ''} ${p.cutLabel || ''}`)),
     grainline,
     foldEdge,
     dims,
@@ -257,9 +280,35 @@ export function buildTailoredPiecesFromPlan(
   const hemBandH = plan.hasHemBand ? 5.5 : 0;
   const bodyLen = Math.max(36, totalLen - hemBandH);
 
-  const qBust = (bust + plan.easeBustCm) / 4;
-  const qWaist = (waist + plan.easeWaistCm) / 4;
-  const qHip = (hip + plan.easeHipCm) / 4;
+  // Fabric & stretch-aware ease adjustment
+  const stretchPct = Math.max(0, Math.min(50, Number(plan.stretchPercent || 0)));
+  const isHighStretch = plan.fabric === 'jersey' || plan.fabric === 'rib_stretch' || stretchPct >= 25;
+  const fabricEaseMult =
+    plan.fabric === 'rib_stretch' ? 0.1 :
+    plan.fabric === 'jersey' ? 0.35 :
+    plan.fabric === 'woven_stretch' ? (stretchPct >= 25 ? 0.45 : 0.7) :
+    1.0;
+  const fabricEaseDelta =
+    plan.fabric === 'rib_stretch' ? -6 :
+    plan.fabric === 'jersey' ? -3 :
+    plan.fabric === 'woven_stretch' ? -1 :
+    0;
+  const effEaseBust = plan.easeBustCm * fabricEaseMult + fabricEaseDelta;
+  const effEaseWaist = plan.easeWaistCm * fabricEaseMult + fabricEaseDelta;
+  const effEaseHip = plan.easeHipCm * fabricEaseMult + fabricEaseDelta;
+
+  const qBust = (bust + effEaseBust) / 4;
+  const qWaist = (waist + effEaseWaist) / 4;
+  const qHip = (hip + effEaseHip) / 4;
+
+  // Pleat / gather extra width calculation
+  const isPleated = plan.shapingType === 'pleats' || plan.skirtStyle === 'pleated';
+  const pleatCount = isPleated ? Math.max(1, Math.min(12, Math.round(plan.pleatCount || 2))) : 0;
+  const pleatDepth = isPleated ? Math.max(1.5, Math.min(8, Number(plan.pleatDepthCm || 3))) : 0;
+  const pleatExtraHalf = isPleated ? Math.min(24, (pleatCount * pleatDepth * 2) / 2) : 0;
+  const isGathered = plan.shapingType === 'gathers' || plan.skirtStyle === 'gathered' || Number(plan.gatherRatio || 1) > 1.05;
+  const gatherMult = isGathered ? Math.max(1.25, Math.min(2.2, Number(plan.gatherRatio || 1.6))) : 1.0;
+
   const halfSh = shoulder / 2 + (plan.category === 'coat' ? 1.4 : plan.category === 'jacket' ? 1.0 : 0.4);
   const neckW = Math.max(6.8, bust * 0.075 + (plan.category === 'coat' ? 0.8 : 0.4));
   const frontNeckD = plan.necklineDepthCm
@@ -273,10 +322,10 @@ export function buildTailoredPiecesFromPlan(
   // Subtle front vs back width balance (+0.8 cm front, -0.8 cm back)
   const frontW = qBust + 0.8;
   const backW = Math.max(16, qBust - 0.8);
-  const frontWaistX = plan.fit === 'oversized' ? frontW : Math.min(frontW, qWaist + 2.2);
-  const backWaistX = plan.fit === 'oversized' ? backW : Math.min(backW, qWaist + 1.2);
-  const frontHemX = Math.max(frontWaistX, qHip + 0.6);
-  const backHemX = Math.max(backWaistX, qHip - 0.6);
+  const frontWaistX = (plan.fit === 'oversized' ? frontW : Math.min(frontW, qWaist + 2.2)) + pleatExtraHalf * 0.35;
+  const backWaistX = (plan.fit === 'oversized' ? backW : Math.min(backW, qWaist + 1.2)) + pleatExtraHalf * 0.35;
+  const frontHemX = Math.max(frontWaistX, qHip + 0.6) * (isGathered ? Math.min(1.8, gatherMult * 0.85) : 1) + pleatExtraHalf;
+  const backHemX = Math.max(backWaistX, qHip - 0.6) * (isGathered ? Math.min(1.8, gatherMult * 0.85) : 1) + pleatExtraHalf;
 
   const pieces: any[] = [];
 
@@ -390,8 +439,27 @@ export function buildTailoredPiecesFromPlan(
       ...fSideCurve.slice(1),
       [-overlap, bodyLen],
     ];
-    const frontDarts: Pt[][] = plan.fit !== 'oversized' && waistY < bodyLen - 8
+    const frontDarts: Pt[][] = !isHighStretch && plan.fit !== 'oversized' && plan.shapingType !== 'none' && !isPleated && !isGathered && waistY < bodyLen - 8
       ? [[[frontW * 0.46 - 1.1, waistY], [frontW * 0.46, armDepth + 5], [frontW * 0.46 + 1.1, waistY], [frontW * 0.46, Math.min(bodyLen - 4, waistY + 11)]]]
+      : [];
+    const frontPleatMarks: Array<{ a: Pt; b: Pt; target?: Pt; dir?: 1 | -1 }> = [];
+    if (isPleated && pleatCount > 0) {
+      const nHalf = Math.max(1, Math.ceil(pleatCount / 2));
+      const spacing = Math.max(2.4, (frontWaistX * 0.72) / (nHalf + 1));
+      const y1 = Math.max(waistY - 2, armDepth + 4);
+      const y2 = Math.min(bodyLen - 2, y1 + Math.max(12, (bodyLen - y1) * 0.65));
+      for (let i = 1; i <= nHalf; i++) {
+        const px = spacing * i;
+        frontPleatMarks.push({
+          a: [px, y1],
+          b: [px, y2],
+          target: [Math.min(frontWaistX - 1, px + Math.min(pleatDepth, spacing * 0.7)), y1 + 3],
+          dir: 1,
+        });
+      }
+    }
+    const frontGatherMarks: Array<{ a: Pt; b: Pt; label?: string }> = isGathered
+      ? [{ a: [Math.max(1.5, -overlap + 2), waistY], b: [frontWaistX - 1.5, waistY], label: ar ? 'زم / كشكش' : 'Einkräuseln' }]
       : [];
 
     pieces.push(normalizeDraftPiece({
@@ -404,6 +472,8 @@ export function buildTailoredPiecesFromPlan(
       onFold: !isOpen,
       foldEdge: !isOpen ? [[0, frontNeckD], [0, bodyLen]] : null,
       darts: frontDarts,
+      pleatMarks: frontPleatMarks,
+      gatherMarks: frontGatherMarks,
       buttons: frontButtons,
       annotations: frontAnnotations,
       notches: [{ p: [frontWaistX, waistY], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
@@ -430,6 +500,7 @@ export function buildTailoredPiecesFromPlan(
       pdfCutLabel: '2x fabric + interfacing',
       cutQty: 2,
       onFold: false,
+      needsInterfacing: true,
       note: ar ? 'بطانة داخلية لتقوية فتحة الأزرار والياقة.' : 'Innerer Besatz für saubere Vorderkante und Revers.',
       sewPts: facingPts,
     }));
@@ -498,8 +569,27 @@ export function buildTailoredPiecesFromPlan(
       ...bSideCurve.slice(1),
       [0, bodyLen],
     ];
-    const backDarts: Pt[][] = plan.fit !== 'oversized' && waistY < bodyLen - 8
+    const backDarts: Pt[][] = !isHighStretch && plan.fit !== 'oversized' && plan.shapingType !== 'none' && !isPleated && !isGathered && waistY < bodyLen - 8
       ? [[[backW * 0.44 - 1.2, waistY], [backW * 0.44, armDepth + 3], [backW * 0.44 + 1.2, waistY], [backW * 0.44, Math.min(bodyLen - 4, waistY + 12)]]]
+      : [];
+    const backPleatMarks: Array<{ a: Pt; b: Pt; target?: Pt; dir?: 1 | -1 }> = [];
+    if (isPleated && pleatCount > 0) {
+      const nHalf = Math.max(1, Math.ceil(pleatCount / 2));
+      const spacing = Math.max(2.4, (backWaistX * 0.72) / (nHalf + 1));
+      const y1 = Math.max(waistY - 2, armDepth + 4);
+      const y2 = Math.min(bodyLen - 2, y1 + Math.max(12, (bodyLen - y1) * 0.65));
+      for (let i = 1; i <= nHalf; i++) {
+        const px = spacing * i;
+        backPleatMarks.push({
+          a: [px, y1],
+          b: [px, y2],
+          target: [Math.min(backWaistX - 1, px + Math.min(pleatDepth, spacing * 0.7)), y1 + 3],
+          dir: 1,
+        });
+      }
+    }
+    const backGatherMarks: Array<{ a: Pt; b: Pt; label?: string }> = isGathered
+      ? [{ a: [1.5, waistY], b: [backWaistX - 1.5, waistY], label: ar ? 'زم / كشكش' : 'Einkräuseln' }]
       : [];
     const cbSeam = plan.fit === 'slim' && (plan.category === 'jacket' || plan.category === 'coat');
     pieces.push(normalizeDraftPiece({
@@ -512,9 +602,143 @@ export function buildTailoredPiecesFromPlan(
       onFold: !cbSeam,
       foldEdge: cbSeam ? null : [[0, backNeckD], [0, bodyLen]],
       darts: backDarts,
+      pleatMarks: backPleatMarks,
+      gatherMarks: backGatherMarks,
       notches: [{ p: [backWaistX, waistY], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
       note: `${plan.garmentTitle} — ${ar ? 'قطعة الخلف المعايرة لمقاساتك' : 'Auf deine Maße skaliertes Rückenteil'}`,
       sewPts: backPts,
+    }));
+  }
+
+  // 3b. AUTOMATIC INTERIOR CONSTRUCTION: Neckline Facing (collarless), Armhole Facing (sleeveless), Tailored Lining
+  if (plan.collarType === 'none') {
+    const faceW = 4.5;
+    if (!isOpen) {
+      const fnPts: Pt[] = [
+        ...fNeckPts.slice().reverse(),
+        [neckW + faceW, shDrop * (faceW / Math.max(1, halfSh - neckW))],
+        [neckW * 0.65 + faceW * 0.7, frontNeckD + faceW * 0.8],
+        [0, frontNeckD + faceW],
+      ];
+      pieces.push(normalizeDraftPiece({
+        id: nextId('neck_facing_f'),
+        name: ar ? 'سجاف الرقبة الأمامي' : 'Vorderer Halsbeleg',
+        pdfName: 'Front Neckline Facing',
+        cutLabel: ar ? '1× على طية القماش (+ فازلين)' : '1× im Bruch (+ Vlieseline)',
+        pdfCutLabel: '1x on fold (+ interfacing)',
+        cutQty: 1,
+        onFold: true,
+        foldEdge: [[0, frontNeckD], [0, frontNeckD + faceW]],
+        needsInterfacing: true,
+        note: ar ? 'سجاف داخلي لتنظيف وتقوية فتحة الرقبة الأمامية.' : 'Innerer Besatz für den vorderen Halsausschnitt.',
+        sewPts: fnPts,
+      }));
+    }
+    const bnPts: Pt[] = [
+      ...bNeckPts,
+      [neckW + faceW, shDrop * (faceW / Math.max(1, halfSh - neckW))],
+      [neckW * 0.65 + faceW * 0.7, backNeckD + faceW * 0.8],
+      [0, backNeckD + faceW],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('neck_facing_b'),
+      name: ar ? 'سجاف الرقبة الخلفي' : 'Hinterer Halsbeleg',
+      pdfName: 'Back Neckline Facing',
+      cutLabel: ar ? '1× على طية القماش (+ فازلين)' : '1× im Bruch (+ Vlieseline)',
+      pdfCutLabel: '1x on fold (+ interfacing)',
+      cutQty: 1,
+      onFold: true,
+      foldEdge: [[0, backNeckD], [0, backNeckD + faceW]],
+      needsInterfacing: true,
+      note: ar ? 'سجاف داخلي لتنظيف وتقوية فتحة الرقبة الخلفية.' : 'Innerer Besatz für den hinteren Halsausschnitt.',
+      sewPts: bnPts,
+    }));
+  }
+
+  if (plan.sleeveType === 'sleeveless') {
+    const armFaceW = 4.0;
+    const fArmFacingPts: Pt[] = [
+      ...fArmPts,
+      [frontW, armDepth + armFaceW],
+      [frontW - armFaceW * 1.1, armDepth + armFaceW * 0.6],
+      [halfSh - armFaceW, shDrop + 1.2],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('arm_facing_f'),
+      name: ar ? 'سجاف حردة الإبط الأمامي' : 'Vorderer Armlochbeleg',
+      pdfName: 'Front Armhole Facing',
+      cutLabel: ar ? '2× قماش (+ فازلين)' : '2× Stoff (+ Vlieseline)',
+      pdfCutLabel: '2x fabric (+ interfacing)',
+      cutQty: 2,
+      onFold: false,
+      needsInterfacing: true,
+      note: ar ? 'سجاف داخلي لتنظيف حردة الإبط الأمامية (بدون أكمام).' : 'Armlochbesatz für ärmelloses Vorderteil.',
+      sewPts: fArmFacingPts,
+    }));
+    const bArmFacingPts: Pt[] = [
+      ...bArmPts,
+      [backW, armDepth + armFaceW],
+      [backW - armFaceW * 1.1, armDepth + armFaceW * 0.6],
+      [halfSh - armFaceW, shDrop + 1.2],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('arm_facing_b'),
+      name: ar ? 'سجاف حردة الإبط الخلفي' : 'Hinterer Armlochbeleg',
+      pdfName: 'Back Armhole Facing',
+      cutLabel: ar ? '2× قماش (+ فازلين)' : '2× Stoff (+ Vlieseline)',
+      pdfCutLabel: '2x fabric (+ interfacing)',
+      cutQty: 2,
+      onFold: false,
+      needsInterfacing: true,
+      note: ar ? 'سجاف داخلي لتنظيف حردة الإبط الخلفية (بدون أكمام).' : 'Armlochbesatz für ärmelloses Rückenteil.',
+      sewPts: bArmFacingPts,
+    }));
+  }
+
+  if (plan.useTailoredDraft) {
+    const liningLen = Math.max(30, bodyLen - 3);
+    const fLinStartX = isOpen ? 5.0 : 0;
+    const fLinSide = sampleQuad([frontW, armDepth], [frontWaistX, waistY], [frontHemX, liningLen], 8);
+    const fLinPts: Pt[] = [
+      [fLinStartX, isOpen ? shDrop + 1.5 : frontNeckD],
+      [halfSh, shDrop],
+      ...fArmPts.slice(1),
+      ...fLinSide.slice(1),
+      [fLinStartX, liningLen],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('lining_front'),
+      name: ar ? 'بطانة الأمام الداخلية' : 'Vorderteil-Futter',
+      pdfName: 'Front Lining',
+      cutLabel: isOpen ? (ar ? '2× قماش بطانة' : '2× Futterstoff') : (ar ? '1× على طية (بطانة)' : '1× im Bruch (Futter)'),
+      pdfCutLabel: isOpen ? '2x lining' : '1x on fold (lining)',
+      cutQty: isOpen ? 2 : 1,
+      onFold: !isOpen,
+      foldEdge: !isOpen ? [[0, frontNeckD], [0, liningLen]] : null,
+      note: ar ? 'بطانة داخلية أقصر بـ 3 سم من القطعة الخارجية.' : 'Innenfutter, 3 cm kürzer als Oberstoff.',
+      sewPts: fLinPts,
+    }));
+
+    const bLinSide = sampleQuad([backW, armDepth], [backWaistX, waistY], [backHemX, liningLen], 8);
+    const bLinPts: Pt[] = [
+      ...bNeckPts,
+      [halfSh, shDrop],
+      ...bArmPts.slice(1),
+      ...bLinSide.slice(1),
+      [-1.5, liningLen],
+      [-1.5, backNeckD],
+    ];
+    pieces.push(normalizeDraftPiece({
+      id: nextId('lining_back'),
+      name: ar ? 'بطانة الخلف الداخلية' : 'Rückenteil-Futter',
+      pdfName: 'Back Lining',
+      cutLabel: ar ? '1× على طية (بطانة + طية راحة)' : '1× im Bruch (Futter + Bewegungsfalte)',
+      pdfCutLabel: '1x on fold (lining + ease pleat)',
+      cutQty: 1,
+      onFold: true,
+      foldEdge: [[-1.5, backNeckD], [-1.5, liningLen]],
+      note: ar ? 'بطانة خلفية أقصر بـ 3 سم مع طية راحة في وسط الظهر.' : 'Rückenfutter, 3 cm kürzer inkl. Bewegungsfalte.',
+      sewPts: bLinPts,
     }));
   }
 
@@ -1042,10 +1266,31 @@ export function buildExtraAccessoryPiecesFromPlan(
         cutQty: 2,
         onFold: true,
         foldEdge: [[0, 0], [0, tierH]],
+        gatherMarks: [{ a: [1.5, 1.2], b: [tierW - 1.5, 1.2], label: ar ? 'زم / كشكش' : 'Einkräuseln' }],
         note: ar ? `زمّ الحافة العلوية للطبقة ${ti} وطابقها مع الطبقة الأعلى.` : `Obere Kante einkräuseln und an Stufe ${ti - 1} nähen.`,
         sewPts: [[0, 0], [tierW, 0], [tierW, tierH], [0, tierH]],
       }));
     }
+  }
+
+  // Automatic lining for pencil skirts/dresses (3 cm shorter than outer)
+  if (plan.skirtStyle === 'pencil' && !(plan as any).isCorsetGown && (plan.baseGarment === 'skirt' || plan.baseGarment === 'dress' || plan.category === 'skirt' || plan.category === 'dress')) {
+    const linLen = Math.max(35, (m.skirtLength || 60) - 3);
+    const wHalf = Math.max(17, ((m.waist || 76) / 2) * 0.52);
+    const hHalf = Math.max(wHalf + 2, hipHalf * 0.51);
+    const hemHalf = Math.max(wHalf, hHalf - 1.5);
+    pieces.push(normalizeDraftPiece({
+      id: nextId('pencil_lining'),
+      name: ar ? 'بطانة التنورة الضيقة (أقصر 3 سم)' : 'Bleistiftrock-Futter (3 cm kürzer)',
+      pdfName: 'Pencil Skirt Lining',
+      cutLabel: ar ? '2× على طية القماش (بطانة)' : '2× im Stoffbruch (Futter)',
+      pdfCutLabel: '2x on fold (lining)',
+      cutQty: 2,
+      onFold: true,
+      foldEdge: [[0, 0], [0, linLen]],
+      note: ar ? 'بطانة داخلية للتنورة/الفستان الضيق، أقصر بـ 3 سم من القطعة الخارجية.' : 'Innenfutter für schmalen Rock/Kleid, 3 cm kürzer als Oberstoff.',
+      sewPts: [[0, 0], [wHalf, 0], [hHalf, Math.min(20, linLen * 0.35)], [hemHalf, linLen], [0, linLen]],
+    }));
   }
 
   if (plan.collarType === 'stand' && !Array.from(existingNames).some((n) => n.includes('ياقة') || n.includes('collar'))) {
@@ -1757,6 +2002,7 @@ export function buildBridalCorsetGownPieces(
       cutQty: 2,
       onFold: true,
       foldEdge: [[0, 0], [0, layerLen]],
+      gatherMarks: style === 'gathered' ? [{ a: [1.5, 1.2], b: [waistW - 1.5, 1.2], label: ar ? 'زم / كشكش' : 'Einkräuseln' }] : [],
       notches: [{ p: [waistW * 0.5, 0], dir: [0, 1], label: ar ? 'الخصر' : 'Waist' }],
       note: ar
         ? `طبقة تنورة مطابقة لخصر الكورسيه (${style})${layerTrain > 0 ? ` + ذيل خلفي ${Math.round(layerTrain)} سم` : ''}.`

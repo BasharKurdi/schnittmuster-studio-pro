@@ -181,6 +181,64 @@ export function buildSvgContent(
           parts.push(`<line x1="${(x2 - px * bar).toFixed(2)}" y1="${(y2 - py * bar).toFixed(2)}" x2="${(x2 + px * bar).toFixed(2)}" y2="${(y2 + py * bar).toFixed(2)}" stroke="${c.fg}" stroke-width="0.24"/>`);
           parts.push(`<circle cx="${bx.toFixed(2)}" cy="${by.toFixed(2)}" r="0.16" fill="${c.fg}"/>`);
         }
+        // Pleat marks: dashed fold lines + directional fold arrow (non-cut guide)
+        for (const pm of (p.pleatMarks || [])) {
+          const [ax, ay] = pm.a;
+          const [bx, by] = pm.b;
+          parts.push(`<line x1="${ax.toFixed(2)}" y1="${ay.toFixed(2)}" x2="${bx.toFixed(2)}" y2="${by.toFixed(2)}" stroke="#0ea5e9" stroke-width="0.24" stroke-dasharray="1.0 0.5" pointer-events="none"/>`);
+          if (pm.target) {
+            const [tx, ty] = pm.target;
+            const ayMid = ay + Math.min(3.5, Math.abs(by - ay) * 0.25);
+            parts.push(`<line x1="${ax.toFixed(2)}" y1="${ayMid.toFixed(2)}" x2="${tx.toFixed(2)}" y2="${ty.toFixed(2)}" stroke="#0ea5e9" stroke-width="0.22" marker-end="url(#${arrowId})" pointer-events="none"/>`);
+            parts.push(`<line x1="${tx.toFixed(2)}" y1="${ay.toFixed(2)}" x2="${tx.toFixed(2)}" y2="${by.toFixed(2)}" stroke="#0ea5e9" stroke-width="0.18" stroke-dasharray="0.5 0.5" opacity="0.7" pointer-events="none"/>`);
+          }
+        }
+        // Gather marks: wavy dashed gather line + label (non-cut guide)
+        for (const gm of (p.gatherMarks || [])) {
+          const [x1, y1] = gm.a;
+          const [x2, y2] = gm.b;
+          const dx = x2 - x1;
+          const dy = y2 - y1;
+          const len = Math.hypot(dx, dy) || 1;
+          const steps = Math.max(4, Math.min(28, Math.round(len / 1.4)));
+          const nx = -dy / len;
+          const ny = dx / len;
+          const amp = 0.45;
+          let dPath = `M${x1.toFixed(2)},${y1.toFixed(2)}`;
+          for (let i = 0; i < steps; i++) {
+            const uMid = (i + 0.5) / steps;
+            const uEnd = (i + 1) / steps;
+            const sign = i % 2 === 0 ? 1 : -1;
+            const cxW = x1 + dx * uMid + nx * amp * sign;
+            const cyW = y1 + dy * uMid + ny * amp * sign;
+            const exW = x1 + dx * uEnd;
+            const eyW = y1 + dy * uEnd;
+            dPath += ` Q${cxW.toFixed(2)},${cyW.toFixed(2)} ${exW.toFixed(2)},${eyW.toFixed(2)}`;
+          }
+          parts.push(`<path d="${dPath}" fill="none" stroke="#a855f7" stroke-width="0.24" stroke-dasharray="0.9 0.4" pointer-events="none"/>`);
+          const gLabel = gm.label || (state.lang === 'ar' ? 'زم / كشكش' : 'Einkräuseln');
+          const mx = (x1 + x2) * 0.5;
+          const my = (y1 + y2) * 0.5 - 0.9;
+          parts.push(`<text x="${mx.toFixed(2)}" y="${my.toFixed(2)}" text-anchor="middle" fill="#a855f7" font-size="1.05" font-weight="600" pointer-events="none">${escHtml(gLabel)}</text>`);
+        }
+        // Interfacing indicator: subtle diagonal hatching badge inside the piece (non-cut guide)
+        if (p.needsInterfacing) {
+          const bw = Math.min(Math.max(6.5, p.w * 0.45), 11.5);
+          const bh = 2.4;
+          const bx = Math.max(0.8, (p.w - bw) * 0.5);
+          const by = Math.max(0.8, Math.min(p.h - bh - 0.8, p.h * 0.68));
+          const hatchLines: string[] = [];
+          for (let hx = bx + 0.8; hx < bx + bw; hx += 1.2) {
+            const xEnd = Math.min(bx + bw, hx + bh * 0.7);
+            hatchLines.push(`<line x1="${hx.toFixed(2)}" y1="${(by + bh).toFixed(2)}" x2="${xEnd.toFixed(2)}" y2="${by.toFixed(2)}" stroke="#d97706" stroke-width="0.14" opacity="0.45"/>`);
+          }
+          const badgeTxt = state.lang === 'ar' ? 'فازلين / حشوة' : 'Vlieseline / Einlage';
+          parts.push(`<g class="layer-interfacing" pointer-events="none">`);
+          parts.push(`<rect x="${bx.toFixed(2)}" y="${by.toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" rx="0.5" fill="#fef3c7" fill-opacity="0.55" stroke="#d97706" stroke-width="0.18" stroke-dasharray="0.6 0.4"/>`);
+          parts.push(hatchLines.join(''));
+          parts.push(`<text x="${(bx + bw * 0.5).toFixed(2)}" y="${(by + bh * 0.68).toFixed(2)}" text-anchor="middle" fill="#92400e" font-size="0.95" font-weight="700">${escHtml(badgeTxt)}</text>`);
+          parts.push('</g>');
+        }
       }
       for (const ann of (p.annotations || [])) {
         const [ax, ay] = ann.p;
@@ -558,8 +616,17 @@ export function renderGuideAndBom(state: any, currentNesting: any, currentLayout
       const cnt = Math.max(1, Math.round(pp.buttonCount || 5));
       bom.push({ label: ar ? 'أزرار (من الصورة)' : 'Knöpfe (Foto)', val: ar ? `${cnt} أزرار` : `${cnt} Stück` });
     }
-    if ((pp.collarType && pp.collarType !== 'none') && !hasBom('فازلين')) {
-      bom.push({ label: ar ? 'فازلين لاصق للياغة والمرد' : 'Bügeleinlage (Kragen/Beleg)', val: ar ? '50 × 90 سم' : '50 × 90 cm' });
+    const bomPieces: any[] = (state as any).lastLayout?.pieces || [];
+    const hasInterfacedPiece = bomPieces.some((p: any) => Boolean(p.needsInterfacing));
+    if (((pp.collarType && pp.collarType !== 'none') || hasInterfacedPiece) && !hasBom('فازلين') && !hasBom('Bügeleinlage')) {
+      bom.push({ label: ar ? 'فازلين لاصق (الياقة / السجاف / الحزام / المرد)' : 'Bügeleinlage (Kragen / Beleg / Bund / Leiste)', val: ar ? '50 × 90 سم' : '50 × 90 cm' });
+    }
+    const hasLiningPiece = bomPieces.some((p: any) => /lining|بطانة|futter/i.test(`${p.pdfName || ''} ${p.name || ''}`));
+    if ((pp.useTailoredDraft || pp.skirtStyle === 'pencil' || hasLiningPiece) && !pp.isCorsetGown && !hasBom('قماش بطانة') && !hasBom('Futterstoff')) {
+      bom.push({
+        label: ar ? 'قماش بطانة داخلية' : 'Futterstoff (Innenfutter)',
+        val: ar ? (pp.useTailoredDraft ? '1.5 – 2.0 م (عرض 140 سم)' : '1.0 – 1.4 م (عرض 140 سم)') : (pp.useTailoredDraft ? '1,5 – 2,0 m (140 cm breit)' : '1,0 – 1,4 m (140 cm breit)'),
+      });
     }
     if (pp.hasCorsetLacing) {
       bom.push({ label: ar ? 'رباط وحلقات كورسيه + دعامات' : 'Korsett-Schnürung & Stäbchen', val: ar ? 'شريط 2.5 م + 8–10 دعامات' : '2,5 m Band + 8–10 Stäbchen' });
