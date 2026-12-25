@@ -647,11 +647,19 @@ export const TrainerApp: React.FC = () => {
           mimeType: 'image/jpeg',
         };
 
-        const res = await fetch('/api/training/save', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 30000);
+        let res: Response;
+        try {
+          res = await fetch('/api/training/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeoutId);
+        }
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           throw new Error(err?.error || 'فشل الحفظ في Google Drive');
@@ -678,7 +686,11 @@ export const TrainerApp: React.FC = () => {
         showToast(`تم حفظ "${itemObj.title}" في Google Drive ✅`);
         advanceToNext(item.id);
       } catch (err: any) {
-        showToast(err?.message || 'حدث خطأ أثناء الحفظ');
+        if (err?.name === 'AbortError') {
+          showToast('انتهت مهلة الحفظ (30 ثانية) — تحقق من الاتصال وحاول مرة أخرى');
+        } else {
+          showToast(err?.message || 'حدث خطأ أثناء الحفظ');
+        }
       } finally {
         setSavingId(null);
       }
@@ -1357,19 +1369,19 @@ export const TrainerApp: React.FC = () => {
                     </label>
                   </div>
 
-                  <div className="mt-auto flex flex-col gap-2 pt-2 border-t border-slate-100">
+                  <div className="sticky bottom-0 z-10 -mx-3.5 px-3.5 bg-white/95 backdrop-blur border-t border-slate-200 pt-2.5 pb-1 mt-auto flex flex-col gap-2">
                     <button
                       type="button"
                       disabled={savingId === selectedItem.id}
                       onClick={() => handleSaveToDrive(selectedItem)}
-                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-bold shadow-sm transition-colors"
+                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-bold shadow-sm transition-colors cursor-pointer"
                     >
                       {savingId === selectedItem.id ? 'جاري الحفظ في Drive...' : 'حفظ في Drive والتالي (Enter) ✅'}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSkipItem(selectedItem)}
-                      className="w-full py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold"
+                      className="w-full py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
                     >
                       تخطي هذه الصورة (Delete)
                     </button>

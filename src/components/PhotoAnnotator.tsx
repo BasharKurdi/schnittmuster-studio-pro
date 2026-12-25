@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { PhotoMarking } from '../studio/trainingStore';
 
 const PRESET_LABELS: Array<{ label: string; color: string }> = [
@@ -36,7 +36,9 @@ interface DragMoveState {
   id: string;
   startX: number;
   startY: number;
+  moved: boolean;
   orig: PhotoMarking;
+  snapshotBeforeDrag: PhotoMarking[];
 }
 
 function clampPct(v: number): number {
@@ -69,6 +71,12 @@ function getShape(mk: PhotoMarking): 'rect' | 'polygon' | 'point' {
   return 'rect';
 }
 
+function isEditableElement(el: EventTarget | null): boolean {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+
 export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
   imageUrl,
   markings,
@@ -85,22 +93,67 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
   const [dragState, setDragState] = useState<DragMoveState | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [popoverId, setPopoverId] = useState<string | null>(null);
+  const [popoverLabel, setPopoverLabel] = useState('');
+  const [popoverColor, setPopoverColor] = useState(PRESET_LABELS[0].color);
   const [history, setHistory] = useState<PhotoMarking[][]>([]);
 
   const activeLabel = customLabel.trim() || selectedPreset.label;
   const activeColor = selectedPreset.color;
 
-  const commitChange = (next: PhotoMarking[]) => {
-    setHistory((prev) => [...prev.slice(-24), markings]);
-    onChange(next);
-  };
+  const commitChange = useCallback(
+    (next: PhotoMarking[], snapshot?: PhotoMarking[]) => {
+      setHistory((prev) => [...prev.slice(-39), snapshot ?? markings]);
+      onChange(next);
+    },
+    [markings, onChange],
+  );
 
-  const handleUndo = () => {
-    if (history.length === 0) return;
-    const prev = history[history.length - 1];
-    setHistory((h) => h.slice(0, -1));
-    onChange(prev);
-  };
+  const handleUndo = useCallback(() => {
+    setHistory((h) => {
+      if (h.length === 0) return h;
+      const prev = h[h.length - 1];
+      onChange(prev);
+      setPopoverId(null);
+      return h.slice(0, -1);
+    });
+  }, [onChange]);
+
+  // Global Ctrl+Z / Cmd+Z undo listener (only when not focused in an editable control)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+      if (history.length === 0) return;
+      e.preventDefault();
+      handleUndo();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [history.length, handleUndo]);
+
+  const openPopoverFor = useCallback((mk: PhotoMarking) => {
+    setSelectedId(mk.id);
+    setPopoverId(mk.id);
+    setPopoverLabel(mk.label);
+    setPopoverColor(mk.color);
+  }, []);
+
+  const commitPopover = useCallback(() => {
+    if (!popoverId) return;
+    const target = markings.find((m) => m.id === popoverId);
+    if (target) {
+      const nextLabel = popoverLabel.trim() || target.label;
+      if (nextLabel !== target.label || popoverColor !== target.color) {
+        commitChange(
+          markings.map((m) =>
+            m.id === popoverId ? { ...m, label: nextLabel, color: popoverColor } : m,
+          ),
+        );
+      }
+    }
+    setPopoverId(null);
+  }, [popoverId, popoverLabel, popoverColor, markings, commitChange]);
 
   const getRelPct = (clientX: number, clientY: number): { xPct: number; yPct: number } => {
     const el = stageRef.current;
@@ -115,8 +168,10 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (mode === 'select') {
       setSelectedId(null);
+      setPopoverId(null);
       return;
     }
+    setPopoverId(null);
     const pt = getRelPct(e.clientX, e.clientY);
 
     if (mode === 'point') {
@@ -131,7 +186,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
         hPct: 0,
       };
       commitChange([...markings, newMarking]);
-      setSelectedId(newMarking.id);
+      openPopoverFor(newMarking);
       return;
     }
 
@@ -148,6 +203,10 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
       const pt = getRelPct(e.clientX, e.clientY);
       const dx = pt.xPct - dragState.startX;
       const dy = pt.yPct - dragState.startY;
+      if (!dragState.moved && Math.hypot(dx, dy) < 0.6) return;
+      if (!dragState.moved) {
+        setDragState((prev) => (prev ? { ...prev, moved: true } : null));
+      }
       const orig = dragState.orig;
       const shape = getShape(orig);
 
@@ -208,6 +267,12 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
       } catch {
         // ignore
       }
+      if (dragState.moved) {
+        setHistory((prev) => [...prev.slice(-39), dragState.snapshotBeforeDrag]);
+      } else {
+        const currentMk = markings.find((m) => m.id === dragState.id);
+        if (currentMk) openPopoverFor(currentMk);
+      }
       setDragState(null);
       return;
     }
@@ -235,7 +300,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
         hPct,
       };
       commitChange([...markings, newMarking]);
-      setSelectedId(newMarking.id);
+      openPopoverFor(newMarking);
       return;
     }
 
@@ -267,7 +332,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
         hPct,
       };
       commitChange([...markings, newMarking]);
-      setSelectedId(newMarking.id);
+      openPopoverFor(newMarking);
     }
   };
 
@@ -276,17 +341,22 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
     mk: PhotoMarking,
     kind: 'move' | 'resize',
   ) => {
-    if (mode !== 'select') return;
     e.stopPropagation();
+    if (mode !== 'select') {
+      openPopoverFor(mk);
+      return;
+    }
     const pt = getRelPct(e.clientX, e.clientY);
     setSelectedId(mk.id);
-    setHistory((prev) => [...prev.slice(-24), markings]);
+    setPopoverId(null);
     setDragState({
       kind,
       id: mk.id,
       startX: pt.xPct,
       startY: pt.yPct,
+      moved: false,
       orig: { ...mk, points: mk.points ? mk.points.map((p) => ({ ...p })) : undefined },
+      snapshotBeforeDrag: markings,
     });
     if (stageRef.current) {
       try {
@@ -301,10 +371,15 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
     commitChange(markings.filter((m) => m.id !== id));
     if (editingId === id) setEditingId(null);
     if (selectedId === id) setSelectedId(null);
+    if (popoverId === id) setPopoverId(null);
   };
 
-  const handleLabelChange = (id: string, label: string) => {
-    onChange(markings.map((m) => (m.id === id ? { ...m, label } : m)));
+  const handleListRenameCommit = (id: string, nextLabel: string) => {
+    const target = markings.find((m) => m.id === id);
+    if (target && nextLabel.trim() && nextLabel.trim() !== target.label) {
+      commitChange(markings.map((m) => (m.id === id ? { ...m, label: nextLabel.trim() } : m)));
+    }
+    setEditingId(null);
   };
 
   const modeButtons: Array<{ id: ToolMode; label: string }> = [
@@ -323,9 +398,11 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
       }
     : null;
 
+  const popoverMarking = popoverId ? markings.find((m) => m.id === popoverId) || null : null;
+
   return (
     <div className="flex flex-col gap-2" dir="rtl">
-      {/* Compact Mode + Zoom + Undo Toolbar */}
+      {/* Compact Mode + Zoom + Separated Undo & Clear Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 bg-slate-100/90 border border-slate-200 rounded-lg p-1.5">
         <div className="flex flex-wrap items-center gap-1">
           {modeButtons.map((b) => (
@@ -369,23 +446,33 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
           >
             +
           </button>
+
+          <span className="mx-1 h-4 w-px bg-slate-300" aria-hidden="true" />
+
           <button
             type="button"
             disabled={history.length === 0}
             onClick={handleUndo}
             className="px-2 h-6 rounded bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-            title="تراجع عن آخر تعديل"
+            title="تراجع عن آخر تعديل (Ctrl+Z)"
           >
             تراجع
           </button>
+
           {markings.length > 0 && (
-            <button
-              type="button"
-              onClick={() => commitChange([])}
-              className="px-2 h-6 rounded bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-600 hover:bg-rose-100"
-            >
-              مسح الكل
-            </button>
+            <>
+              <span className="mx-1.5 h-4 w-px bg-slate-300" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => {
+                  setPopoverId(null);
+                  commitChange([]);
+                }}
+                className="px-2 h-6 rounded bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-600 hover:bg-rose-100"
+              >
+                مسح الكل
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -455,7 +542,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
             className="w-full h-auto block pointer-events-none"
           />
 
-          {/* SVG Overlay for Polygons, Points, and Draft Shapes */}
+          {/* SVG Overlay for Polygons and Draft Shapes */}
           <svg
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
@@ -474,7 +561,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
                     stroke={mk.color}
                     strokeWidth={isSel ? 0.9 : 0.6}
                     vectorEffect="non-scaling-stroke"
-                    className={mode === 'select' ? 'pointer-events-auto cursor-move' : 'pointer-events-none'}
+                    className="pointer-events-auto cursor-pointer"
                     onPointerDown={(e) => startMoveOrResize(e, mk, 'move')}
                   />
                 );
@@ -482,7 +569,6 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
               return null;
             })}
 
-            {/* Draft freehand polygon */}
             {draftPoly.length > 1 && (
               <polyline
                 points={draftPoly.map((p) => `${p.xPct},${p.yPct}`).join(' ')}
@@ -494,7 +580,6 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
               />
             )}
 
-            {/* Draft rectangle */}
             {draftBox && (
               <rect
                 x={draftBox.x}
@@ -524,9 +609,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
                     left: `${mk.xPct}%`,
                     top: `${mk.yPct}%`,
                   }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 ${
-                    mode === 'select' ? 'pointer-events-auto cursor-move' : 'pointer-events-none'
-                  }`}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-auto cursor-pointer"
                 >
                   <div
                     style={{ backgroundColor: mk.color }}
@@ -553,9 +636,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
                     left: `${mk.xPct}%`,
                     top: `${mk.yPct}%`,
                   }}
-                  className={`absolute ${
-                    mode === 'select' ? 'pointer-events-auto cursor-move' : 'pointer-events-none'
-                  }`}
+                  className="absolute pointer-events-auto cursor-pointer"
                 >
                   <span
                     style={{ backgroundColor: mk.color }}
@@ -569,7 +650,6 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
               );
             }
 
-            // Default: rect
             return (
               <div
                 key={mk.id}
@@ -582,9 +662,9 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
                   borderColor: mk.color,
                   backgroundColor: `${mk.color}20`,
                 }}
-                className={`absolute border-2 rounded-sm ${
+                className={`absolute border-2 rounded-sm pointer-events-auto ${
                   isSel ? 'ring-2 ring-slate-900/70' : ''
-                } ${mode === 'select' ? 'pointer-events-auto cursor-move' : 'pointer-events-none'}`}
+                } ${mode === 'select' ? 'cursor-move' : 'cursor-pointer'}`}
               >
                 <span
                   style={{ backgroundColor: mk.color }}
@@ -603,6 +683,89 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
               </div>
             );
           })}
+
+          {/* Inline Popover anchored to the active marking, clamped inside the image */}
+          {popoverMarking && (() => {
+            const anchorLeft = Math.max(2, Math.min(48, popoverMarking.xPct));
+            const anchorTop =
+              popoverMarking.yPct > 55
+                ? Math.max(2, popoverMarking.yPct - 38)
+                : Math.min(58, popoverMarking.yPct + Math.max(4, popoverMarking.hPct * 0.4));
+            return (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  left: `${anchorLeft}%`,
+                  top: `${anchorTop}%`,
+                }}
+                className="absolute z-30 w-56 max-w-[92%] rounded-xl border border-slate-300 bg-white/95 backdrop-blur p-2 shadow-xl flex flex-col gap-1.5"
+                dir="rtl"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={popoverLabel}
+                  onChange={(e) => setPopoverLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      commitPopover();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setPopoverId(null);
+                    }
+                  }}
+                  placeholder="اسم التفصيل..."
+                  className="w-full rounded-lg border border-indigo-300 bg-white px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                />
+
+                <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                  {PRESET_LABELS.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => {
+                        setPopoverLabel(p.label);
+                        setPopoverColor(p.color);
+                      }}
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${
+                        popoverLabel === p.label
+                          ? 'text-white'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                      style={
+                        popoverLabel === p.label
+                          ? { backgroundColor: p.color, borderColor: p.color }
+                          : undefined
+                      }
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={commitPopover}
+                    className="flex-1 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                  >
+                    حفظ / موافق
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(popoverMarking.id)}
+                    className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold"
+                  >
+                    حذف
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -616,7 +779,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
             return (
               <div
                 key={mk.id}
-                onClick={() => setSelectedId(mk.id)}
+                onClick={() => openPopoverFor(mk)}
                 className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-xs cursor-pointer transition-colors ${
                   isSel
                     ? 'border-indigo-400 bg-indigo-50/70'
@@ -634,13 +797,20 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
                   {editingId === mk.id ? (
                     <input
                       type="text"
-                      value={mk.label}
+                      defaultValue={mk.label}
                       autoFocus
                       onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => handleLabelChange(mk.id, e.target.value)}
-                      onBlur={() => setEditingId(null)}
+                      onBlur={(e) => handleListRenameCommit(mk.id, e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === 'Escape') setEditingId(null);
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleListRenameCommit(mk.id, (e.target as HTMLInputElement).value);
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setEditingId(null);
+                        }
                       }}
                       className="flex-1 rounded border border-indigo-300 px-1.5 py-0.5 text-xs focus:outline-none"
                     />
