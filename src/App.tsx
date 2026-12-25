@@ -978,7 +978,7 @@ export default function App() {
                 id="cadToolbox"
                 className={`${
                   cadDockOpenMobile ? 'flex' : 'hidden lg:grid'
-                } absolute z-20 bottom-14 left-3 right-3 lg:bottom-auto lg:right-auto lg:left-3 lg:top-1/2 lg:-translate-y-1/2 glass-panel border border-[var(--border)] rounded-xl p-1 flex-row items-center lg:grid-cols-2 lg:place-items-center gap-0.5 overflow-x-auto lg:overflow-visible no-scrollbar`}
+                } absolute z-20 bottom-14 left-3 right-3 lg:top-auto lg:bottom-3 lg:right-auto lg:left-3 lg:translate-y-0 lg:max-h-[calc(100%-64px)] lg:overflow-y-auto glass-panel border border-[var(--border)] rounded-xl p-1 flex-row items-center lg:grid-cols-2 lg:place-items-center gap-0.5 overflow-x-auto no-scrollbar`}
                 role="toolbar"
                 aria-label="CAD Toolbox"
               >
