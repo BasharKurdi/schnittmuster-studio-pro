@@ -438,11 +438,23 @@ async function createApp() {
     }
     try {
       const ping = await callDriveBridge('ping');
+      const connected = Boolean(ping?.ok !== false);
+      let count = Math.max(0, Math.round(Number(ping?.count) || 0));
+      if (connected && count === 0) {
+        if (driveListCache && driveListCache.items.length > 0) {
+          count = driveListCache.items.length;
+        } else {
+          try {
+            const listData = await getDriveListCached();
+            if (listData.items.length > 0) count = listData.items.length;
+          } catch {}
+        }
+      }
       res.json({
         configured: true,
-        connected: Boolean(ping?.ok !== false),
+        connected,
         folder: sanitizeString(ping?.folder, 120, ''),
-        count: Math.max(0, Math.round(Number(ping?.count) || 0)),
+        count,
       });
     } catch (err: any) {
       console.warn('[training/status]', err?.message || err);
@@ -473,7 +485,16 @@ async function createApp() {
         mimeType: body.mimeType || 'image/jpeg',
       });
       invalidateDriveListCache();
-      res.json(result);
+      let total = Number.isFinite(Number(result?.total)) ? Number(result.total) : undefined;
+      if (total === undefined) {
+        try {
+          const listRes = await callDriveBridge('list');
+          const items = Array.isArray(listRes?.items) ? listRes.items : [];
+          driveListCache = { ts: Date.now(), items };
+          total = items.length;
+        } catch {}
+      }
+      res.json(total !== undefined ? { ...result, total } : result);
     } catch (err: any) {
       console.error('[training/save]', err);
       res.status(502).json({ ok: false, error: String(err?.message || 'Drive save failed') });
@@ -493,7 +514,16 @@ async function createApp() {
       }
       const result = await callDriveBridge('delete', { id });
       invalidateDriveListCache();
-      res.json(result);
+      let total = Number.isFinite(Number(result?.total)) ? Number(result.total) : undefined;
+      if (total === undefined) {
+        try {
+          const listRes = await callDriveBridge('list');
+          const items = Array.isArray(listRes?.items) ? listRes.items : [];
+          driveListCache = { ts: Date.now(), items };
+          total = items.length;
+        } catch {}
+      }
+      res.json(total !== undefined ? { ...result, total } : result);
     } catch (err: any) {
       console.error('[training/delete]', err);
       res.status(502).json({ ok: false, error: String(err?.message || 'Drive delete failed') });
@@ -645,17 +675,57 @@ async function createApp() {
         `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.\n\n` +
         TAILORING_RECOGNITION_RULES;
 
-      const userMarkings = Array.isArray(body.userMarkings)
+      const formatMarkingForPrompt = (mk: any): string => {
+        const label = sanitizeString(mk?.label, 60);
+        const shape = mk?.shape === 'polygon' || mk?.shape === 'point' ? mk.shape : 'rect';
+        if (shape === 'polygon' && Array.isArray(mk?.points) && mk.points.length >= 2) {
+          const pts = mk.points
+            .slice(0, 60)
+            .filter((pt: any) => pt && typeof pt === 'object')
+            .map((pt: any) => ({ x: clampNum(pt.xPct, 0, 100, 0), y: clampNum(pt.yPct, 0, 100, 0) }));
+          if (pts.length >= 2) {
+            const xs = pts.map((p: { x: number; y: number }) => p.x);
+            const ys = pts.map((p: { x: number; y: number }) => p.y);
+            const minX = Math.round(Math.min(...xs));
+            const minY = Math.round(Math.min(...ys));
+            const w = Math.round(Math.max(...xs) - minX);
+            const h = Math.round(Math.max(...ys) - minY);
+            return `"${label}" [polygon outline, ${pts.length} pts, bbox x=${minX}%, y=${minY}%, w=${w}%, h=${h}%]`;
+          }
+        }
+        const xPct = Math.round(clampNum(mk?.xPct, 0, 100, 0));
+        const yPct = Math.round(clampNum(mk?.yPct, 0, 100, 0));
+        if (shape === 'point') {
+          return `"${label}" [point at x=${xPct}%, y=${yPct}%]`;
+        }
+        const wPct = Math.round(clampNum(mk?.wPct, 0, 100, 0));
+        const hPct = Math.round(clampNum(mk?.hPct, 0, 100, 0));
+        return `"${label}" [rect at x=${xPct}%, y=${yPct}%, w=${wPct}%, h=${hPct}%]`;
+      };
+
+      const formatTrainingExampleMeta = (ex: any): string => {
+        const parts: string[] = [];
+        if (ex?.fabricSpecific) parts.push(`fabric=${sanitizeString(ex.fabricSpecific, 30)}`);
+        if (Number.isFinite(Number(ex?.stretchPercent)) && Number(ex.stretchPercent) > 0) parts.push(`stretch=${Math.round(clampNum(ex.stretchPercent, 0, 50, 0))}%`);
+        if (ex?.fit) parts.push(`fit=${sanitizeString(ex.fit, 20)}`);
+        if (ex?.skirtStyle) parts.push(`skirt=${sanitizeString(ex.skirtStyle, 20)}`);
+        if (ex?.shapingType && ex.shapingType !== 'none') parts.push(`shaping=${sanitizeString(ex.shapingType, 20)}`);
+        if (ex?.slitPosition && ex.slitPosition !== 'none') parts.push(`slit=${sanitizeString(ex.slitPosition, 20)}`);
+        if (ex?.hasCape) parts.push('cape=yes');
+        if (ex?.hasLining) parts.push('lining=yes');
+        if (Number(ex?.corsetPanels) > 0) parts.push(`corsetPanels=${Math.round(Number(ex.corsetPanels))}`);
+        if (Array.isArray(ex?.skirtLayers) && ex.skirtLayers.length > 0) {
+          const roles = ex.skirtLayers.map((l: any) => sanitizeString(typeof l === 'string' ? l : l?.role, 20)).filter(Boolean);
+          if (roles.length) parts.push(`skirtLayers=[${roles.join(',')}]`);
+        }
+        return parts.length ? ` | Specs: ${parts.join(', ')}` : '';
+      };
+
+      const userMarkings: string[] = Array.isArray(body.userMarkings)
         ? body.userMarkings
             .slice(0, 15)
             .filter((mk: any) => mk && typeof mk === 'object' && typeof mk.label === 'string' && mk.label.trim())
-            .map((mk: any) => ({
-              label: sanitizeString(mk.label, 60),
-              xPct: Math.round(clampNum(mk.xPct, 0, 100, 0)),
-              yPct: Math.round(clampNum(mk.yPct, 0, 100, 0)),
-              wPct: Math.round(clampNum(mk.wPct, 0, 100, 0)),
-              hPct: Math.round(clampNum(mk.hPct, 0, 100, 0)),
-            }))
+            .map((mk: any) => formatMarkingForPrompt(mk))
         : [];
 
       const learnedCorrections = Array.isArray(body.learnedCorrections)
@@ -682,7 +752,7 @@ async function createApp() {
               ? ex.markings
                   .slice(0, 10)
                   .filter((mk: any) => mk && typeof mk === 'object' && typeof mk.label === 'string' && mk.label.trim())
-                  .map((mk: any) => `${sanitizeString(mk.label, 40)} @(${Math.round(clampNum(mk.xPct, 0, 100, 0))}%,${Math.round(clampNum(mk.yPct, 0, 100, 0))}%)`)
+                  .map((mk: any) => formatMarkingForPrompt(mk))
               : [];
             const rawExB64 = typeof ex.imageBase64 === 'string' ? ex.imageBase64.trim() : '';
             const exMime = typeof ex.mimeType === 'string' ? ex.mimeType.toLowerCase().trim() : 'image/jpeg';
@@ -695,6 +765,7 @@ async function createApp() {
             trainingParts.push(
               `[REFERENCE EXAMPLE ${idx + 1} — NOT TARGET] Title: ${title}${category ? ` | Category: ${category}` : ''}` +
               (summary ? ` | Verified Tailor Summary: ${summary}` : '') +
+              formatTrainingExampleMeta(ex) +
               (exMarkings.length ? ` | Markings: ${exMarkings.join('; ')}` : ''),
             );
           });
@@ -790,7 +861,7 @@ async function createApp() {
                   ? ex.markings
                       .slice(0, 10)
                       .filter((mk: any) => mk && typeof mk === 'object' && typeof mk.label === 'string' && mk.label.trim())
-                      .map((mk: any) => `${sanitizeString(mk.label, 40)} @(${Math.round(clampNum(mk.xPct, 0, 100, 0))}%,${Math.round(clampNum(mk.yPct, 0, 100, 0))}%)`)
+                      .map((mk: any) => formatMarkingForPrompt(mk))
                   : [];
                 const rawExB64 = typeof ex?.imageBase64 === 'string' ? ex.imageBase64.trim() : '';
                 const exMime = typeof ex?.mimeType === 'string' ? ex.mimeType.toLowerCase().trim() : 'image/jpeg';
@@ -803,6 +874,7 @@ async function createApp() {
                 driveParts.push(
                   `[DRIVE REFERENCE EXAMPLE ${idx + 1} — NOT TARGET] Title: ${title}${category ? ` | Category: ${category}` : ''}` +
                   (summary ? ` | Verified Tailor Summary: ${summary}` : '') +
+                  formatTrainingExampleMeta(ex) +
                   (exMarkings.length ? ` | Markings: ${exMarkings.join('; ')}` : ''),
                 );
               });
@@ -824,8 +896,8 @@ async function createApp() {
       const targetedShapeIds = getShapeIdsForGarment(detectedGroups);
 
       const markingsBlock = userMarkings.length
-        ? `HIGHEST PRIORITY — User-drawn markings on the current target photo (x%, y%, width%, height%):\n` +
-          userMarkings.map((mk: { label: string; xPct: number; yPct: number; wPct: number; hPct: number }, i: number) => `  ${i + 1}. "${mk.label}" at x=${mk.xPct}%, y=${mk.yPct}%, w=${mk.wPct}%, h=${mk.hPct}%`).join('\n') +
+        ? `HIGHEST PRIORITY — User-drawn markings on the current target photo:\n` +
+          userMarkings.map((mk: string, i: number) => `  ${i + 1}. ${mk}`).join('\n') +
           `\nYou MUST honor every user marking above in the extracted JSON.\n`
         : '';
 

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PhotoAnnotator } from './PhotoAnnotator';
+import { TechnicalFlatSketch } from './TechnicalFlatSketch';
 import { resizeImageDataUrl, type PhotoMarking } from '../studio/trainingStore';
+import type { ExtractedPatternPlan } from '../studio/photoPattern';
 
 type QueueStatus = 'pending' | 'processing' | 'ready' | 'saved' | 'skipped' | 'error';
 
@@ -18,8 +20,22 @@ interface QueueItem {
   collarType: string;
   sleeveType: string;
   closure: string;
+  fabricSpecific: string;
+  stretchPercent: number;
+  fit: string;
+  skirtStyle: string;
+  lengthPreset: string;
+  hasPockets: boolean;
+  hasBelt: boolean;
+  shapingType: string;
+  slitPosition: string;
+  hasCape: boolean;
+  hasLining: boolean;
   isCorsetGown: boolean;
   corsetPanels: number;
+  backClosureType: string;
+  hasBoningChannels: boolean;
+  skirtLayers: string[];
   skirtLayersCount: number;
   notes: string;
   markings: PhotoMarking[];
@@ -38,8 +54,22 @@ interface DriveTrainingItem {
   collarType?: string;
   sleeveType?: string;
   closure?: string;
+  fabricSpecific?: string;
+  stretchPercent?: number;
+  fit?: string;
+  skirtStyle?: string;
+  lengthPreset?: string;
+  hasPockets?: boolean;
+  hasBelt?: boolean;
+  shapingType?: string;
+  slitPosition?: string;
+  hasCape?: boolean;
+  hasLining?: boolean;
   isCorsetGown?: boolean;
   corsetPanels?: number;
+  backClosureType?: string;
+  hasBoningChannels?: boolean;
+  skirtLayers?: string[];
   skirtLayersCount?: number;
   notes?: string;
   summary?: string;
@@ -98,8 +128,133 @@ const CLOSURES = [
   { value: 'open', label: 'مفتوح' },
 ];
 
+const FABRICS = [
+  { value: 'cotton', label: 'قطن' },
+  { value: 'lace', label: 'دانتيل' },
+  { value: 'chiffon', label: 'شيفون' },
+  { value: 'satin', label: 'ساتان' },
+  { value: 'wool', label: 'صوف' },
+  { value: 'denim', label: 'جينز (دنيم)' },
+  { value: 'jersey', label: 'جيرسيه / مطاطي' },
+  { value: 'linen', label: 'كتان' },
+  { value: 'leather', label: 'جلد' },
+  { value: 'tulle', label: 'تل' },
+];
+
+const FITS = [
+  { value: 'slim', label: 'ضيق (Slim)' },
+  { value: 'regular', label: 'عادي (Regular)' },
+  { value: 'relaxed', label: 'مريح (Relaxed)' },
+  { value: 'oversized', label: 'واسع (Oversized)' },
+];
+
+const SKIRT_STYLES = [
+  { value: 'aline', label: 'A-Line' },
+  { value: 'pencil', label: 'قلم (ضيق)' },
+  { value: 'flared', label: 'كلوش / واسع' },
+  { value: 'gathered', label: 'مزموم / كشكش' },
+  { value: 'pleated', label: 'كسرات (بليسيه)' },
+];
+
+const LENGTH_PRESETS = [
+  { value: 'mini', label: 'قصير (Mini)', cm: 88 },
+  { value: 'midi', label: 'متوسط (Midi)', cm: 112 },
+  { value: 'long', label: 'طويل (Long)', cm: 136 },
+  { value: 'floor', label: 'للأرض (Floor)', cm: 150 },
+];
+
+const SHAPING_TYPES = [
+  { value: 'none', label: 'بدون' },
+  { value: 'darts', label: 'بنسات' },
+  { value: 'pleats', label: 'كسرات' },
+  { value: 'gathers', label: 'زم / كشكش' },
+];
+
+const SLIT_POSITIONS = [
+  { value: 'none', label: 'بدون فتحة' },
+  { value: 'front', label: 'أمامية' },
+  { value: 'side', label: 'جانبية' },
+  { value: 'back', label: 'خلفية' },
+];
+
+const SKIRT_LAYER_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'lining', label: 'بطانة' },
+  { value: 'tulle', label: 'تل' },
+  { value: 'main', label: 'قماش رئيسي' },
+  { value: 'lace_overlay', label: 'طبقة دانتيل' },
+];
+
 function catLabel(val: string): string {
   return CATEGORIES.find((c) => c.value === val)?.label || val;
+}
+
+function inferLengthPreset(cm?: number): string {
+  const n = Number(cm || 0);
+  if (!n) return 'long';
+  if (n < 98) return 'mini';
+  if (n < 124) return 'midi';
+  if (n < 143) return 'long';
+  return 'floor';
+}
+
+function buildPlanFromQueueItem(item: QueueItem): ExtractedPatternPlan {
+  const lenObj = LENGTH_PRESETS.find((l) => l.value === item.lengthPreset);
+  const lengthCm =
+    item.category === 'jacket' || item.category === 'shirt' || item.category === 'tshirt' || item.category === 'hoodie'
+      ? 64
+      : item.category === 'pants'
+      ? 102
+      : item.category === 'skirt'
+      ? item.lengthPreset === 'mini'
+        ? 46
+        : item.lengthPreset === 'midi'
+        ? 72
+        : 95
+      : lenObj?.cm || 132;
+
+  return {
+    ...(item.rawPlan || {}),
+    garmentTitle: item.title || item.fileName,
+    category: (item.category || 'dress') as any,
+    baseGarment: (['tshirt', 'shirt', 'dress', 'skirt', 'pants', 'abaya'].includes(item.category)
+      ? item.category
+      : 'dress') as any,
+    useTailoredDraft: item.category === 'jacket' || item.category === 'coat',
+    fabric: item.stretchPercent >= 25 || item.fabricSpecific === 'jersey' ? 'jersey' : item.stretchPercent >= 10 ? 'woven_stretch' : 'woven',
+    fit: (item.fit === 'relaxed' ? 'regular' : item.fit || 'regular') as any,
+    closure: (item.closure || 'pullover') as any,
+    buttonCount: 5,
+    isDoubleBreasted: false,
+    lengthCm,
+    easeBustCm: 6,
+    easeWaistCm: 4,
+    easeHipCm: 6,
+    sleeveType: (item.sleeveType || 'setIn') as any,
+    collarType: (item.collarType || 'none') as any,
+    lapelWidthCm: 7,
+    neckline: (item.neckline || 'crew') as any,
+    hasPrincessSeam: Boolean(item.rawPlan?.hasPrincessSeam),
+    hasBackYoke: Boolean(item.rawPlan?.hasBackYoke),
+    hasChestPocket: false,
+    hasHipPocket: item.hasPockets,
+    hasPocketFlap: false,
+    hasCuff: false,
+    hasHemBand: false,
+    hasBelt: item.hasBelt,
+    skirtStyle: (item.skirtStyle || 'aline') as any,
+    pantsFit: (item.fit === 'slim' ? 'slim' : item.fit === 'oversized' ? 'wide' : 'straight') as any,
+    detectedDetails: [],
+    constructionNotes: [],
+    shapingType: item.shapingType,
+    slitPosition: item.slitPosition === 'none' ? 'back' : item.slitPosition,
+    slitLengthCm: item.slitPosition === 'none' ? 0 : 28,
+    stretchPercent: item.stretchPercent,
+    isCorsetGown: item.isCorsetGown,
+    corsetPanels: item.corsetPanels,
+    backClosureType: item.backClosureType,
+    hasBoningChannels: item.hasBoningChannels,
+    skirtLayers: item.skirtLayers.map((role) => ({ role })),
+  } as ExtractedPatternPlan;
 }
 
 function buildSuggestedMarkings(plan: any): PhotoMarking[] {
@@ -142,13 +297,29 @@ function buildSuggestedMarkings(plan: any): PhotoMarking[] {
 function buildSummaryText(item: QueueItem): string {
   const parts = [
     `التصنيف: ${catLabel(item.category)}`,
+    `القماش: ${FABRICS.find((f) => f.value === item.fabricSpecific)?.label || item.fabricSpecific} (مرونة ${item.stretchPercent}%)`,
+    `القصة: ${FITS.find((f) => f.value === item.fit)?.label || item.fit}`,
+    `التنورة: ${SKIRT_STYLES.find((s) => s.value === item.skirtStyle)?.label || item.skirtStyle}`,
+    `الطول: ${LENGTH_PRESETS.find((l) => l.value === item.lengthPreset)?.label || item.lengthPreset}`,
     `الرقبة: ${NECKLINES.find((n) => n.value === item.neckline)?.label || item.neckline}`,
     `الياقة: ${COLLARS.find((c) => c.value === item.collarType)?.label || item.collarType}`,
     `الكم: ${SLEEVES.find((s) => s.value === item.sleeveType)?.label || item.sleeveType}`,
     `الإغلاق: ${CLOSURES.find((c) => c.value === item.closure)?.label || item.closure}`,
   ];
+  if (item.shapingType !== 'none') {
+    parts.push(`التشكيل: ${SHAPING_TYPES.find((s) => s.value === item.shapingType)?.label || item.shapingType}`);
+  }
+  if (item.slitPosition !== 'none') {
+    parts.push(`فتحة: ${SLIT_POSITIONS.find((s) => s.value === item.slitPosition)?.label || item.slitPosition}`);
+  }
+  if (item.hasPockets) parts.push('جيوب');
+  if (item.hasBelt) parts.push('حزام');
+  if (item.hasCape) parts.push('كاب');
+  if (item.hasLining) parts.push('بطانة');
   if (item.isCorsetGown) {
-    parts.push(`كورسيه (${item.corsetPanels} ألواح، ${item.skirtLayersCount} طبقات)`);
+    parts.push(
+      `كورسيه (${item.corsetPanels} ألواح، إغلاق: ${item.backClosureType}${item.hasBoningChannels ? '، دعامات' : ''}، طبقات: ${item.skirtLayers.join('+') || item.skirtLayersCount})`,
+    );
   }
   if (item.notes.trim()) parts.push(`ملاحظات: ${item.notes.trim()}`);
   return parts.join(' | ');
@@ -179,7 +350,9 @@ export const TrainerApp: React.FC = () => {
   const [tab, setTab] = useState<'workshop' | 'library'>('workshop');
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const [driveItems, setDriveItems] = useState<DriveTrainingItem[]>([]);
+  const [driveCount, setDriveCount] = useState<number>(0);
   const [loadingDrive, setLoadingDrive] = useState(false);
+  const [showSketch, setShowSketch] = useState(true);
 
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -214,8 +387,10 @@ export const TrainerApp: React.FC = () => {
         return;
       }
       const data = await res.json();
-      setDriveConnected(data?.connected !== false);
-      setDriveItems(Array.isArray(data?.items) ? data.items : []);
+      setDriveConnected(data?.connected !== false && data?.configured !== false);
+      const list = Array.isArray(data?.items) ? data.items : [];
+      setDriveItems(list);
+      setDriveCount(list.length);
     } catch {
       setDriveConnected(false);
     } finally {
@@ -281,8 +456,22 @@ export const TrainerApp: React.FC = () => {
             collarType: 'none',
             sleeveType: 'setIn',
             closure: 'pullover',
+            fabricSpecific: 'cotton',
+            stretchPercent: 0,
+            fit: 'regular',
+            skirtStyle: 'aline',
+            lengthPreset: 'long',
+            hasPockets: false,
+            hasBelt: false,
+            shapingType: 'none',
+            slitPosition: 'none',
+            hasCape: false,
+            hasLining: false,
             isCorsetGown: false,
             corsetPanels: 8,
+            backClosureType: 'lacing',
+            hasBoningChannels: true,
+            skirtLayers: ['lining', 'main'],
             skirtLayersCount: 2,
             notes: '',
             markings: [],
@@ -343,6 +532,9 @@ export const TrainerApp: React.FC = () => {
         const data = await res.json();
         const plan = data?.plan || data;
         if (!cancelled) {
+          const parsedLayers: string[] = Array.isArray(plan?.skirtLayers)
+            ? plan.skirtLayers.map((l: any) => String(l?.role || l)).filter(Boolean)
+            : ['lining', 'main'];
           updateQueueItem(nextPending.id, {
             status: 'ready',
             title: plan?.garmentTitle || nextPending.title,
@@ -351,9 +543,23 @@ export const TrainerApp: React.FC = () => {
             collarType: plan?.collarType || 'none',
             sleeveType: plan?.sleeveType || 'setIn',
             closure: plan?.closure || 'pullover',
+            fabricSpecific: plan?.fabricSpecific || (plan?.fabric === 'jersey' ? 'jersey' : 'cotton'),
+            stretchPercent: Number(plan?.stretchPercent ?? (plan?.fabric === 'jersey' ? 30 : plan?.fabric === 'woven_stretch' ? 12 : 0)),
+            fit: plan?.fit || 'regular',
+            skirtStyle: plan?.skirtStyle || 'aline',
+            lengthPreset: inferLengthPreset(plan?.lengthCm),
+            hasPockets: Boolean(plan?.hasHipPocket || plan?.hasChestPocket || plan?.hasWeltPocket || plan?.hasKangarooPocket),
+            hasBelt: Boolean(plan?.hasBelt),
+            shapingType: plan?.shapingType || 'none',
+            slitPosition: Number(plan?.slitLengthCm || 0) > 0 ? (plan?.slitPosition || 'back') : 'none',
+            hasCape: Boolean(plan?.hasCape),
+            hasLining: Boolean(plan?.hasLining || plan?.useTailoredDraft || plan?.isCorsetGown),
             isCorsetGown: Boolean(plan?.isCorsetGown),
             corsetPanels: Number(plan?.corsetPanels || 8),
-            skirtLayersCount: Array.isArray(plan?.skirtLayers) ? plan.skirtLayers.length : 2,
+            backClosureType: plan?.backClosureType || 'lacing',
+            hasBoningChannels: plan?.hasBoningChannels !== false,
+            skirtLayers: parsedLayers.length > 0 ? parsedLayers : ['lining', 'main'],
+            skirtLayersCount: parsedLayers.length || 2,
             markings: buildSuggestedMarkings(plan),
             rawPlan: plan,
           });
@@ -401,7 +607,9 @@ export const TrainerApp: React.FC = () => {
         const commaIdx = resizedDataUrl.indexOf(',');
         const imageBase64 = commaIdx >= 0 ? resizedDataUrl.slice(commaIdx + 1) : resizedDataUrl;
 
-        const payload = {
+        const itemObj: DriveTrainingItem = {
+          id: item.id,
+          createdAt: Date.now(),
           title: item.title.trim() || item.fileName,
           fileName: item.fileName,
           fileSize: item.fileSize,
@@ -410,12 +618,31 @@ export const TrainerApp: React.FC = () => {
           collarType: item.collarType,
           sleeveType: item.sleeveType,
           closure: item.closure,
+          fabricSpecific: item.fabricSpecific,
+          stretchPercent: item.stretchPercent,
+          fit: item.fit,
+          skirtStyle: item.skirtStyle,
+          lengthPreset: item.lengthPreset,
+          hasPockets: item.hasPockets,
+          hasBelt: item.hasBelt,
+          shapingType: item.shapingType,
+          slitPosition: item.slitPosition,
+          hasCape: item.hasCape,
+          hasLining: item.hasLining,
           isCorsetGown: item.isCorsetGown,
           corsetPanels: item.corsetPanels,
-          skirtLayersCount: item.skirtLayersCount,
+          backClosureType: item.backClosureType,
+          hasBoningChannels: item.hasBoningChannels,
+          skirtLayers: item.skirtLayers,
+          skirtLayersCount: item.skirtLayers.length,
           notes: item.notes,
           summary: buildSummaryText(item),
           markings: item.markings,
+        };
+
+        const payload = {
+          item: itemObj,
+          ...itemObj,
           imageBase64,
           mimeType: 'image/jpeg',
         };
@@ -429,9 +656,26 @@ export const TrainerApp: React.FC = () => {
           const err = await res.json().catch(() => ({}));
           throw new Error(err?.error || 'فشل الحفظ في Google Drive');
         }
+        const savedData = await res.json().catch(() => ({}));
+        const savedItem: DriveTrainingItem = {
+          ...itemObj,
+          ...(savedData?.item || {}),
+          id: savedData?.item?.id || savedData?.id || itemObj.id,
+          fileId: savedData?.item?.fileId || savedData?.fileId,
+        };
+
+        setDriveItems((prev) => {
+          const filtered = prev.filter((d) => d.id !== savedItem.id);
+          return [savedItem, ...filtered];
+        });
+        if (Number.isFinite(Number(savedData?.total))) {
+          setDriveCount(Number(savedData.total));
+        } else {
+          fetchDriveList();
+        }
+
         updateQueueItem(item.id, { status: 'saved', errorMsg: undefined });
-        showToast(`تم حفظ "${payload.title}" في Google Drive ✅`);
-        fetchDriveList();
+        showToast(`تم حفظ "${itemObj.title}" في Google Drive ✅`);
         advanceToNext(item.id);
       } catch (err: any) {
         showToast(err?.message || 'حدث خطأ أثناء الحفظ');
@@ -450,15 +694,23 @@ export const TrainerApp: React.FC = () => {
     [updateQueueItem, advanceToNext],
   );
 
-  // Keyboard shortcuts in Workshop tab: Enter = Save & Next, Delete = Skip, ArrowUp/ArrowDown = Switch
+  // Keyboard shortcuts in Workshop tab: NEVER trigger when focus is inside INPUT, TEXTAREA, SELECT, or contentEditable
   useEffect(() => {
     if (tab !== 'workshop') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName || '';
-      if (tag === 'TEXTAREA') return;
+      const active = document.activeElement as HTMLElement | null;
+      const target = e.target as HTMLElement | null;
+      const isFormControl = (el: HTMLElement | null) =>
+        Boolean(
+          el &&
+            (el.tagName === 'INPUT' ||
+              el.tagName === 'TEXTAREA' ||
+              el.tagName === 'SELECT' ||
+              el.isContentEditable),
+        );
+      if (isFormControl(active) || isFormControl(target)) return;
 
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        if (tag === 'INPUT' || tag === 'SELECT') return;
         if (queue.length === 0) return;
         e.preventDefault();
         const curIdx = queue.findIndex((q) => q.id === selectedId);
@@ -468,7 +720,6 @@ export const TrainerApp: React.FC = () => {
             : (curIdx - 1 + queue.length) % queue.length;
         setSelectedId(queue[nextIdx].id);
       } else if (e.key === 'Delete') {
-        if (tag === 'INPUT' || tag === 'SELECT') return;
         if (selectedItem) {
           e.preventDefault();
           handleSkipItem(selectedItem);
@@ -488,7 +739,13 @@ export const TrainerApp: React.FC = () => {
     try {
       const res = await fetch(`/api/training/${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('فشل الحذف');
+      const delData = await res.json().catch(() => ({}));
       setDriveItems((prev) => prev.filter((it) => it.id !== id));
+      if (Number.isFinite(Number(delData?.total))) {
+        setDriveCount(Number(delData.total));
+      } else {
+        fetchDriveList();
+      }
       if (editingDriveItem?.id === id) setEditingDriveItem(null);
       showToast('تم حذف المثال من Google Drive');
     } catch {
@@ -553,7 +810,7 @@ export const TrainerApp: React.FC = () => {
           <h1 className="text-base font-bold text-slate-900">ورشة تدريب الذكاء الاصطناعي · الكردي</h1>
           {driveConnected === true ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              Google Drive متصل ✅ ({driveItems.length} مثال)
+              Google Drive متصل ✅ ({driveCount} مثال)
             </span>
           ) : driveConnected === false ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
@@ -599,7 +856,7 @@ export const TrainerApp: React.FC = () => {
                 tab === 'library' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              مكتبة Google Drive ({driveItems.length})
+              مكتبة Google Drive ({driveCount})
             </button>
           </div>
           <a
@@ -773,11 +1030,22 @@ export const TrainerApp: React.FC = () => {
               )}
             </section>
 
-            {/* Column 3: Right Compact Pre-filled Form */}
-            <section className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col gap-3">
+            {/* Column 3: Right Compact Pre-filled Form + Live Technical Flat Sketch */}
+            <section className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col gap-3 max-h-[78vh] overflow-y-auto">
               <div className="flex items-center justify-between pb-1 border-b border-slate-100">
                 <h2 className="text-xs font-bold text-slate-700">بيانات المثال التدريبي</h2>
-                {selectedItem && statusBadge(selectedItem.status)}
+                <div className="flex items-center gap-2">
+                  {selectedItem && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSketch((v) => !v)}
+                      className="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer"
+                    >
+                      {showSketch ? 'إخفاء الرسم التقني' : 'إظهار الرسم التقني'}
+                    </button>
+                  )}
+                  {selectedItem && statusBadge(selectedItem.status)}
+                </div>
               </div>
 
               {selectedItem ? (
@@ -788,7 +1056,11 @@ export const TrainerApp: React.FC = () => {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  {showSketch && (
+                    <TechnicalFlatSketch plan={buildPlanFromQueueItem(selectedItem)} lang="ar" />
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
                     <label className="col-span-2 flex flex-col gap-1">
                       <span className="font-semibold text-slate-600">عنوان التصميم</span>
                       <input
@@ -864,7 +1136,139 @@ export const TrainerApp: React.FC = () => {
                       </select>
                     </label>
 
-                    <label className="col-span-2 flex items-center gap-2 pt-1 cursor-pointer">
+                    {/* Group: القماش والمرونة */}
+                    <div className="col-span-2 pt-1.5 border-t border-slate-100">
+                      <div className="text-[11px] font-bold text-slate-500 mb-1.5">القماش والمرونة</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="flex flex-col gap-1">
+                          <span className="font-semibold text-slate-600">نوع القماش</span>
+                          <select
+                            value={selectedItem.fabricSpecific}
+                            onChange={(e) => updateQueueItem(selectedItem.id, { fabricSpecific: e.target.value })}
+                            className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs bg-white"
+                          >
+                            {FABRICS.map((f) => (
+                              <option key={f.value} value={f.value}>{f.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="font-semibold text-slate-600">المرونة ({selectedItem.stretchPercent}%)</span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={50}
+                            step={5}
+                            value={selectedItem.stretchPercent}
+                            onChange={(e) => updateQueueItem(selectedItem.id, { stretchPercent: Number(e.target.value) })}
+                            className="accent-indigo-600 mt-1.5"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Group: القصة والطول */}
+                    <div className="col-span-2 pt-1.5 border-t border-slate-100">
+                      <div className="text-[11px] font-bold text-slate-500 mb-1.5">القصة والطول</div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <label className="flex flex-col gap-1">
+                          <span className="font-semibold text-slate-600">القصة</span>
+                          <select
+                            value={selectedItem.fit}
+                            onChange={(e) => updateQueueItem(selectedItem.id, { fit: e.target.value })}
+                            className="rounded-lg border border-slate-200 px-1.5 py-1.5 text-[11px] bg-white"
+                          >
+                            {FITS.map((f) => (
+                              <option key={f.value} value={f.value}>{f.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="font-semibold text-slate-600">التنورة</span>
+                          <select
+                            value={selectedItem.skirtStyle}
+                            onChange={(e) => updateQueueItem(selectedItem.id, { skirtStyle: e.target.value })}
+                            className="rounded-lg border border-slate-200 px-1.5 py-1.5 text-[11px] bg-white"
+                          >
+                            {SKIRT_STYLES.map((s) => (
+                              <option key={s.value} value={s.value}>{s.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="font-semibold text-slate-600">الطول</span>
+                          <select
+                            value={selectedItem.lengthPreset}
+                            onChange={(e) => updateQueueItem(selectedItem.id, { lengthPreset: e.target.value })}
+                            className="rounded-lg border border-slate-200 px-1.5 py-1.5 text-[11px] bg-white"
+                          >
+                            {LENGTH_PRESETS.map((l) => (
+                              <option key={l.value} value={l.value}>{l.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Group: تفاصيل سريعة */}
+                    <div className="col-span-2 pt-1.5 border-t border-slate-100 space-y-2">
+                      <div className="text-[11px] font-bold text-slate-500">تفاصيل سريعة</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="flex flex-col gap-1">
+                          <span className="font-semibold text-slate-600">التشكيل</span>
+                          <select
+                            value={selectedItem.shapingType}
+                            onChange={(e) => updateQueueItem(selectedItem.id, { shapingType: e.target.value })}
+                            className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] bg-white"
+                          >
+                            {SHAPING_TYPES.map((s) => (
+                              <option key={s.value} value={s.value}>{s.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="font-semibold text-slate-600">الفتحة / الشق</span>
+                          <select
+                            value={selectedItem.slitPosition}
+                            onChange={(e) => updateQueueItem(selectedItem.id, { slitPosition: e.target.value })}
+                            className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] bg-white"
+                          >
+                            {SLIT_POSITIONS.map((s) => (
+                              <option key={s.value} value={s.value}>{s.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            { key: 'hasPockets', label: 'جيوب' },
+                            { key: 'hasBelt', label: 'حزام' },
+                            { key: 'hasCape', label: 'كاب' },
+                            { key: 'hasLining', label: 'بطانة' },
+                          ] as const
+                        ).map((t) => {
+                          const active = selectedItem[t.key];
+                          return (
+                            <button
+                              key={t.key}
+                              type="button"
+                              onClick={() => updateQueueItem(selectedItem.id, { [t.key]: !active } as any)}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                                active
+                                  ? 'bg-indigo-600 text-white border-indigo-600'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {active ? '✓ ' : '+ '}{t.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Corset Gown Section */}
+                    <label className="col-span-2 flex items-center gap-2 pt-1.5 border-t border-slate-100 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={selectedItem.isCorsetGown}
@@ -875,39 +1279,76 @@ export const TrainerApp: React.FC = () => {
                     </label>
 
                     {selectedItem.isCorsetGown && (
-                      <>
-                        <label className="flex flex-col gap-1">
-                          <span className="font-semibold text-slate-600">ألواح الكورسيه</span>
-                          <select
-                            value={selectedItem.corsetPanels}
-                            onChange={(e) => updateQueueItem(selectedItem.id, { corsetPanels: Number(e.target.value) })}
-                            className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs bg-white"
-                          >
-                            <option value={6}>6 ألواح</option>
-                            <option value={8}>8 ألواح</option>
-                            <option value={10}>10 ألواح</option>
-                          </select>
-                        </label>
-                        <label className="flex flex-col gap-1">
-                          <span className="font-semibold text-slate-600">عدد طبقات التنورة</span>
+                      <div className="col-span-2 rounded-lg border border-indigo-200 bg-indigo-50/40 p-2.5 space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="flex flex-col gap-1">
+                            <span className="font-semibold text-slate-600">ألواح الكورسيه</span>
+                            <select
+                              value={selectedItem.corsetPanels}
+                              onChange={(e) => updateQueueItem(selectedItem.id, { corsetPanels: Number(e.target.value) })}
+                              className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] bg-white"
+                            >
+                              <option value={6}>6 ألواح</option>
+                              <option value={8}>8 ألواح</option>
+                              <option value={10}>10 ألواح</option>
+                            </select>
+                          </label>
+                          <label className="flex flex-col gap-1">
+                            <span className="font-semibold text-slate-600">إغلاق الظهر</span>
+                            <select
+                              value={selectedItem.backClosureType}
+                              onChange={(e) => updateQueueItem(selectedItem.id, { backClosureType: e.target.value })}
+                              className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] bg-white"
+                            >
+                              <option value="lacing">رباط كورسيه</option>
+                              <option value="invisible_zipper">سحاب مخفي</option>
+                              <option value="button_loops">عراوي أزرار</option>
+                            </select>
+                          </label>
+                        </div>
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
                           <input
-                            type="number"
-                            min={1}
-                            max={6}
-                            value={selectedItem.skirtLayersCount}
-                            onChange={(e) =>
-                              updateQueueItem(selectedItem.id, { skirtLayersCount: Math.max(1, Number(e.target.value) || 1) })
-                            }
-                            className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs"
+                            type="checkbox"
+                            checked={selectedItem.hasBoningChannels}
+                            onChange={(e) => updateQueueItem(selectedItem.id, { hasBoningChannels: e.target.checked })}
+                            className="accent-indigo-600"
                           />
+                          <span>قنوات أسلاك دعامات (Boning)</span>
                         </label>
-                      </>
+                        <div className="flex flex-wrap gap-1.5">
+                          {SKIRT_LAYER_OPTIONS.map((layer) => {
+                            const active = selectedItem.skirtLayers.includes(layer.value);
+                            return (
+                              <button
+                                key={layer.value}
+                                type="button"
+                                onClick={() => {
+                                  const next = active
+                                    ? selectedItem.skirtLayers.filter((x) => x !== layer.value)
+                                    : [...selectedItem.skirtLayers, layer.value];
+                                  updateQueueItem(selectedItem.id, {
+                                    skirtLayers: next,
+                                    skirtLayersCount: next.length,
+                                  });
+                                }}
+                                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                                  active
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-white text-slate-600 border-slate-200'
+                                }`}
+                              >
+                                {active ? '✓ ' : '+ '}{layer.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     )}
 
                     <label className="col-span-2 flex flex-col gap-1">
                       <span className="font-semibold text-slate-600">ملاحظات تفصيلية للذكاء الاصطناعي</span>
                       <textarea
-                        rows={3}
+                        rows={2}
                         value={selectedItem.notes}
                         onChange={(e) => updateQueueItem(selectedItem.id, { notes: e.target.value })}
                         placeholder="أضف أي ملاحظة مهمة حول القصة أو القماش..."

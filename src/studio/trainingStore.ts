@@ -6,6 +6,8 @@ export interface PhotoMarking {
   yPct: number;
   wPct: number;
   hPct: number;
+  shape?: 'rect' | 'polygon' | 'point';
+  points?: Array<{ xPct: number; yPct: number }>;
 }
 
 export interface TrainingExample {

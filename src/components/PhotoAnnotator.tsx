@@ -15,6 +15,8 @@ const PRESET_LABELS: Array<{ label: string; color: string }> = [
   { label: 'ذيل / حافة', color: '#06b6d4' },
 ];
 
+type ToolMode = 'rect' | 'polygon' | 'point' | 'select';
+
 export interface PhotoAnnotatorProps {
   imageUrl: string;
   markings: PhotoMarking[];
@@ -29,8 +31,42 @@ interface DraftRect {
   curY: number;
 }
 
+interface DragMoveState {
+  kind: 'move' | 'resize';
+  id: string;
+  startX: number;
+  startY: number;
+  orig: PhotoMarking;
+}
+
 function clampPct(v: number): number {
   return Math.max(0, Math.min(100, Math.round(v * 10) / 10));
+}
+
+function simplifyPoints(
+  pts: Array<{ xPct: number; yPct: number }>,
+  minDist = 1.6,
+): Array<{ xPct: number; yPct: number }> {
+  if (pts.length <= 2) return pts;
+  const out: Array<{ xPct: number; yPct: number }> = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const prev = out[out.length - 1];
+    const cur = pts[i];
+    if (Math.hypot(cur.xPct - prev.xPct, cur.yPct - prev.yPct) >= minDist) {
+      out.push(cur);
+    }
+  }
+  if (out.length > 48) {
+    const step = Math.ceil(out.length / 48);
+    return out.filter((_, idx) => idx % step === 0 || idx === out.length - 1);
+  }
+  return out;
+}
+
+function getShape(mk: PhotoMarking): 'rect' | 'polygon' | 'point' {
+  if (mk.shape === 'polygon' && Array.isArray(mk.points) && mk.points.length >= 2) return 'polygon';
+  if (mk.shape === 'point') return 'point';
+  return 'rect';
 }
 
 export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
@@ -39,86 +75,324 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
   onChange,
   compact = false,
 }) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [mode, setMode] = useState<ToolMode>('rect');
+  const [zoom, setZoom] = useState<number>(1);
   const [selectedPreset, setSelectedPreset] = useState(PRESET_LABELS[0]);
   const [customLabel, setCustomLabel] = useState('');
-  const [draft, setDraft] = useState<DraftRect | null>(null);
+  const [draftRect, setDraftRect] = useState<DraftRect | null>(null);
+  const [draftPoly, setDraftPoly] = useState<Array<{ xPct: number; yPct: number }>>([]);
+  const [dragState, setDragState] = useState<DragMoveState | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [history, setHistory] = useState<PhotoMarking[][]>([]);
 
   const activeLabel = customLabel.trim() || selectedPreset.label;
   const activeColor = selectedPreset.color;
 
-  const getRelPct = (clientX: number, clientY: number): { x: number; y: number } => {
-    const el = containerRef.current;
-    if (!el) return { x: 0, y: 0 };
+  const commitChange = (next: PhotoMarking[]) => {
+    setHistory((prev) => [...prev.slice(-24), markings]);
+    onChange(next);
+  };
+
+  const handleUndo = () => {
+    if (history.length === 0) return;
+    const prev = history[history.length - 1];
+    setHistory((h) => h.slice(0, -1));
+    onChange(prev);
+  };
+
+  const getRelPct = (clientX: number, clientY: number): { xPct: number; yPct: number } => {
+    const el = stageRef.current;
+    if (!el) return { xPct: 0, yPct: 0 };
     const rect = el.getBoundingClientRect();
-    const x = ((clientX - rect.left) / Math.max(1, rect.width)) * 100;
-    const y = ((clientY - rect.top) / Math.max(1, rect.height)) * 100;
-    return { x: clampPct(x), y: clampPct(y) };
+    const xPct = clampPct(((clientX - rect.left) / Math.max(1, rect.width)) * 100);
+    const yPct = clampPct(((clientY - rect.top) / Math.max(1, rect.height)) * 100);
+    return { xPct, yPct };
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const pt = getRelPct(e.clientX, e.clientY);
-    setDraft({ startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y });
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!draft) return;
-    const pt = getRelPct(e.clientX, e.clientY);
-    setDraft((prev) => (prev ? { ...prev, curX: pt.x, curY: pt.y } : null));
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!draft) return;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // Ignore if pointer capture already released
+    if (mode === 'select') {
+      setSelectedId(null);
+      return;
     }
-    const xPct = clampPct(Math.min(draft.startX, draft.curX));
-    const yPct = clampPct(Math.min(draft.startY, draft.curY));
-    const wPct = clampPct(Math.abs(draft.curX - draft.startX));
-    const hPct = clampPct(Math.abs(draft.curY - draft.startY));
-    setDraft(null);
+    const pt = getRelPct(e.clientX, e.clientY);
 
-    if (wPct < 2.5 || hPct < 2.5) return;
-    const newMarking: PhotoMarking = {
-      id: `mk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      label: activeLabel,
-      color: activeColor,
-      xPct,
-      yPct,
-      wPct,
-      hPct,
-    };
-    onChange([...markings, newMarking]);
+    if (mode === 'point') {
+      const newMarking: PhotoMarking = {
+        id: `mk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        label: activeLabel,
+        color: activeColor,
+        shape: 'point',
+        xPct: pt.xPct,
+        yPct: pt.yPct,
+        wPct: 0,
+        hPct: 0,
+      };
+      commitChange([...markings, newMarking]);
+      setSelectedId(newMarking.id);
+      return;
+    }
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (mode === 'rect') {
+      setDraftRect({ startX: pt.xPct, startY: pt.yPct, curX: pt.xPct, curY: pt.yPct });
+    } else if (mode === 'polygon') {
+      setDraftPoly([pt]);
+    }
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragState) {
+      const pt = getRelPct(e.clientX, e.clientY);
+      const dx = pt.xPct - dragState.startX;
+      const dy = pt.yPct - dragState.startY;
+      const orig = dragState.orig;
+      const shape = getShape(orig);
+
+      const updated = markings.map((m) => {
+        if (m.id !== dragState.id) return m;
+        if (dragState.kind === 'resize' && shape === 'rect') {
+          const nextW = clampPct(Math.max(2.5, Math.min(100 - orig.xPct, orig.wPct + dx)));
+          const nextH = clampPct(Math.max(2.5, Math.min(100 - orig.yPct, orig.hPct + dy)));
+          return { ...m, wPct: nextW, hPct: nextH };
+        }
+        if (shape === 'polygon' && orig.points) {
+          const movedPts = orig.points.map((p) => ({
+            xPct: clampPct(p.xPct + dx),
+            yPct: clampPct(p.yPct + dy),
+          }));
+          const xs = movedPts.map((p) => p.xPct);
+          const ys = movedPts.map((p) => p.yPct);
+          const minX = Math.min(...xs);
+          const minY = Math.min(...ys);
+          return {
+            ...m,
+            points: movedPts,
+            xPct: clampPct(minX),
+            yPct: clampPct(minY),
+            wPct: clampPct(Math.max(...xs) - minX),
+            hPct: clampPct(Math.max(...ys) - minY),
+          };
+        }
+        const maxX = shape === 'rect' ? 100 - orig.wPct : 100;
+        const maxY = shape === 'rect' ? 100 - orig.hPct : 100;
+        return {
+          ...m,
+          xPct: clampPct(Math.max(0, Math.min(maxX, orig.xPct + dx))),
+          yPct: clampPct(Math.max(0, Math.min(maxY, orig.yPct + dy))),
+        };
+      });
+      onChange(updated);
+      return;
+    }
+
+    if (draftRect) {
+      const pt = getRelPct(e.clientX, e.clientY);
+      setDraftRect((prev) => (prev ? { ...prev, curX: pt.xPct, curY: pt.yPct } : null));
+    } else if (draftPoly.length > 0) {
+      const pt = getRelPct(e.clientX, e.clientY);
+      setDraftPoly((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && Math.hypot(pt.xPct - last.xPct, pt.yPct - last.yPct) < 0.8) return prev;
+        return [...prev, pt];
+      });
+    }
+  };
+
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragState) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      setDragState(null);
+      return;
+    }
+
+    if (draftRect) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      const xPct = clampPct(Math.min(draftRect.startX, draftRect.curX));
+      const yPct = clampPct(Math.min(draftRect.startY, draftRect.curY));
+      const wPct = clampPct(Math.abs(draftRect.curX - draftRect.startX));
+      const hPct = clampPct(Math.abs(draftRect.curY - draftRect.startY));
+      setDraftRect(null);
+      if (wPct < 2.2 || hPct < 2.2) return;
+      const newMarking: PhotoMarking = {
+        id: `mk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        label: activeLabel,
+        color: activeColor,
+        shape: 'rect',
+        xPct,
+        yPct,
+        wPct,
+        hPct,
+      };
+      commitChange([...markings, newMarking]);
+      setSelectedId(newMarking.id);
+      return;
+    }
+
+    if (draftPoly.length > 0) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      const simplified = simplifyPoints(draftPoly, 1.6);
+      setDraftPoly([]);
+      if (simplified.length < 3) return;
+      const xs = simplified.map((p) => p.xPct);
+      const ys = simplified.map((p) => p.yPct);
+      const minX = Math.min(...xs);
+      const minY = Math.min(...ys);
+      const wPct = clampPct(Math.max(...xs) - minX);
+      const hPct = clampPct(Math.max(...ys) - minY);
+      if (wPct < 2 && hPct < 2) return;
+      const newMarking: PhotoMarking = {
+        id: `mk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        label: activeLabel,
+        color: activeColor,
+        shape: 'polygon',
+        points: simplified,
+        xPct: clampPct(minX),
+        yPct: clampPct(minY),
+        wPct,
+        hPct,
+      };
+      commitChange([...markings, newMarking]);
+      setSelectedId(newMarking.id);
+    }
+  };
+
+  const startMoveOrResize = (
+    e: React.PointerEvent,
+    mk: PhotoMarking,
+    kind: 'move' | 'resize',
+  ) => {
+    if (mode !== 'select') return;
+    e.stopPropagation();
+    const pt = getRelPct(e.clientX, e.clientY);
+    setSelectedId(mk.id);
+    setHistory((prev) => [...prev.slice(-24), markings]);
+    setDragState({
+      kind,
+      id: mk.id,
+      startX: pt.xPct,
+      startY: pt.yPct,
+      orig: { ...mk, points: mk.points ? mk.points.map((p) => ({ ...p })) : undefined },
+    });
+    if (stageRef.current) {
+      try {
+        stageRef.current.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const handleDelete = (id: string) => {
-    onChange(markings.filter((m) => m.id !== id));
+    commitChange(markings.filter((m) => m.id !== id));
     if (editingId === id) setEditingId(null);
+    if (selectedId === id) setSelectedId(null);
   };
 
   const handleLabelChange = (id: string, label: string) => {
     onChange(markings.map((m) => (m.id === id ? { ...m, label } : m)));
   };
 
-  const draftBox = draft
+  const modeButtons: Array<{ id: ToolMode; label: string }> = [
+    { id: 'rect', label: 'مربع' },
+    { id: 'polygon', label: 'تحديد حر' },
+    { id: 'point', label: 'نقطة / سهم' },
+    { id: 'select', label: 'تحديد وتعديل' },
+  ];
+
+  const draftBox = draftRect
     ? {
-        left: `${Math.min(draft.startX, draft.curX)}%`,
-        top: `${Math.min(draft.startY, draft.curY)}%`,
-        width: `${Math.abs(draft.curX - draft.startX)}%`,
-        height: `${Math.abs(draft.curY - draft.startY)}%`,
+        x: Math.min(draftRect.startX, draftRect.curX),
+        y: Math.min(draftRect.startY, draftRect.curY),
+        w: Math.abs(draftRect.curX - draftRect.startX),
+        h: Math.abs(draftRect.curY - draftRect.startY),
       }
     : null;
 
   return (
-    <div className="flex flex-col gap-2.5" dir="rtl">
+    <div className="flex flex-col gap-2" dir="rtl">
+      {/* Compact Mode + Zoom + Undo Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 bg-slate-100/90 border border-slate-200 rounded-lg p-1.5">
+        <div className="flex flex-wrap items-center gap-1">
+          {modeButtons.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              onClick={() => setMode(b.id)}
+              className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                mode === b.id
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {b.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1" dir="ltr">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100))}
+            className="w-6 h-6 rounded bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            title="تصغير"
+          >
+            -
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            className="px-1.5 h-6 rounded bg-white border border-slate-200 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
+            title="إعادة التكبير"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100))}
+            className="w-6 h-6 rounded bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            title="تكبير"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            disabled={history.length === 0}
+            onClick={handleUndo}
+            className="px-2 h-6 rounded bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            title="تراجع عن آخر تعديل"
+          >
+            تراجع
+          </button>
+          {markings.length > 0 && (
+            <button
+              type="button"
+              onClick={() => commitChange([])}
+              className="px-2 h-6 rounded bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-600 hover:bg-rose-100"
+            >
+              مسح الكل
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Preset label pills + custom label input */}
       <div className="flex flex-col gap-1.5">
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1">
           {PRESET_LABELS.map((p) => {
             const isActive = !customLabel.trim() && selectedPreset.label === p.label;
             return (
@@ -131,8 +405,8 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
                 }}
                 className={`px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors ${
                   isActive
-                    ? 'text-white shadow-sm'
-                    : 'bg-white/80 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    ? 'text-white shadow-xs'
+                    : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
                 style={isActive ? { backgroundColor: p.color, borderColor: p.color } : undefined}
               >
@@ -141,130 +415,264 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
             );
           })}
         </div>
-        <div className="flex items-center gap-2">
-          <input
-            type="text"
-            value={customLabel}
-            onChange={(e) => setCustomLabel(e.target.value)}
-            placeholder="أو اكتب تسمية مخصصة قبل السحب على الصورة..."
-            className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+        <input
+          type="text"
+          value={customLabel}
+          onChange={(e) => setCustomLabel(e.target.value)}
+          placeholder="أو اكتب تسمية مخصصة قبل التحديد على الصورة..."
+          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+        />
+      </div>
+
+      {/* Scrollable Zoomable Interactive Image + SVG Stage */}
+      <div
+        className={`w-full overflow-auto rounded-xl border border-slate-200 bg-slate-900/5 ${
+          compact ? 'max-h-64' : 'max-h-[430px]'
+        }`}
+      >
+        <div
+          ref={stageRef}
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerUp}
+          onPointerCancel={() => {
+            setDraftRect(null);
+            setDraftPoly([]);
+            setDragState(null);
+          }}
+          style={{
+            width: `${zoom * 100}%`,
+            touchAction: 'none',
+          }}
+          className={`relative mx-auto select-none ${
+            mode === 'select' ? 'cursor-default' : 'cursor-crosshair'
+          }`}
+        >
+          <img
+            src={imageUrl}
+            alt="Garment annotation canvas"
+            draggable={false}
+            className="w-full h-auto block pointer-events-none"
           />
-          {markings.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onChange([])}
-              className="text-[11px] text-rose-600 hover:text-rose-700 font-medium px-2 py-1 rounded border border-rose-200 bg-rose-50"
-            >
-              مسح الكل ({markings.length})
-            </button>
-          )}
+
+          {/* SVG Overlay for Polygons, Points, and Draft Shapes */}
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="absolute inset-0 w-full h-full pointer-events-none"
+          >
+            {markings.map((mk) => {
+              const shape = getShape(mk);
+              const isSel = mk.id === selectedId;
+              if (shape === 'polygon' && mk.points) {
+                const ptsStr = mk.points.map((p) => `${p.xPct},${p.yPct}`).join(' ');
+                return (
+                  <polygon
+                    key={mk.id}
+                    points={ptsStr}
+                    fill={`${mk.color}26`}
+                    stroke={mk.color}
+                    strokeWidth={isSel ? 0.9 : 0.6}
+                    vectorEffect="non-scaling-stroke"
+                    className={mode === 'select' ? 'pointer-events-auto cursor-move' : 'pointer-events-none'}
+                    onPointerDown={(e) => startMoveOrResize(e, mk, 'move')}
+                  />
+                );
+              }
+              return null;
+            })}
+
+            {/* Draft freehand polygon */}
+            {draftPoly.length > 1 && (
+              <polyline
+                points={draftPoly.map((p) => `${p.xPct},${p.yPct}`).join(' ')}
+                fill={`${activeColor}22`}
+                stroke={activeColor}
+                strokeWidth={0.7}
+                strokeDasharray="1.5 1"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+
+            {/* Draft rectangle */}
+            {draftBox && (
+              <rect
+                x={draftBox.x}
+                y={draftBox.y}
+                width={draftBox.w}
+                height={draftBox.h}
+                fill={`${activeColor}26`}
+                stroke={activeColor}
+                strokeWidth={0.7}
+                strokeDasharray="1.5 1"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+          </svg>
+
+          {/* HTML Layer for Rects, Points, Labels, and Resize Handles */}
+          {markings.map((mk) => {
+            const shape = getShape(mk);
+            const isSel = mk.id === selectedId;
+
+            if (shape === 'point') {
+              return (
+                <div
+                  key={mk.id}
+                  onPointerDown={(e) => startMoveOrResize(e, mk, 'move')}
+                  style={{
+                    left: `${mk.xPct}%`,
+                    top: `${mk.yPct}%`,
+                  }}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 ${
+                    mode === 'select' ? 'pointer-events-auto cursor-move' : 'pointer-events-none'
+                  }`}
+                >
+                  <div
+                    style={{ backgroundColor: mk.color }}
+                    className={`w-3.5 h-3.5 rounded-full border-2 border-white shadow ${
+                      isSel ? 'ring-2 ring-slate-900 scale-110' : ''
+                    }`}
+                  />
+                  <span
+                    style={{ backgroundColor: mk.color }}
+                    className="absolute -top-5 right-1/2 translate-x-1/2 px-1.5 py-0.5 rounded text-[10px] font-bold text-white whitespace-nowrap shadow"
+                  >
+                    {mk.label}
+                  </span>
+                </div>
+              );
+            }
+
+            if (shape === 'polygon') {
+              return (
+                <div
+                  key={`${mk.id}_lbl`}
+                  onPointerDown={(e) => startMoveOrResize(e, mk, 'move')}
+                  style={{
+                    left: `${mk.xPct}%`,
+                    top: `${mk.yPct}%`,
+                  }}
+                  className={`absolute ${
+                    mode === 'select' ? 'pointer-events-auto cursor-move' : 'pointer-events-none'
+                  }`}
+                >
+                  <span
+                    style={{ backgroundColor: mk.color }}
+                    className={`inline-block -translate-y-full px-1.5 py-0.5 rounded text-[10px] font-bold text-white whitespace-nowrap shadow ${
+                      isSel ? 'ring-2 ring-slate-900' : ''
+                    }`}
+                  >
+                    {mk.label}
+                  </span>
+                </div>
+              );
+            }
+
+            // Default: rect
+            return (
+              <div
+                key={mk.id}
+                onPointerDown={(e) => startMoveOrResize(e, mk, 'move')}
+                style={{
+                  left: `${mk.xPct}%`,
+                  top: `${mk.yPct}%`,
+                  width: `${mk.wPct}%`,
+                  height: `${mk.hPct}%`,
+                  borderColor: mk.color,
+                  backgroundColor: `${mk.color}20`,
+                }}
+                className={`absolute border-2 rounded-sm ${
+                  isSel ? 'ring-2 ring-slate-900/70' : ''
+                } ${mode === 'select' ? 'pointer-events-auto cursor-move' : 'pointer-events-none'}`}
+              >
+                <span
+                  style={{ backgroundColor: mk.color }}
+                  className="absolute -top-5 right-0 px-1.5 py-0.5 rounded text-[10px] font-bold text-white whitespace-nowrap shadow"
+                >
+                  {mk.label}
+                </span>
+                {mode === 'select' && (
+                  <div
+                    onPointerDown={(e) => startMoveOrResize(e, mk, 'resize')}
+                    style={{ backgroundColor: mk.color }}
+                    className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm border-2 border-white shadow cursor-nwse-resize"
+                    title="اسحب لتغيير الحجم"
+                  />
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
-      {/* Interactive image canvas */}
-      <div
-        ref={containerRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={() => setDraft(null)}
-        style={{ touchAction: 'none' }}
-        className={`relative w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-900/5 select-none cursor-crosshair ${
-          compact ? 'max-h-64' : 'max-h-[420px]'
-        } flex items-center justify-center`}
-      >
-        <img
-          src={imageUrl}
-          alt="Garment annotation canvas"
-          draggable={false}
-          className={`w-full h-auto object-contain pointer-events-none ${compact ? 'max-h-64' : 'max-h-[420px]'}`}
-        />
-
-        {/* Existing markings */}
-        {markings.map((mk) => (
-          <div
-            key={mk.id}
-            style={{
-              left: `${mk.xPct}%`,
-              top: `${mk.yPct}%`,
-              width: `${mk.wPct}%`,
-              height: `${mk.hPct}%`,
-              borderColor: mk.color,
-              backgroundColor: `${mk.color}22`,
-            }}
-            className="absolute border-2 rounded-sm pointer-events-none"
-          >
-            <span
-              style={{ backgroundColor: mk.color }}
-              className="absolute -top-5 right-0 px-1.5 py-0.5 rounded text-[10px] font-bold text-white whitespace-nowrap shadow"
-            >
-              {mk.label}
-            </span>
-          </div>
-        ))}
-
-        {/* Active drag rectangle */}
-        {draftBox && (
-          <div
-            style={{
-              ...draftBox,
-              borderColor: activeColor,
-              backgroundColor: `${activeColor}28`,
-            }}
-            className="absolute border-2 border-dashed rounded-sm pointer-events-none"
-          />
-        )}
-      </div>
-
-      {/* Markings list with inline edit & delete */}
+      {/* Markings list below the photo: select, rename, delete */}
       {markings.length > 0 && (
         <div className="flex flex-col gap-1 max-h-36 overflow-y-auto pr-0.5">
-          {markings.map((mk) => (
-            <div
-              key={mk.id}
-              className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs"
-            >
-              <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: mk.color }}
-                />
-                {editingId === mk.id ? (
-                  <input
-                    type="text"
-                    value={mk.label}
-                    autoFocus
-                    onChange={(e) => handleLabelChange(mk.id, e.target.value)}
-                    onBlur={() => setEditingId(null)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === 'Escape') setEditingId(null);
-                    }}
-                    className="flex-1 rounded border border-indigo-300 px-1.5 py-0.5 text-xs focus:outline-none"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setEditingId(mk.id)}
-                    className="truncate text-right font-medium text-slate-800 hover:text-indigo-600"
-                    title="اضغط للتعديل"
-                  >
-                    {mk.label}
-                  </button>
-                )}
-                <span className="text-[10px] text-slate-400 shrink-0" dir="ltr">
-                  {Math.round(mk.xPct)}%,{Math.round(mk.yPct)}% ({Math.round(mk.wPct)}×{Math.round(mk.hPct)}%)
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleDelete(mk.id)}
-                className="text-rose-500 hover:text-rose-700 text-xs font-bold px-1"
-                title="حذف العلامة"
+          {markings.map((mk) => {
+            const shape = getShape(mk);
+            const isSel = mk.id === selectedId;
+            const shapeTag = shape === 'polygon' ? 'حر' : shape === 'point' ? 'نقطة' : 'مربع';
+            return (
+              <div
+                key={mk.id}
+                onClick={() => setSelectedId(mk.id)}
+                className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-xs cursor-pointer transition-colors ${
+                  isSel
+                    ? 'border-indigo-400 bg-indigo-50/70'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
               >
-                ×
-              </button>
-            </div>
-          ))}
+                <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: mk.color }}
+                  />
+                  <span className="px-1 py-0.2 rounded bg-slate-100 text-[10px] text-slate-500 shrink-0">
+                    {shapeTag}
+                  </span>
+                  {editingId === mk.id ? (
+                    <input
+                      type="text"
+                      value={mk.label}
+                      autoFocus
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => handleLabelChange(mk.id, e.target.value)}
+                      onBlur={() => setEditingId(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === 'Escape') setEditingId(null);
+                      }}
+                      className="flex-1 rounded border border-indigo-300 px-1.5 py-0.5 text-xs focus:outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedId(mk.id);
+                        setEditingId(mk.id);
+                      }}
+                      className="truncate text-right font-medium text-slate-800 hover:text-indigo-600"
+                      title="اضغط لإعادة التسمية"
+                    >
+                      {mk.label}
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDelete(mk.id);
+                  }}
+                  className="text-rose-500 hover:text-rose-700 text-xs font-bold px-1.5"
+                  title="حذف العلامة"
+                >
+                  ✕
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
