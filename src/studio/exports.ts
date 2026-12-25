@@ -573,6 +573,12 @@ export function createExportManager(
             for (const ann of (p.annotations || [])) {
               ops.push(`BT /F1 ${isBeamer ? 13 : 9} Tf ${textFill} ${tx(p.x + ann.p[0])} ${ty(p.y + ann.p[1])} Td (${pdfEscape(ann.text)}) Tj ET`);
             }
+            for (const mm of (p.motifMarks || [])) {
+              const mx = p.x + (Number(mm.x) || 2), my = p.y + (Number(mm.y) || 2);
+              const mw = Math.max(2, Number(mm.w) || 8), mh = Math.max(2, Number(mm.h) || 8);
+              ops.push(`q 0.58 0.20 0.92 RG ${isBeamer ? 1.4 : 0.75} w [4 3] 0 d ${tx(mx)} ${ty(my + mh)} ${(mw * CM).toFixed(2)} ${(mh * CM).toFixed(2)} re S Q`);
+              ops.push(`BT /F1 ${isBeamer ? 11 : 8} Tf 0.58 0.20 0.92 rg ${tx(mx + 0.4)} ${ty(my + mh * 0.5)} Td (${pdfEscape('MOTIF: ' + (mm.label || ''))}) Tj ET`);
+            }
             const lx = p.x + p.w * 0.28, ly = p.y + Math.min(p.h * 0.42, Math.max(5.5, p.h * 0.36));
             ops.push(`BT /F1 ${isBeamer ? 18 : 11} Tf ${textFill} ${tx(lx)} ${ty(ly)} Td (${pdfEscape(p.pdfName)}) Tj ET`);
             ops.push(`BT /F1 ${isBeamer ? 13 : 8.5} Tf ${subFill} ${tx(lx)} ${ty(ly + (isBeamer ? 2.5 : 1.8))} Td (${pdfEscape(p.pdfCutLabel)}) Tj ET`);
@@ -793,10 +799,15 @@ export function createExportManager(
         if (p.grainline && p.grainline.length === 2) {
           addLine(p.x + p.grainline[0][0], p.y + p.grainline[0][1], p.x + p.grainline[1][0], p.y + p.grainline[1][1], sh, '7');
         }
-        // AAMA Layer 8: Internal lines (Darts & Fold)
+        // AAMA Layer 8: Internal lines (Darts, Fold & Motif Placement Guides)
         for (const d of (p.darts || [])) addPoly(d, p.x, p.y, sh, '8', false);
         if (p.foldEdge && p.foldEdge.length === 2) {
           addLine(p.x + p.foldEdge[0][0], p.y + p.foldEdge[0][1], p.x + p.foldEdge[1][0], p.y + p.foldEdge[1][1], sh, '8');
+        }
+        for (const mm of (p.motifMarks || [])) {
+          const mx = Number(mm.x) || 2, my = Number(mm.y) || 2, mw = Math.max(2, Number(mm.w) || 8), mh = Math.max(2, Number(mm.h) || 8);
+          addPoly([[mx, my], [mx + mw, my], [mx + mw, my + mh], [mx, my + mh]], p.x, p.y, sh, '8', true);
+          addText(p.x + mx + mw * 0.5, p.y + my + mh * 0.5, sh, `MOTIF: ${mm.label || ''}`, '15', 5);
         }
         // AAMA Layer 15: Piece Name & Size
         addText(p.x + (p.w || 10) * 0.5, p.y + (p.h || 10) * 0.5, sh, `${p.pdfName || p.name} [${entry.size}]`, '15', 7);

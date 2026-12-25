@@ -28,7 +28,7 @@ import {
   renderNesting,
 } from './studio/renderers';
 import { createExportManager, isFramedEnv, pdfEscape } from './studio/exports';
-import { buildBridalCorsetGownPieces, buildExtraAccessoryPiecesFromPlan, buildTailoredPiecesFromPlan, ExtractedPatternPlan } from './studio/photoPattern';
+import { buildBridalCorsetGownPieces, buildExtraAccessoryPiecesFromPlan, buildMotifMarksForPiece, buildTailoredPiecesFromPlan, ExtractedPatternPlan } from './studio/photoPattern';
 
 const STORAGE_PROFILES_KEY = 'pattern_studio_profiles_v2';
 const STORAGE_PROJECTS_KEY = 'pattern_studio_projects_v2';
@@ -848,6 +848,12 @@ export function initStudio(): () => void {
       }
     }
 
+    const planMotifs = (state as any).photoPlan?.motifs || [];
+    for (const p of placed) {
+      const ovMarks = state.cad.overrides[p.id]?.motifMarks;
+      p.motifMarks = Array.isArray(ovMarks) ? ovMarks : buildMotifMarksForPiece(p, planMotifs);
+    }
+
     const totalH = Math.max(maxH, cy + rowH + margin), totalW = Math.max(maxW, 85);
     const tileW = 19.0, tileH = 27.7;
     const cols = Math.max(1, Math.ceil(totalW / tileW));
@@ -1604,6 +1610,67 @@ export function initStudio(): () => void {
         if (tool !== 'pan' && tool !== 'move' && tool !== 'node') return;
         e.stopPropagation();
         selectPiece(el.getAttribute('data-piece-id'));
+      });
+    });
+
+    svg.querySelectorAll<SVGGElement>('.motif-mark').forEach((el) => {
+      const pid = el.getAttribute('data-piece-id') || '';
+      const mid = el.getAttribute('data-motif-id') || '';
+      el.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        const piece = currentLayout?.pieces.find((p: any) => p.id === pid);
+        if (!piece) return;
+        const marks: any[] = Array.isArray(piece.motifMarks) ? piece.motifMarks.map((m: any) => ({ ...m })) : [];
+        const idx = marks.findIndex((m) => m.id === mid);
+        if (idx < 0) return;
+        if (e.shiftKey) {
+          pushUndoSnapshot();
+          marks.splice(idx, 1);
+          state.cad.overrides[pid] = { ...(state.cad.overrides[pid] || {}), motifMarks: marks };
+          recomputeAndRenderViews();
+          showToast('تم حذف علامة الزخرفة');
+          return;
+        }
+        const startX = e.clientX, startY = e.clientY;
+        const origX = marks[idx].x, origY = marks[idx].y;
+        let moved = false;
+        const onMove = (me: PointerEvent) => {
+          const dx = (me.clientX - startX) / (state.view.scale * 3.8);
+          const dy = (me.clientY - startY) / (state.view.scale * 3.8);
+          if (Math.hypot(dx, dy) < 0.2) return;
+          if (!moved) { pushUndoSnapshot(); moved = true; }
+          const margin = 1.5;
+          marks[idx].x = Math.max(margin, Math.min((piece.w || 20) - margin - marks[idx].w, origX + dx));
+          marks[idx].y = Math.max(margin, Math.min((piece.h || 30) - margin - marks[idx].h, origY + dy));
+          state.cad.overrides[pid] = { ...(state.cad.overrides[pid] || {}), motifMarks: marks };
+          recomputeAndRenderViews();
+        };
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+      el.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        const piece = currentLayout?.pieces.find((p: any) => p.id === pid);
+        if (!piece) return;
+        const marks: any[] = Array.isArray(piece.motifMarks) ? piece.motifMarks.map((m: any) => ({ ...m })) : [];
+        const idx = marks.findIndex((m) => m.id === mid);
+        if (idx < 0) return;
+        pushUndoSnapshot();
+        const maxW = Math.max(3, (piece.w || 20) - 3);
+        const maxH = Math.max(3, (piece.h || 30) - 3);
+        const nextW = marks[idx].w * 1.15 > maxW ? Math.max(4, marks[idx].w * 0.7) : marks[idx].w * 1.15;
+        const nextH = marks[idx].h * 1.15 > maxH ? Math.max(4, marks[idx].h * 0.7) : marks[idx].h * 1.15;
+        marks[idx].w = Math.round(nextW * 10) / 10;
+        marks[idx].h = Math.round(nextH * 10) / 10;
+        marks[idx].x = Math.max(1.5, Math.min((piece.w || 20) - 1.5 - marks[idx].w, marks[idx].x));
+        marks[idx].y = Math.max(1.5, Math.min((piece.h || 30) - 1.5 - marks[idx].h, marks[idx].y));
+        state.cad.overrides[pid] = { ...(state.cad.overrides[pid] || {}), motifMarks: marks };
+        recomputeAndRenderViews();
+        showToast(`تم تعديل مقاس الزخرفة (${marks[idx].w.toFixed(0)}×${marks[idx].h.toFixed(0)} سم)`);
       });
     });
 

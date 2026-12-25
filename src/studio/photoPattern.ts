@@ -1472,10 +1472,97 @@ export function buildExtraAccessoryPiecesFromPlan(
     }
   }
 
+  // Generate separate fabric template pieces ONLY for real sewn 3D fabric motifs (never for print or allover_pattern)
+  const motifsList: any[] = Array.isArray((plan as any).motifs) ? (plan as any).motifs : [];
+  for (const mt of motifsList) {
+    if (!mt || mt.enabled === false || mt.layoutType === 'allover_pattern' || !mt.needsTemplate) continue;
+    const mw = Math.max(4, Math.min(38, Number(mt.widthCm) || 12));
+    const mh = Math.max(4, Math.min(38, Number(mt.heightCm) || 12));
+    const qty = mt.layoutType === 'mirrored_pair' ? 2 : 1;
+    const isRound = mt.kind === 'flower_3d' || mt.kind === 'applique';
+    const pts: [number, number][] = isRound
+      ? Array.from({ length: 12 }, (_, k) => {
+          const a = (k / 12) * Math.PI * 2;
+          return [mw / 2 + Math.cos(a) * (mw / 2), mh / 2 + Math.sin(a) * (mh / 2)] as [number, number];
+        })
+      : [[0, 0], [mw, 0], [mw, mh], [0, mh]];
+    pieces.push(normalizeDraftPiece({
+      id: nextId(`motif_tpl_${mt.id || 'x'}`),
+      name: ar ? `شابلون: ${mt.nameAr}` : `Schablone: ${mt.nameAr}`,
+      pdfName: `Template: ${mt.kind}`,
+      cutLabel: `${qty}×`,
+      pdfCutLabel: `${qty}x`,
+      cutQty: qty,
+      onFold: false,
+      note: ar ? `شابلون قص قماش منفصل (${mw.toFixed(0)}×${mh.toFixed(0)} سم) — يُثبّت على العلامة المرسومة.` : `Zuschnitt-Schablone (${mw.toFixed(0)}×${mh.toFixed(0)} cm).`,
+      sewPts: pts,
+    }));
+  }
+
   if (pieces.length === 0) return [];
   const laid = layoutPiecesOnSheet(pieces);
   const offsetY = typeof startY === 'number' && Number.isFinite(startY) ? Math.max(0, startY - 18) : 125;
   return laid.map((p: any) => ({ ...p, y: (p.y || 0) + offsetY }));
+}
+
+export interface MotifMark {
+  id: string;
+  label: string;
+  layoutType: 'single' | 'mirrored_pair' | 'border_edge';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function buildMotifMarksForPiece(piece: any, motifs: any[]): MotifMark[] {
+  if (!piece || !Array.isArray(motifs) || motifs.length === 0) return [];
+  const pw = Number(piece.w) || 20;
+  const ph = Number(piece.h) || 30;
+  const pname = `${piece.id || ''} ${piece.name || ''} ${piece.pdfName || ''}`.toLowerCase();
+  const matchesTarget = (target: string) => {
+    if (target === 'front') return pname.includes('front') || pname.includes('أمام') || pname.includes('كورسيه قطعة 1');
+    if (target === 'back') return pname.includes('back') || pname.includes('خلف');
+    if (target === 'sleeve') return pname.includes('sleeve') || pname.includes('كم');
+    if (target === 'skirt') return pname.includes('skirt') || pname.includes('تنورة');
+    if (target === 'collar') return pname.includes('collar') || pname.includes('ياقة');
+    return false;
+  };
+  const margin = 1.5;
+  const marks: MotifMark[] = [];
+  for (const mt of motifs) {
+    if (!mt || mt.enabled === false || mt.layoutType === 'allover_pattern') continue;
+    if (!matchesTarget(mt.targetPiece || 'front')) continue;
+    const maxW = Math.max(2.5, pw - margin * 2);
+    const maxH = Math.max(2.5, ph - margin * 2);
+    if (mt.layoutType === 'border_edge') {
+      const bh = Math.min(maxH, Math.max(2, Number(mt.heightCm) || 4));
+      marks.push({
+        id: `${mt.id}_${piece.id}`,
+        label: `${mt.nameAr} (${bh.toFixed(0)} سم)`,
+        layoutType: 'border_edge',
+        x: margin,
+        y: Math.max(margin, ph - margin - bh),
+        w: maxW,
+        h: bh,
+      });
+    } else {
+      const mw = Math.min(maxW, Math.max(3, Number(mt.widthCm) || 10));
+      const mh = Math.min(maxH, Math.max(3, Number(mt.heightCm) || 10));
+      const y = Math.max(margin, Math.min(ph - margin - mh, Number(mt.offsetTopCm) || ph * 0.25));
+      const x = Math.max(margin, Math.min(pw - margin - mw, (pw - mw) * 0.5 + (Number(mt.offsetCenterCm) || 0) * 0.5));
+      marks.push({
+        id: `${mt.id}_${piece.id}`,
+        label: `${mt.nameAr} (${mw.toFixed(0)}×${mh.toFixed(0)} سم)${mt.layoutType === 'mirrored_pair' ? ' ×2' : ''}`,
+        layoutType: mt.layoutType === 'mirrored_pair' ? 'mirrored_pair' : 'single',
+        x,
+        y,
+        w: mw,
+        h: mh,
+      });
+    }
+  }
+  return marks;
 }
 
 export function buildBridalCorsetGownPieces(

@@ -158,6 +158,25 @@ const PATTERN_RESPONSE_SCHEMA = {
         required: ['role', 'style', 'fabricType', 'hasTrain'],
       },
     },
+    motifs: {
+      type: 'array',
+      description: 'Detected prints, 3D flowers, embroidery, lace borders, patches, or allover fabric patterns.',
+      items: {
+        type: 'object',
+        properties: {
+          nameAr: { type: 'string' },
+          kind: { type: 'string', enum: ['print', 'applique', 'embroidery', 'flower_3d', 'lace_trim', 'patch', 'beading'] },
+          layoutType: { type: 'string', enum: ['single', 'mirrored_pair', 'border_edge', 'allover_pattern'] },
+          targetPiece: { type: 'string', enum: ['front', 'back', 'sleeve', 'skirt', 'collar'] },
+          offsetTopCm: { type: 'number' },
+          offsetCenterCm: { type: 'number' },
+          widthCm: { type: 'number' },
+          heightCm: { type: 'number' },
+          needsTemplate: { type: 'boolean' },
+        },
+        required: ['nameAr', 'kind', 'layoutType', 'targetPiece', 'offsetTopCm', 'offsetCenterCm', 'widthCm', 'heightCm', 'needsTemplate'],
+      },
+    },
     detectedDetails: {
       type: 'array',
       items: { type: 'string' },
@@ -454,7 +473,7 @@ async function createApp() {
         `Step 2 (Bodice & Neckline): Identify bodiceStyle, neckline, necklineDepthCm, backNeckDepthCm, collarType, lapelWidthCm, hasPrincessSeam, hasBackYoke, hasUpperYoke, hasCorsetLacing, hasCape, hasBib. For wedding/bridal/evening corset gowns, set isCorsetGown=true, corsetPanels (6, 8, or 10), hasBoningChannels (true/false), and backClosureType (lacing/invisible_zipper/button_loops).\n` +
         `Step 3 (Sleeves & Cuffs): Identify sleeveType, sleeveStyleDetail, hasCuff, hasFlaredCuff.\n` +
         `Step 4 (Lower Body & Length): Identify skirtStyle, skirtTiers, waistPosition, gatherRatio, slitLengthCm, backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand. For bridal/layered evening gowns, populate skirtLayers (lining, tulle, main, lace_overlay — each with style, fabricType in Arabic, and hasTrain).\n` +
-        `Step 5 (Closures, Pockets & Trims): Identify closure, buttonCount, isDoubleBreasted, hasChestPocket, hasHipPocket, hasPocketFlap, hasKangarooPocket, hasWeltPocket, hasBelt, hasBeltLoops, hasBowTie, hasRuffleCollar, hasOversizedBow.\n` +
+        `Step 5 (Closures, Pockets, Trims & Motifs): Identify closure, buttonCount, isDoubleBreasted, hasChestPocket, hasHipPocket, hasPocketFlap, hasKangarooPocket, hasWeltPocket, hasBelt, hasBeltLoops, hasBowTie, hasRuffleCollar, hasOversizedBow. Also populate "motifs" for any visible print/logo, 3D flower, embroidery, patch, lace border, or allover fabric pattern — clearly distinguish layoutType ("single", "mirrored_pair", "border_edge", or "allover_pattern"), give offsetTopCm & offsetCenterCm and widthCm/heightCm scaled to the user's bust=${measurements.bust} cm, and set needsTemplate=true ONLY for sewn fabric 3D parts (flower_3d, patch, applique, lace_trim — NEVER for print or allover_pattern).\n` +
         `Step 6 (Targeted CAD Shapes & Bespoke Curves): Pick up to 10 exact matching IDs for "shapeIds" from the curated list below (${targetedShapeIds.length} relevant shapes), plus up to 12 curved "customPieces" for any unique detail not covered.\n\n` +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
         (userNotes ? `Additional user tailoring note (HIGH PRIORITY): ${userNotes}\n` : '') +
@@ -568,6 +587,30 @@ async function createApp() {
                 fabricType: typeof l.fabricType === 'string' && l.fabricType.trim() ? l.fabricType.trim().slice(0, 40) : 'ساتان / قماش رئيسي',
                 hasTrain: Boolean(l.hasTrain),
               }))
+          : [],
+        motifs: Array.isArray(parsed?.motifs)
+          ? parsed.motifs
+              .filter((mt: any) => mt && typeof mt === 'object')
+              .slice(0, 8)
+              .map((mt: any, idx: number) => {
+                const kind = ['print', 'applique', 'embroidery', 'flower_3d', 'lace_trim', 'patch', 'beading'].includes(mt.kind) ? mt.kind : 'print';
+                const layoutType = ['single', 'mirrored_pair', 'border_edge', 'allover_pattern'].includes(mt.layoutType) ? mt.layoutType : 'single';
+                const targetPiece = ['front', 'back', 'sleeve', 'skirt', 'collar'].includes(mt.targetPiece) ? mt.targetPiece : 'front';
+                const sizeScale = Math.max(0.75, Math.min(1.3, (measurements.bust || 94) / 94));
+                return {
+                  id: `motif_${idx + 1}`,
+                  enabled: true,
+                  nameAr: typeof mt.nameAr === 'string' && mt.nameAr.trim() ? mt.nameAr.trim().slice(0, 50) : 'تطريز / طباعة',
+                  kind,
+                  layoutType,
+                  targetPiece,
+                  offsetTopCm: Math.round(clampNum(mt.offsetTopCm, 2, 120, 14) * 10) / 10,
+                  offsetCenterCm: Math.round(clampNum(mt.offsetCenterCm, 0, 35, 0) * 10) / 10,
+                  widthCm: Math.round(clampNum(mt.widthCm, 2, 45, 12) * sizeScale * 10) / 10,
+                  heightCm: Math.round(clampNum(mt.heightCm, 2, 55, 12) * sizeScale * 10) / 10,
+                  needsTemplate: layoutType !== 'allover_pattern' && Boolean(mt.needsTemplate) && ['flower_3d', 'applique', 'patch', 'lace_trim'].includes(kind),
+                };
+              })
           : [],
         shapeIds: validShapeIds,
         warnings,

@@ -187,6 +187,18 @@ export function buildSvgContent(
         parts.push(`<circle cx="${ax.toFixed(2)}" cy="${ay.toFixed(2)}" r="0.25" fill="${c.accent}"/>`);
         parts.push(`<text x="${(ax + 0.6).toFixed(2)}" y="${(ay + 0.4).toFixed(2)}" fill="${forExport ? c.fg : c.accent}" font-size="1.25" font-weight="600">${escHtml(ann.text)}</text>`);
       }
+      for (const mm of (p.motifMarks || [])) {
+        const mx = Number(mm.x) || 2, my = Number(mm.y) || 2, mw = Math.max(2, Number(mm.w) || 8), mh = Math.max(2, Number(mm.h) || 8);
+        const cx = mx + mw / 2, cy = my + mh / 2;
+        parts.push(
+          `<g class="motif-mark" data-piece-id="${escHtml(p.id)}" data-motif-id="${escHtml(mm.id)}" style="cursor:move">` +
+          `<rect x="${mx.toFixed(2)}" y="${my.toFixed(2)}" width="${mw.toFixed(2)}" height="${mh.toFixed(2)}" rx="0.6" fill="#a855f7" fill-opacity="0.08" stroke="#9333ea" stroke-width="0.24" stroke-dasharray="0.9 0.6"/>` +
+          `<line x1="${(cx - 0.9).toFixed(2)}" y1="${cy.toFixed(2)}" x2="${(cx + 0.9).toFixed(2)}" y2="${cy.toFixed(2)}" stroke="#9333ea" stroke-width="0.2"/>` +
+          `<line x1="${cx.toFixed(2)}" y1="${(cy - 0.9).toFixed(2)}" x2="${cx.toFixed(2)}" y2="${(cy + 0.9).toFixed(2)}" stroke="#9333ea" stroke-width="0.2"/>` +
+          `<text x="${cx.toFixed(2)}" y="${(my - 0.5).toFixed(2)}" text-anchor="middle" fill="#7e22ce" font-size="1.15" font-weight="600">${escHtml(mm.label || '')}</text>` +
+          `</g>`,
+        );
+      }
       if (state.showDims) {
         for (const dm of (p.dims || [])) {
           const mx = (dm.a[0] + dm.b[0]) / 2, my = (dm.a[1] + dm.b[1]) / 2;
@@ -578,6 +590,16 @@ export function renderGuideAndBom(state: any, currentNesting: any, currentLayout
         });
       });
     }
+    const enabledMotifs: any[] = Array.isArray(pp.motifs) ? pp.motifs.filter((mt: any) => mt && mt.enabled !== false) : [];
+    for (const mt of enabledMotifs) {
+      const dimTxt = mt.layoutType === 'allover_pattern'
+        ? (ar ? 'نقشة قماش كاملة (انتبه لمطابقة النقشة عند القص)' : 'Durchgehendes Muster (Musterlauf beachten)')
+        : `${Math.round(mt.widthCm || 10)}×${Math.round(mt.heightCm || 10)} cm${mt.layoutType === 'mirrored_pair' ? ' (×2)' : ''}`;
+      bom.push({
+        label: ar ? `زخرفة / موضع: ${mt.nameAr}` : `Motiv: ${mt.nameAr}`,
+        val: dimTxt,
+      });
+    }
   }
 
   const bomList = document.getElementById('bomList');
@@ -653,6 +675,22 @@ export function renderGuideAndBom(state: any, currentNesting: any, currentLayout
       'ثبّت طبقات التنورة معاً عند الخصر وخِطها بالطرف السفلي للكورسيه، ثم ركّب بطانة الكورسيه واللسان الخلفي مع الرباط أو السحاب المخفي.',
       '3) Korsett & Rock verbinden + Rückenverschluss',
       'Rock-Lagen an der Taille heften, an die Korsett-Unterkante nähen und Futter sowie Schnürung/Untertritt oder nahtverdeckten Reißverschluss einarbeiten.');
+  }
+
+  const activeMotifs: any[] = Array.isArray(pp?.motifs) ? pp.motifs.filter((mt: any) => mt && mt.enabled !== false) : [];
+  if (activeMotifs.some((mt) => mt.layoutType === 'allover_pattern')) {
+    addStep('motif_allover_cut',
+      'مطابقة نقشة القماش أثناء القص',
+      'القماش يحتوي على نقشة كاملة (ورود/مربعات) — رتّب قطع الباترون في اتجاه واحد وطابق النقشة عند خطوط الجنب قبل القص.',
+      'Musterlauf beim Zuschnitt beachten',
+      'Der Stoff hat ein durchgehendes Muster — alle Schnittteile in gleicher Richtung auflegen und an den Seitennähten mustergenau ausrichten.');
+  }
+  if (activeMotifs.some((mt) => mt.layoutType !== 'allover_pattern')) {
+    addStep('motif_placement_sew',
+      'تثبيت التطريز / الطباعة / الزخارف قبل إغلاق الجوانب',
+      'انقل علامات الموضع البنفسجية المتقطعة إلى القماش وثبّت الوردة أو التطريز أو الطباعة والقطعة مسطحة قبل إغلاق درزات الجنب.',
+      'Motive vor dem Schließen der Seitennähte anbringen',
+      'Die gestrichelten Positions-Markierungen auf den Stoff übertragen und Druck, Stickerei oder Applikation am flachen Teil anbringen, bevor die Seitennähte geschlossen werden.');
   }
 
   if (state.garment === 'abaya') {

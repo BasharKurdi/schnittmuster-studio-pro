@@ -594,6 +594,41 @@ export function PhotoPatternModal({
                         )}
                       </div>
                     )}
+                    {Array.isArray((plan as any).motifs) && (plan as any).motifs.length > 0 && (
+                      <div className="rounded-lg border border-purple-500/30 bg-purple-500/5 p-2.5 space-y-1.5 mb-2">
+                        <div className="text-[11px] font-semibold text-purple-700 dark:text-purple-300">
+                          الزخارف والطباعة والتطريز المكتشفة (تفعيل / إلغاء):
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(plan as any).motifs.map((mt: any, idx: number) => {
+                            const active = mt.enabled !== false;
+                            const typeTag =
+                              mt.layoutType === 'allover_pattern' ? 'نقشة كاملة' :
+                              mt.layoutType === 'mirrored_pair' ? 'متناظر ×2' :
+                              mt.layoutType === 'border_edge' ? 'حافة' : 'مفرد';
+                            return (
+                              <button
+                                key={mt.id || idx}
+                                type="button"
+                                onClick={() => {
+                                  const next = (plan as any).motifs.map((item: any, i: number) =>
+                                    i === idx ? { ...item, enabled: !(item.enabled !== false) } : item,
+                                  );
+                                  setPlan({ ...(plan as any), motifs: next });
+                                }}
+                                className={`px-2 py-1 rounded-md border text-[11px] cursor-pointer ${
+                                  active
+                                    ? 'bg-purple-600 text-white border-purple-600'
+                                    : 'bg-[var(--card)] border-[var(--border)] text-[var(--muted-foreground)] line-through'
+                                }`}
+                              >
+                                {active ? '✓ ' : '+ '}{mt.nameAr} ({typeTag}{mt.layoutType !== 'allover_pattern' ? ` · ${Math.round(mt.widthCm || 10)}×${Math.round(mt.heightCm || 10)} سم` : ''})
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1.5">
                       {(
                         [
