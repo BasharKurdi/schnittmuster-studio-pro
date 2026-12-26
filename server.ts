@@ -690,6 +690,10 @@ async function createApp() {
 
   // ── Modular CAD Pattern Parts Library (strictly separated from AI training index.json) ──
   let patternPartsCache: { ts: number; items: any[] } | null = null;
+  const isUnknownBridgeAction = (err: any): boolean => {
+    const msg = String(err?.message || err || '');
+    return /unbekannte aktion|unknown action/i.test(msg);
+  };
 
   app.get('/api/pattern-parts/list', async (req, res) => {
     if (!isDriveBridgeConfigured()) {
@@ -716,7 +720,49 @@ async function createApp() {
       res.json({ ok: true, configured: true, items: filtered, total: items.length });
     } catch (err: any) {
       console.warn('[pattern-parts/list]', err?.message || err);
+      if (isUnknownBridgeAction(err)) {
+        res.status(501).json({
+          ok: false,
+          configured: true,
+          code: 'DRIVE_BRIDGE_UPDATE_REQUIRED',
+          items: [],
+          error: 'يجب تحديث سكربت Google Apps Script (Code.gs) لدعم مكتبة الأجزاء (bausteine).',
+        });
+        return;
+      }
       res.status(502).json({ ok: false, configured: true, items: [], error: String(err?.message || 'Drive list_parts failed') });
+    }
+  });
+
+  app.get('/api/pattern-parts/:id', async (req, res) => {
+    if (!isDriveBridgeConfigured()) {
+      res.status(503).json({ ok: false, configured: false, error: 'Google Drive Bridge غير مُعد على الخادم.' });
+      return;
+    }
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!id) {
+        res.status(400).json({ ok: false, error: 'معرف القطعة مفقود.' });
+        return;
+      }
+      const result = await callDriveBridge('get_part', { folderName: 'bausteine', id });
+      const part = result?.part || result?.item || null;
+      if (!part) {
+        res.status(404).json({ ok: false, error: 'لم يتم العثور على قطعة الباترون المطلوبة.' });
+        return;
+      }
+      res.json({ ok: true, part });
+    } catch (err: any) {
+      console.warn('[pattern-parts/get]', err?.message || err);
+      if (isUnknownBridgeAction(err)) {
+        res.status(501).json({
+          ok: false,
+          code: 'DRIVE_BRIDGE_UPDATE_REQUIRED',
+          error: 'يجب تحديث سكربت Google Apps Script (Code.gs) لدعم get_part.',
+        });
+        return;
+      }
+      res.status(502).json({ ok: false, error: String(err?.message || 'Drive get_part failed') });
     }
   });
 
@@ -748,6 +794,14 @@ async function createApp() {
       });
     } catch (err: any) {
       console.error('[pattern-parts/save]', err);
+      if (isUnknownBridgeAction(err)) {
+        res.status(501).json({
+          ok: false,
+          code: 'DRIVE_BRIDGE_UPDATE_REQUIRED',
+          error: 'يجب تحديث سكربت Google Apps Script (Code.gs) لدعم save_part.',
+        });
+        return;
+      }
       res.status(502).json({ ok: false, error: String(err?.message || 'Drive save_part failed') });
     }
   });
@@ -768,6 +822,14 @@ async function createApp() {
       res.json({ ok: true, total: result?.total });
     } catch (err: any) {
       console.error('[pattern-parts/delete]', err);
+      if (isUnknownBridgeAction(err)) {
+        res.status(501).json({
+          ok: false,
+          code: 'DRIVE_BRIDGE_UPDATE_REQUIRED',
+          error: 'يجب تحديث سكربت Google Apps Script (Code.gs) لدعم delete_part.',
+        });
+        return;
+      }
       res.status(502).json({ ok: false, error: String(err?.message || 'Drive delete_part failed') });
     }
   });

@@ -363,21 +363,42 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
     }
   };
 
-  const handleLoadSavedPart = (p: SavedPatternPart) => {
-    setPartId(p.id);
-    setSlot(p.slot);
-    setNameAr(p.nameAr);
-    setColor(p.color || '#0284c7');
-    setVerified(Boolean(p.verified));
-    setNotesAr(p.notesAr || '');
-    setBaseMeasurements(p.baseMeasurements || { ...DEFAULT_BASE_MEASUREMENTS });
-    setParams(p.params);
-    setInitialParams(p.params);
-    setGeometry(p.geometry);
-    setAnchors(p.anchors || {});
+  const handleLoadSavedPart = async (p: SavedPatternPart) => {
+    let fullPart: SavedPatternPart = p;
+    if (driveConnected && p.id) {
+      try {
+        const res = await fetch(`/api/pattern-parts/${encodeURIComponent(p.id)}`);
+        const data = await res.json();
+        if (res.status === 501 && data?.code === 'DRIVE_BRIDGE_UPDATE_REQUIRED') {
+          setStatusMsg({ kind: 'err', text: data.error || 'يجب تحديث سكربت Google Drive لدعم تحميل القطع الكاملة.' });
+        } else if (res.ok && data?.ok && data?.part?.geometry) {
+          fullPart = data.part;
+        }
+      } catch (err) {
+        console.warn('[CadPartPanel] Failed to fetch full part from Drive, using cached item:', err);
+      }
+    }
+    setPartId(fullPart.id);
+    setSlot(fullPart.slot);
+    setNameAr(fullPart.nameAr);
+    setColor(fullPart.color || '#0284c7');
+    setVerified(Boolean(fullPart.verified));
+    setNotesAr(fullPart.notesAr || '');
+    setBaseMeasurements(fullPart.baseMeasurements || { ...DEFAULT_BASE_MEASUREMENTS });
+    if (fullPart.params) {
+      setParams(fullPart.params);
+      setInitialParams(fullPart.params);
+    }
+    if (fullPart.geometry && Array.isArray(fullPart.geometry.points) && fullPart.geometry.points.length >= 3) {
+      setGeometry(fullPart.geometry);
+      setAnchors(fullPart.anchors || {});
+    } else {
+      const gen = generateCadPart(fullPart.slot, entryContext, fullPart.baseMeasurements, fullPart.params);
+      setGeometry(gen.geometry);
+      setAnchors(gen.anchors);
+    }
     setHistory([]);
     setHasManualEdits(false);
-    setStatusMsg(null);
   };
 
   const handleDeleteSavedPart = async (id: string) => {

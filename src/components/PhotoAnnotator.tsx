@@ -735,7 +735,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
                   className="w-full rounded-lg border border-indigo-300 bg-white px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
 
-                <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                <div className="flex flex-wrap gap-1 max-h-44 overflow-y-auto">
                   {PRESET_LABELS.map((p) => (
                     <button
                       key={p.label}
@@ -744,7 +744,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
                         setPopoverLabel(p.label);
                         setPopoverColor(p.color);
                       }}
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${
                         popoverLabel === p.label
                           ? 'text-white'
                           : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -755,7 +755,11 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
                           : undefined
                       }
                     >
-                      {p.label}
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: popoverLabel === p.label ? '#ffffff' : p.color }}
+                      />
+                      <span>{p.label}</span>
                     </button>
                   ))}
                 </div>

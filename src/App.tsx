@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { initStudio } from './studioEngine';
 import { PhotoPatternModal } from './components/PhotoPatternModal';
+import { PatternAssembler } from './components/PatternAssembler';
 import { ExtractedPatternPlan } from './studio/photoPattern';
 import { SIZE_PRESETS } from './studio/i18n';
 
@@ -66,6 +67,7 @@ export default function App() {
   const [cadOptsOpen, setCadOptsOpen] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [assemblerOpen, setAssemblerOpen] = useState(false);
   const [liveMeasurements, setLiveMeasurements] = useState<Record<string, number>>(() => ({ ...SIZE_PRESETS.M }));
   const [liveSize, setLiveSize] = useState<string>('M');
 
@@ -200,10 +202,24 @@ export default function App() {
           <button type="button" data-view="guide" className="stage-tab whitespace-nowrap shrink-0" />
           <button type="button" data-view="measure" className="stage-tab whitespace-nowrap shrink-0" />
           <button type="button" data-view="business" className="stage-tab whitespace-nowrap shrink-0" />
+          <button
+            type="button"
+            onClick={() => setAssemblerOpen(true)}
+            className="stage-tab whitespace-nowrap shrink-0 text-emerald-700 dark:text-emerald-300 font-semibold cursor-pointer"
+          >
+            {lang === 'de' ? 'Baukasten' : 'مُجمّع الباترون'}
+          </button>
         </nav>
 
         {/* Zone 3: 1 Primary CTA (Export) + 1 Quiet Studio Menu */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setAssemblerOpen(true)}
+            className="lg:hidden h-9 px-2.5 rounded-lg text-xs font-semibold border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {lang === 'de' ? 'Baukasten' : 'مُجمّع الباترون'}
+          </button>
           {/* Export & Beamer Popover Trigger */}
           <div className="relative" ref={exportWrapRef}>
             <button
@@ -1955,6 +1971,12 @@ export default function App() {
           window.dispatchEvent(new CustomEvent('studio:apply-extracted-pattern', { detail: plan }));
         }}
       />
+      {/* Modular Pattern Assembler ("مُجمّع الباترون") */}
+      {assemblerOpen && (
+        <div className="fixed inset-0 z-40 flex flex-col bg-[var(--background)]">
+          <PatternAssembler onBackToStudio={() => setAssemblerOpen(false)} />
+        </div>
+      )}
     </>
   );
 }

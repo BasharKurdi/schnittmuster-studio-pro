@@ -1,0 +1,743 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DEFAULT_BASE_MEASUREMENTS,
+  getSlotLabelAr,
+  type BaseMeasurements,
+  type PatternSlot,
+  type SavedPatternPart,
+} from '../types/patternPart';
+import { computeSeamAllowanceSvgPath } from '../utils/cadPartGenerator';
+import {
+  EXTRA_SLOTS,
+  PRIMARY_SLOTS,
+  autoFitDependentParts,
+  autoLayoutParts,
+  buildAssemblySheetSvg,
+  checkAssemblyConnections,
+  getRotatedDims,
+  scalePartToMeasurements,
+  type PlacedAssemblyPart,
+} from '../utils/patternAssembly';
+
+const LOCAL_PARTS_KEY = 'alkurdi_pattern_parts_v1';
+
+function readLocalPartsFallback(): SavedPatternPart[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_PARTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    console.warn('[PatternAssembler] Failed to read local parts fallback:', err);
+    return [];
+  }
+}
+
+export interface PatternAssemblerProps {
+  onBackToStudio: () => void;
+}
+
+export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStudio }) => {
+  const [libraryParts, setLibraryParts] = useState<SavedPatternPart[]>([]);
+  const [loadingList, setLoadingList] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [verifiedOnly, setVerifiedOnly] = useState<boolean>(true);
+  const [targetMeas, setTargetMeas] = useState<BaseMeasurements>({ ...DEFAULT_BASE_MEASUREMENTS });
+  const [showTargetMeas, setShowTargetMeas] = useState<boolean>(false);
+
+  const [placedParts, setPlacedParts] = useState<PlacedAssemblyPart[]>([]);
+  const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
+  const [seamAllowanceCm, setSeamAllowanceCm] = useState<number>(1.5);
+  const [zoom, setZoom] = useState<number>(1);
+  const [autoFitUndoStack, setAutoFitUndoStack] = useState<PlacedAssemblyPart[] | null>(null);
+  const [autoFitLogs, setAutoFitLogs] = useState<string[]>([]);
+
+  // Session cache for full part JSON fetched via GET /api/pattern-parts/:id
+  const fullPartCacheRef = useRef<Map<string, SavedPatternPart>>(new Map());
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragRef = useRef<{ instanceId: string; startClientX: number; startClientY: number; origX: number; origY: number } | null>(null);
+
+  const fetchPartsList = useCallback(async () => {
+    setLoadingList(true);
+    setErrorMsg(null);
+    const local = readLocalPartsFallback();
+    try {
+      const res = await fetch('/api/pattern-parts/list');
+      const data = await res.json();
+      if (res.status === 501 && data?.code === 'DRIVE_BRIDGE_UPDATE_REQUIRED') {
+        setErrorMsg(data.error || 'يجب تحديث سكربت Google Apps Script (Code.gs) لدعم مكتبة الأجزاء (bausteine).');
+        setLibraryParts(local);
+      } else if (res.ok && data?.ok && Array.isArray(data.items)) {
+        const merged: SavedPatternPart[] = [...data.items];
+        for (const lp of local) {
+          if (!merged.some((d) => d.id === lp.id)) merged.push(lp);
+        }
+        setLibraryParts(merged);
+      } else {
+        setErrorMsg(data?.error || 'تعذر تحميل مكتبة الأجزاء من Google Drive — تم عرض الأجزاء المحلية.');
+        setLibraryParts(local);
+      }
+    } catch (err: any) {
+      setErrorMsg(`تعذر الاتصال بالخادم: ${String(err?.message || 'خطأ في الشبكة')} — تم عرض الأجزاء المحلية.`);
+      setLibraryParts(local);
+    } finally {
+      setLoadingList(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchPartsList();
+  }, [fetchPartsList]);
+
+  const loadFullPart = useCallback(async (summaryPart: SavedPatternPart): Promise<SavedPatternPart> => {
+    const cached = fullPartCacheRef.current.get(summaryPart.id);
+    if (cached) return cached;
+    try {
+      const res = await fetch(`/api/pattern-parts/${encodeURIComponent(summaryPart.id)}`);
+      const data = await res.json();
+      if (res.ok && data?.ok && data?.part?.geometry) {
+        fullPartCacheRef.current.set(summaryPart.id, data.part);
+        return data.part;
+      }
+    } catch (err) {
+      console.warn('[PatternAssembler] get_part fallback to summary/local:', err);
+    }
+    fullPartCacheRef.current.set(summaryPart.id, summaryPart);
+    return summaryPart;
+  }, []);
+
+  const handleTogglePart = async (summaryPart: SavedPatternPart) => {
+    const isPrimary = PRIMARY_SLOTS.includes(summaryPart.slot);
+    const existingSamePart = placedParts.find((p) => p.part.id === summaryPart.id);
+    if (existingSamePart) {
+      setPlacedParts((prev) => prev.filter((p) => p.instanceId !== existingSamePart.instanceId));
+      if (selectedInstanceId === existingSamePart.instanceId) setSelectedInstanceId(null);
+      return;
+    }
+
+    const fullPart = await loadFullPart(summaryPart);
+    const scaled = scalePartToMeasurements(fullPart, targetMeas);
+    const newPlaced: PlacedAssemblyPart = {
+      instanceId: `${fullPart.id}_${Date.now()}`,
+      part: fullPart,
+      geometry: scaled.geometry,
+      anchors: scaled.anchors,
+      scaledProportionally: scaled.scaledProportionally,
+      xCm: 5,
+      yCm: 5,
+      rotationDeg: 0,
+      mirrored: false,
+    };
+
+    setPlacedParts((prev) => {
+      const filtered = isPrimary ? prev.filter((p) => p.part.slot !== fullPart.slot) : prev;
+      return autoLayoutParts([...filtered, newPlaced]);
+    });
+    setSelectedInstanceId(newPlaced.instanceId);
+    setAutoFitUndoStack(null);
+    setAutoFitLogs([]);
+  };
+
+  const applyTargetMeasurements = (nextMeas: BaseMeasurements) => {
+    setTargetMeas(nextMeas);
+    setPlacedParts((prev) => {
+      const rescaled = prev.map((item) => {
+        const s = scalePartToMeasurements(item.part, nextMeas);
+        return {
+          ...item,
+          geometry: s.geometry,
+          anchors: s.anchors,
+          scaledProportionally: s.scaledProportionally,
+        };
+      });
+      return autoLayoutParts(rescaled);
+    });
+    setAutoFitUndoStack(null);
+    setAutoFitLogs([]);
+  };
+
+  const handleCopyMeasurementsFromFirstPrimary = () => {
+    const firstPrimary = placedParts.find((p) => PRIMARY_SLOTS.includes(p.part.slot));
+    if (!firstPrimary?.part.baseMeasurements) return;
+    applyTargetMeasurements({ ...DEFAULT_BASE_MEASUREMENTS, ...firstPrimary.part.baseMeasurements });
+  };
+
+  const connectionRows = useMemo(() => checkAssemblyConnections(placedParts), [placedParts]);
+
+  const handleAutoFit = () => {
+    setAutoFitUndoStack(placedParts.map((p) => ({ ...p })));
+    const { parts, logs } = autoFitDependentParts(placedParts);
+    setPlacedParts(autoLayoutParts(parts));
+    setAutoFitLogs(logs.length > 0 ? logs : ['القياسات متطابقة بالفعل ولا تحتاج إلى تعديل.']);
+  };
+
+  const handleUndoAutoFit = () => {
+    if (!autoFitUndoStack) return;
+    setPlacedParts(autoFitUndoStack);
+    setAutoFitUndoStack(null);
+    setAutoFitLogs([]);
+  };
+
+  const handleRotateSelected = () => {
+    if (!selectedInstanceId) return;
+    setPlacedParts((prev) =>
+      prev.map((p) =>
+        p.instanceId === selectedInstanceId
+          ? { ...p, rotationDeg: (((p.rotationDeg + 90) % 360) as 0 | 90 | 180 | 270) }
+          : p,
+      ),
+    );
+  };
+
+  const handleMirrorSelected = () => {
+    if (!selectedInstanceId) return;
+    setPlacedParts((prev) =>
+      prev.map((p) => (p.instanceId === selectedInstanceId ? { ...p, mirrored: !p.mirrored } : p)),
+    );
+  };
+
+  const handleRemoveSelected = () => {
+    if (!selectedInstanceId) return;
+    setPlacedParts((prev) => prev.filter((p) => p.instanceId !== selectedInstanceId));
+    setSelectedInstanceId(null);
+  };
+
+  // Sheet dimensions
+  const { sheetWidthCm, sheetHeightCm } = useMemo(() => {
+    let maxX = 80;
+    let maxY = 60;
+    for (const item of placedParts) {
+      const { w, h } = getRotatedDims(item);
+      maxX = Math.max(maxX, item.xCm + w + 10);
+      maxY = Math.max(maxY, item.yCm + h + 16);
+    }
+    return { sheetWidthCm: Math.round(maxX), sheetHeightCm: Math.round(maxY) };
+  }, [placedParts]);
+
+  const handlePiecePointerDown = (item: PlacedAssemblyPart, e: React.PointerEvent<SVGGElement>) => {
+    e.stopPropagation();
+    setSelectedInstanceId(item.instanceId);
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    dragRef.current = {
+      instanceId: item.instanceId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: item.xCm,
+      origY: item.yCm,
+    };
+  };
+
+  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!dragRef.current || !svgRef.current) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const scale = Math.min(rect.width / sheetWidthCm, rect.height / sheetHeightCm);
+    const dxCm = (e.clientX - dragRef.current.startClientX) / scale;
+    const dyCm = (e.clientY - dragRef.current.startClientY) / scale;
+    const id = dragRef.current.instanceId;
+    const nx = Math.max(1, Math.round((dragRef.current.origX + dxCm) * 10) / 10);
+    const ny = Math.max(1, Math.round((dragRef.current.origY + dyCm) * 10) / 10);
+    setPlacedParts((prev) => prev.map((p) => (p.instanceId === id ? { ...p, xCm: nx, yCm: ny } : p)));
+  };
+
+  const handleSvgPointerUp = () => {
+    dragRef.current = null;
+  };
+
+  const handleExportSvg = () => {
+    const { svg } = buildAssemblySheetSvg(placedParts, seamAllowanceCm);
+    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `assembled_pattern_${Date.now()}.svg`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handlePrintPdf = () => {
+    const { svg, sheetWidthCm: sw, sheetHeightCm: sh } = buildAssemblySheetSvg(placedParts, seamAllowanceCm);
+    const win = window.open('', '_blank', 'width=1100,height=800');
+    if (!win) {
+      setErrorMsg('يرجى السماح بفتح النوافذ المنبثقة للطباعة / حفظ PDF.');
+      return;
+    }
+    win.document.write(
+      `<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"/><title>طباعة الباترون المُجمّع</title>` +
+      `<style>@page{margin:8mm;} body{margin:0;font-family:sans-serif;background:#fff;} .hdr{padding:8px 12px;font-size:12px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;} @media print{.no-print{display:none!important;}}</style>` +
+      `</head><body><div class="hdr no-print"><span>لوح الباترون (${sw} × ${sh} سم) — يتضمن مربع معايرة 10×10 سم</span><button onclick="window.print()">طباعة / PDF</button></div>${svg}</body></html>`,
+    );
+    win.document.close();
+    setTimeout(() => win.print(), 300);
+  };
+
+  const handleExportJson = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      targetMeasurements: targetMeas,
+      seamAllowanceCm,
+      parts: placedParts.map((p) => ({
+        partId: p.part.id,
+        nameAr: p.part.nameAr,
+        slot: p.part.slot,
+        xCm: p.xCm,
+        yCm: p.yCm,
+        rotationDeg: p.rotationDeg,
+        mirrored: p.mirrored,
+        scaledProportionally: p.scaledProportionally,
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `assembly_plan_${Date.now()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const visibleLibrary = useMemo(
+    () => (verifiedOnly ? libraryParts.filter((p) => p.verified) : libraryParts),
+    [libraryParts, verifiedOnly],
+  );
+
+  const groupedBySlot = useMemo(() => {
+    const map = new Map<PatternSlot, SavedPatternPart[]>();
+    for (const p of visibleLibrary) {
+      const arr = map.get(p.slot) || [];
+      arr.push(p);
+      map.set(p.slot, arr);
+    }
+    return map;
+  }, [visibleLibrary]);
+
+  const selectedPlaced = placedParts.find((p) => p.instanceId === selectedInstanceId) || null;
+
+  return (
+    <div className="flex-1 flex flex-col bg-[var(--background)] text-[var(--foreground)] overflow-x-hidden" dir="rtl">
+      {/* Compact top bar */}
+      <div className="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-bold">مُجمّع الباترون المعياري</h2>
+          <span className="text-[11px] text-[var(--muted-foreground)]">
+            ({placedParts.length} قطعة مختارة)
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <a
+            href="/trainer"
+            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium"
+          >
+            ورشة الأجزاء (/trainer)
+          </a>
+          <button
+            type="button"
+            onClick={onBackToStudio}
+            className="px-2.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium cursor-pointer"
+          >
+            العودة إلى الاستوديو
+          </button>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="mx-4 mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Main 2-column compact RTL layout */}
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 min-h-0 overflow-x-hidden">
+        {/* Right Sidebar: Library & Target Measurements */}
+        <aside className="lg:col-span-4 xl:col-span-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col gap-3 max-h-[80vh] overflow-y-auto overflow-x-hidden">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+            <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={verifiedOnly}
+                onChange={(e) => setVerifiedOnly(e.target.checked)}
+                className="rounded"
+              />
+              <span>المُراجعة فقط</span>
+            </label>
+            <button
+              type="button"
+              onClick={fetchPartsList}
+              disabled={loadingList}
+              className="px-2 py-1 rounded-md border border-[var(--border)] hover:bg-[var(--secondary)] text-[11px] cursor-pointer"
+            >
+              {loadingList ? 'جاري التحميل...' : '↻ تحديث'}
+            </button>
+          </div>
+
+          {/* Target Body Measurements */}
+          <div className="rounded-lg border border-[var(--border)] p-2 space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowTargetMeas((v) => !v)}
+              className="w-full flex items-center justify-between text-xs font-bold cursor-pointer"
+            >
+              <span>المقاسات الأساسية المستهدفة (سم)</span>
+              <span>{showTargetMeas ? '▲' : '▼'}</span>
+            </button>
+            {showTargetMeas && (
+              <>
+                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                  {(
+                    [
+                      ['bustCm', 'الصدر'],
+                      ['waistCm', 'الخصر'],
+                      ['hipCm', 'الورك'],
+                      ['shoulderCm', 'الكتف'],
+                      ['neckCm', 'الرقبة'],
+                      ['armLengthCm', 'طول الذراع'],
+                      ['backLengthCm', 'طول الظهر'],
+                    ] as Array<[keyof BaseMeasurements, string]>
+                  ).map(([k, lbl]) => (
+                    <label key={k} className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-[var(--muted-foreground)]">{lbl}</span>
+                      <input
+                        type="number"
+                        value={targetMeas[k]}
+                        onChange={(e) => applyTargetMeasurements({ ...targetMeas, [k]: Number(e.target.value) })}
+                        className="rounded border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-xs"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleCopyMeasurementsFromFirstPrimary}
+                    disabled={placedParts.length === 0}
+                    className="flex-1 py-1 px-2 rounded border border-[var(--border)] text-[10px] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
+                  >
+                    من أول قطعة رئيسية
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyTargetMeasurements({ ...DEFAULT_BASE_MEASUREMENTS })}
+                    className="py-1 px-2 rounded border border-[var(--border)] text-[10px] hover:bg-[var(--secondary)] cursor-pointer"
+                  >
+                    افتراضي
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Parts grouped by slot */}
+          {visibleLibrary.length === 0 ? (
+            <div className="text-center py-8 space-y-2 text-xs text-[var(--muted-foreground)]">
+              <p>{loadingList ? 'جاري تحميل الأجزاء من Google Drive...' : 'لا توجد أجزاء محفوظة مطابقة للفلتر الحالي.'}</p>
+              <a
+                href="/trainer"
+                className="inline-block px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold"
+              >
+                انتقل إلى /trainer لإنشاء أجزاء CAD
+              </a>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {[
+                { title: 'الأجزاء الرئيسية (0 أو 1 لكل خانة)', slots: PRIMARY_SLOTS },
+                { title: 'الأجزاء الإضافية (يمكن اختيار أكثر من قطعة)', slots: EXTRA_SLOTS },
+              ].map((group) => {
+                const activeSlots = group.slots.filter((s) => (groupedBySlot.get(s) || []).length > 0);
+                if (activeSlots.length === 0) return null;
+                return (
+                  <div key={group.title} className="space-y-2">
+                    <div className="text-[11px] font-bold text-[var(--muted-foreground)]">{group.title}</div>
+                    {activeSlots.map((slot) => (
+                      <div key={slot} className="space-y-1">
+                        <div className="text-[11px] font-semibold">{getSlotLabelAr(slot)}</div>
+                        <div className="space-y-1">
+                          {(groupedBySlot.get(slot) || []).map((part) => {
+                            const isPicked = placedParts.some((p) => p.part.id === part.id);
+                            return (
+                              <button
+                                key={part.id}
+                                type="button"
+                                onClick={() => handleTogglePart(part)}
+                                className={`w-full text-right p-2 rounded-lg border transition-colors flex items-center gap-2 cursor-pointer ${
+                                  isPicked
+                                    ? 'border-emerald-500 bg-emerald-500/10'
+                                    : 'border-[var(--border)] hover:bg-[var(--secondary)]'
+                                }`}
+                              >
+                                <svg
+                                  viewBox={`0 0 ${Math.max(10, (part.geometry?.widthCm || 20) + 4)} ${Math.max(10, (part.geometry?.heightCm || 20) + 4)}`}
+                                  className="w-10 h-10 rounded border border-[var(--border)] bg-white shrink-0"
+                                >
+                                  <g transform="translate(2,2)">
+                                    <path
+                                      d={part.geometry?.svgPath || ''}
+                                      fill={`${part.color || '#0284c7'}22`}
+                                      stroke={part.color || '#0284c7'}
+                                      strokeWidth="0.6"
+                                    />
+                                  </g>
+                                </svg>
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-xs font-semibold truncate">{part.nameAr}</span>
+                                    {!part.verified && (
+                                      <span className="px-1 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-200 text-[9px] shrink-0">
+                                        مسودة
+                                      </span>
+                                    )}
+                                  </div>
+                                  {part.sourceTitle && (
+                                    <div className="text-[10px] text-[var(--muted-foreground)] truncate">{part.sourceTitle}</div>
+                                  )}
+                                  <div className="text-[10px] font-mono text-[var(--muted-foreground)]" dir="ltr">
+                                    {part.geometry?.widthCm || 0} × {part.geometry?.heightCm || 0} cm
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </aside>
+
+        {/* Left / Main Workspace: Connection Check + 2D Sheet + Export */}
+        <section className="lg:col-span-8 xl:col-span-9 flex flex-col gap-3 min-w-0">
+          {/* Connection Check Bar */}
+          {connectionRows.length > 0 && (
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold">فحص تطابق نقاط التوصيل</div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleAutoFit}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    مواءمة تلقائية للقياسات
+                  </button>
+                  {autoFitUndoStack && (
+                    <button
+                      type="button"
+                      onClick={handleUndoAutoFit}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] text-[11px] cursor-pointer"
+                    >
+                      تراجع عن المواءمة
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                {connectionRows.map((row) => (
+                  <div
+                    key={row.id}
+                    className={`rounded-lg px-2.5 py-1.5 text-[11px] border flex items-start gap-2 ${
+                      row.status === 'green'
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-900 dark:text-emerald-200'
+                        : row.status === 'amber'
+                          ? 'bg-amber-500/10 border-amber-500/35 text-amber-900 dark:text-amber-200'
+                          : 'bg-rose-500/10 border-rose-500/35 text-rose-900 dark:text-rose-200'
+                    }`}
+                  >
+                    <span className="shrink-0">{row.status === 'green' ? '🟢' : row.status === 'amber' ? '🟡' : '🔴'}</span>
+                    <div>
+                      <div className="font-semibold">{row.labelAr}</div>
+                      <div className="text-[10px] opacity-90">{row.detailAr}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {autoFitLogs.length > 0 && (
+                <div className="text-[11px] text-indigo-800 dark:text-indigo-200 bg-indigo-500/10 rounded-lg px-2.5 py-1.5 space-y-0.5">
+                  {autoFitLogs.map((l, i) => (
+                    <div key={i}>• {l}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Toolbar + Export Bar */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPlacedParts((p) => autoLayoutParts(p))}
+                disabled={placedParts.length === 0}
+                className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
+              >
+                ترتيب تلقائي
+              </button>
+              <button
+                type="button"
+                onClick={handleRotateSelected}
+                disabled={!selectedPlaced}
+                className="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
+              >
+                ↻ 90°
+              </button>
+              <button
+                type="button"
+                onClick={handleMirrorSelected}
+                disabled={!selectedPlaced}
+                className="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
+              >
+                ⇄ عكس
+              </button>
+              <button
+                type="button"
+                onClick={handleRemoveSelected}
+                disabled={!selectedPlaced}
+                className="px-2 py-1 rounded-lg border border-rose-500/30 text-rose-600 hover:bg-rose-500/10 disabled:opacity-40 cursor-pointer"
+              >
+                حذف المحدد
+              </button>
+              <select
+                value={seamAllowanceCm}
+                onChange={(e) => setSeamAllowanceCm(Number(e.target.value))}
+                className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[11px]"
+              >
+                <option value={0}>هامش 0 سم</option>
+                <option value={1}>هامش 1 سم</option>
+                <option value={1.5}>هامش 1.5 سم</option>
+                <option value={2}>هامش 2 سم</option>
+              </select>
+              <div className="flex items-center gap-1 border border-[var(--border)] rounded-lg px-1 py-0.5">
+                <button type="button" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))} className="px-1.5 cursor-pointer">−</button>
+                <span className="text-[10px] font-mono w-9 text-center">{Math.round(zoom * 100)}%</span>
+                <button type="button" onClick={() => setZoom((z) => Math.min(2.2, Math.round((z + 0.15) * 100) / 100))} className="px-1.5 cursor-pointer">+</button>
+                <button type="button" onClick={() => setZoom(1)} className="px-1 text-[10px] cursor-pointer">ملاءمة</button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleExportSvg}
+                disabled={placedParts.length === 0}
+                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-40 cursor-pointer"
+              >
+                تحميل ملف SVG
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintPdf}
+                disabled={placedParts.length === 0}
+                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-40 cursor-pointer"
+              >
+                طباعة / PDF
+              </button>
+              <button
+                type="button"
+                onClick={handleExportJson}
+                disabled={placedParts.length === 0}
+                className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
+              >
+                تصدير خطة التجميع (JSON)
+              </button>
+            </div>
+          </div>
+
+          {/* 2D Interactive SVG Sheet */}
+          <div className="flex-1 rounded-xl border border-[var(--border)] bg-white overflow-auto p-2 min-h-[420px]">
+            {placedParts.length === 0 ? (
+              <div className="h-full min-h-[380px] flex items-center justify-center text-xs text-slate-400">
+                اختر الأجزاء من القائمة اليمنى لتجميع الباترون وفحص التطابق
+              </div>
+            ) : (
+              <div style={{ width: `${Math.round(zoom * 100)}%`, minWidth: '100%' }}>
+                <svg
+                  ref={svgRef}
+                  viewBox={`0 0 ${sheetWidthCm} ${sheetHeightCm}`}
+                  onPointerMove={handleSvgPointerMove}
+                  onPointerUp={handleSvgPointerUp}
+                  onPointerCancel={handleSvgPointerUp}
+                  className="w-full h-auto touch-none select-none"
+                >
+                  <defs>
+                    <pattern id="assemblerCmGrid" width="5" height="5" patternUnits="userSpaceOnUse">
+                      <path d="M 5 0 L 0 0 0 5" fill="none" stroke="#e2e8f0" strokeWidth="0.18" />
+                    </pattern>
+                  </defs>
+                  <rect x="0" y="0" width={sheetWidthCm} height={sheetHeightCm} fill="url(#assemblerCmGrid)" />
+
+                  {placedParts.map((item) => {
+                    const { w, h } = getRotatedDims(item);
+                    const isSel = item.instanceId === selectedInstanceId;
+                    const saPath = computeSeamAllowanceSvgPath(item.geometry.points, seamAllowanceCm);
+                    const cx = item.geometry.widthCm / 2;
+                    const cy = item.geometry.heightCm / 2;
+                    const tx = item.xCm + w / 2;
+                    const ty = item.yCm + h / 2;
+                    const sx = item.mirrored ? -1 : 1;
+                    return (
+                      <g
+                        key={item.instanceId}
+                        onPointerDown={(e) => handlePiecePointerDown(item, e)}
+                        className="cursor-grab active:cursor-grabbing"
+                      >
+                        <g transform={`translate(${tx}, ${ty}) rotate(${item.rotationDeg}) scale(${sx}, 1) translate(${-cx}, ${-cy})`}>
+                          {saPath && (
+                            <path
+                              d={saPath}
+                              fill="none"
+                              stroke="#94a3b8"
+                              strokeWidth="0.22"
+                              strokeDasharray="0.7 0.45"
+                            />
+                          )}
+                          <path
+                            d={item.geometry.svgPath}
+                            fill={`${item.part.color || '#0284c7'}${isSel ? '2e' : '18'}`}
+                            stroke={item.part.color || '#0284c7'}
+                            strokeWidth={isSel ? '0.45' : '0.3'}
+                          />
+                          {item.geometry.grainline && (
+                            <line
+                              x1={item.geometry.grainline.x1}
+                              y1={item.geometry.grainline.y1}
+                              x2={item.geometry.grainline.x2}
+                              y2={item.geometry.grainline.y2}
+                              stroke="#334155"
+                              strokeWidth="0.18"
+                              strokeDasharray="0.6 0.35"
+                            />
+                          )}
+                          {(item.geometry.notches || []).map((nt, idx) => (
+                            <circle key={idx} cx={nt.x} cy={nt.y} r="0.4" fill="#dc2626" />
+                          ))}
+                        </g>
+                        <text x={tx} y={item.yCm + h + 2.2} textAnchor="middle" fontSize="1.6" fill="#0f172a">
+                          {item.part.nameAr} ({item.geometry.widthCm}×{item.geometry.heightCm} cm)
+                        </text>
+                        {item.scaledProportionally && (
+                          <text x={tx} y={item.yCm + h + 4.1} textAnchor="middle" fontSize="1.25" fill="#b45309">
+                            معدّل يدويًا — تم القياس نسبيًا
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+
+                  {/* 10x10 cm Calibration Square */}
+                  <g transform={`translate(2, ${sheetHeightCm - 12})`}>
+                    <rect x="0" y="0" width="10" height="10" fill="#ffffffcc" stroke="#0f172a" strokeWidth="0.25" />
+                    <text x="5" y="5.5" textAnchor="middle" fontSize="1.5" fill="#0f172a">10×10 cm</text>
+                  </g>
+                </svg>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
+
+export default PatternAssembler;
