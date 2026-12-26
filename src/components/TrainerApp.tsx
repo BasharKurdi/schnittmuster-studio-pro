@@ -508,8 +508,12 @@ async function renderAnnotatedImageBase64(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, photoW, photoH);
 
-  // Draw markings on photo
-  const drawLabelPill = (text: string, x: number, y: number, color: string) => {
+  // Draw markings on photo with automatic label collision avoidance
+  const placedLabels: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const overlapsAny = (x: number, y: number, w: number, h: number) =>
+    placedLabels.some((r) => x < r.x + r.w + 3 && x + w + 3 > r.x && y < r.y + r.h + 3 && y + h + 3 > r.y);
+
+  const drawLabelPill = (text: string, anchorX: number, anchorY: number, color: string) => {
     if (!text) return;
     ctx.save();
     ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
@@ -518,8 +522,41 @@ async function renderAnnotatedImageBase64(
     const tw = ctx.measureText(text).width;
     const pillW = tw + 14;
     const pillH = 22;
-    const px = Math.max(4, Math.min(photoW - pillW - 4, x));
-    const py = Math.max(4, Math.min(photoH - pillH - 4, y));
+    const clampX = (v: number) => Math.max(4, Math.min(photoW - pillW - 4, v));
+    const clampY = (v: number) => Math.max(4, Math.min(photoH - pillH - 4, v));
+
+    const candidates: Array<[number, number]> = [
+      [clampX(anchorX), clampY(anchorY)],
+      [clampX(anchorX), clampY(anchorY - 26)],
+      [clampX(anchorX), clampY(anchorY + 28)],
+      [clampX(anchorX), clampY(anchorY - 52)],
+      [clampX(anchorX), clampY(anchorY + 54)],
+      [clampX(anchorX + 24), clampY(anchorY + 26)],
+      [clampX(anchorX - 24), clampY(anchorY - 26)],
+      [clampX(anchorX + 48), clampY(anchorY)],
+      [clampX(anchorX - 48), clampY(anchorY)],
+    ];
+    let px = candidates[0][0];
+    let py = candidates[0][1];
+    for (const [cx, cy] of candidates) {
+      if (!overlapsAny(cx, cy, pillW, pillH)) {
+        px = cx;
+        py = cy;
+        break;
+      }
+    }
+    placedLabels.push({ x: px, y: py, w: pillW, h: pillH });
+
+    // Draw subtle connector line if shifted away from anchor
+    if (Math.hypot(px - clampX(anchorX), py - clampY(anchorY)) > 16) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(px + pillW * 0.5, py + pillH * 0.5);
+      ctx.lineTo(Math.max(4, Math.min(photoW - 4, anchorX + 8)), Math.max(4, Math.min(photoH - 4, anchorY + pillH)));
+      ctx.stroke();
+    }
+
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.roundRect(px, py, pillW, pillH, 5);
@@ -790,7 +827,19 @@ export const TrainerApp: React.FC = () => {
     const run = async () => {
       updateQueueItem(nextPending.id, { status: 'processing', errorMsg: undefined });
       try {
-        const resized = await resizeImageDataUrl(nextPending.imageDataUrl, 768);
+        let srcForAi = nextPending.imageDataUrl;
+        if (!srcForAi.startsWith('data:')) {
+          const imgResp = await fetch(srcForAi);
+          if (!imgResp.ok) throw new Error(`تعذر تحميل الصورة الأصلية للتحليل (HTTP ${imgResp.status})`);
+          const blob = await imgResp.blob();
+          srcForAi = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('تعذر قراءة الصورة'));
+            reader.readAsDataURL(blob);
+          });
+        }
+        const resized = await resizeImageDataUrl(srcForAi, 768);
         const commaIdx = resized.indexOf(',');
         const imageBase64 = commaIdx >= 0 ? resized.slice(commaIdx + 1) : resized;
         const res = await fetch('/api/extract-pattern', {
@@ -852,7 +901,7 @@ export const TrainerApp: React.FC = () => {
           skirtLayers: parsedLayers.length > 0 ? parsedLayers : ['lining', 'main'],
           skirtLayersCount: parsedLayers.length || 2,
           notes: autoNotes || nextPending.notes,
-          markings: buildSuggestedMarkings(plan),
+          markings: nextPending.markings.length > 0 ? nextPending.markings : buildSuggestedMarkings(plan),
           rawPlan: plan,
         });
       } catch (err: any) {
@@ -1424,15 +1473,23 @@ export const TrainerApp: React.FC = () => {
                       ⏳ جاري التحليل بالذكاء الاصطناعي وتعبئة الحقول...
                     </div>
                   )}
-                  {selectedItem.status !== 'processing' && selectedItem.rawPlan && !selectedItem.errorMsg && (
-                    <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 font-medium flex items-center justify-between gap-2">
-                      <span>✓ تم التحليل بالذكاء الاصطناعي وتعبئة الحقول تلقائياً</span>
+                  {selectedItem.status !== 'processing' && !selectedItem.errorMsg && (
+                    <div className={`text-[11px] rounded-lg px-2.5 py-1.5 font-medium flex items-center justify-between gap-2 border ${
+                      selectedItem.rawPlan
+                        ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                        : 'text-indigo-800 bg-indigo-50 border-indigo-200'
+                    }`}>
+                      <span>
+                        {selectedItem.rawPlan
+                          ? '✓ تم تحديث التحليل بالذكاء الاصطناعي'
+                          : 'يمكنك تحليل الصورة تلقائياً بالذكاء الاصطناعي'}
+                      </span>
                       <button
                         type="button"
                         onClick={() => updateQueueItem(selectedItem.id, { status: 'pending', errorMsg: undefined })}
-                        className="px-2 py-0.5 rounded bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-800 text-[10px] font-semibold cursor-pointer"
+                        className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-semibold cursor-pointer shrink-0"
                       >
-                        إعادة التحليل
+                        🔄 إعادة التحليل بالذكاء الاصطناعي
                       </button>
                     </div>
                   )}
@@ -1442,9 +1499,9 @@ export const TrainerApp: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => updateQueueItem(selectedItem.id, { status: 'pending', errorMsg: undefined })}
-                        className="px-2 py-0.5 rounded bg-rose-600 text-white hover:bg-rose-700 text-[10px] font-semibold cursor-pointer shrink-0"
+                        className="px-2.5 py-1 rounded-md bg-rose-600 text-white hover:bg-rose-700 text-[10px] font-semibold cursor-pointer shrink-0"
                       >
-                        إعادة التحليل
+                        🔄 إعادة التحليل بالذكاء الاصطناعي
                       </button>
                     </div>
                   )}

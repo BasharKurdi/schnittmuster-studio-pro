@@ -2,17 +2,20 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { PhotoMarking } from '../studio/trainingStore';
 
 const PRESET_LABELS: Array<{ label: string; color: string }> = [
-  { label: 'ياقة', color: '#0ea5e9' },
-  { label: 'فتحة الرقبة', color: '#6366f1' },
-  { label: 'كم', color: '#10b981' },
-  { label: 'جيب', color: '#f59e0b' },
-  { label: 'حزام', color: '#ec4899' },
-  { label: 'وردة / زخرفة', color: '#a855f7' },
-  { label: 'كسرة / زم', color: '#14b8a6' },
-  { label: 'فتحة / شق', color: '#ef4444' },
-  { label: 'كورسيه', color: '#8b5cf6' },
-  { label: 'أزرار / سحاب', color: '#f97316' },
-  { label: 'ذيل / حافة', color: '#06b6d4' },
+  { label: 'ياقة', color: '#0284c7' },
+  { label: 'فتحة الرقبة', color: '#4f46e5' },
+  { label: 'صدر', color: '#ea580c' },
+  { label: 'كم أيمن', color: '#16a34a' },
+  { label: 'كم أيسر', color: '#0d9488' },
+  { label: 'تنورة', color: '#9333ea' },
+  { label: 'كورسيه', color: '#dc2626' },
+  { label: 'خصر / حزام', color: '#db2777' },
+  { label: 'ذيل / حافة', color: '#d97706' },
+  { label: 'جيب', color: '#65a30d' },
+  { label: 'أزرار / سحاب', color: '#475569' },
+  { label: 'وردة / زخرفة', color: '#c026d3' },
+  { label: 'كسرة / زم', color: '#0891b2' },
+  { label: 'فتحة / شق', color: '#e11d48' },
 ];
 
 type ToolMode = 'rect' | 'polygon' | 'point' | 'select';
