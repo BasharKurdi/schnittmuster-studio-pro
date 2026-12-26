@@ -30,7 +30,7 @@ export const PatternTextEditBar: React.FC<PatternTextEditBarProps> = ({
   onApplyActions,
   onUndoLastEdit,
 }) => {
-  const [expanded, setExpanded] = useState<boolean>(true);
+  const [expanded, setExpanded] = useState<boolean>(false);
   const [instruction, setInstruction] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [pendingResult, setPendingResult] = useState<ParsedPatternEditResult | null>(null);

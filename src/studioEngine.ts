@@ -2879,6 +2879,23 @@ export function initStudio(): () => void {
   on('btnZoomIn', 'click', () => { state.view.scale = Math.min(35, state.view.scale * 1.2); applyTransform(); });
   on('btnZoomOut', 'click', () => { state.view.scale = Math.max(1.8, state.view.scale / 1.2); applyTransform(); });
   on('btnZoomFit', 'click', fitToView);
+  const syncA4ToggleBtn = () => {
+    const btn = document.getElementById('btnToggleA4Grid');
+    if (btn) {
+      btn.setAttribute('aria-pressed', state.showA4 ? 'true' : 'false');
+      btn.classList.toggle('bg-[var(--primary)]', state.showA4);
+      btn.classList.toggle('text-[var(--primary-foreground)]', state.showA4);
+      btn.classList.toggle('text-[var(--muted-foreground)]', !state.showA4);
+    }
+    const cb = document.getElementById('optShowA4') as HTMLInputElement | null;
+    if (cb) cb.checked = state.showA4;
+  };
+  syncA4ToggleBtn();
+  on('btnToggleA4Grid', 'click', () => {
+    state.showA4 = !state.showA4;
+    syncA4ToggleBtn();
+    recomputeAndRenderViews();
+  });
 
   // Estimator & Profiles
   on('btnRunEstimate', 'click', runSmartEstimate);

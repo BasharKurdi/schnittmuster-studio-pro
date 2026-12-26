@@ -56,19 +56,19 @@ export function buildSvgContent(
   if (state.showA4 && !forExport) {
     const cols = Math.max(1, Math.ceil(sheetW / 19.0));
     const rows = Math.max(1, Math.ceil(sheetH / 27.7));
-    parts.push('<g class="layer-a4-grid">');
+    parts.push('<g class="layer-a4-grid" pointer-events="none">');
     for (let r = 0; r < rows; r++) {
       for (let col = 0; col < cols; col++) {
         const x = col * 19.0, y = r * 27.7;
         const w = Math.min(19.0, sheetW - x), h = Math.min(27.7, sheetH - y);
-        parts.push(`<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" fill="none" stroke="${c.muted}" stroke-width="0.14" stroke-dasharray="0.9 0.7" opacity="0.45"/>`);
-        parts.push(`<text x="${(x + 0.8).toFixed(2)}" y="${(y + 1.8).toFixed(2)}" fill="${c.muted}" font-size="1.2" font-family="monospace" opacity="0.65">A4 R${r + 1}-C${col + 1}</text>`);
+        parts.push(`<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" fill="none" stroke="${c.muted}" stroke-width="0.11" stroke-dasharray="0.9 0.8" opacity="0.28"/>`);
+        parts.push(`<text x="${(x + 0.6).toFixed(2)}" y="${(y + 1.4).toFixed(2)}" fill="${c.muted}" font-size="0.95" font-family="monospace" opacity="0.42">A4 R${r + 1}-C${col + 1}</text>`);
       }
     }
     parts.push('</g>');
   }
 
-  const calX = 3, calY = 2;
+  const calX = 2.0, calY = 1.2;
   const sizeText = isMulti
     ? currentMultiLayouts.map((ml) => ml.size).join(', ')
     : (state.activeSize === 'custom' ? t.customSize : state.activeSize);
@@ -78,8 +78,8 @@ export function buildSvgContent(
   parts.push(`<line x1="${calX + 5}" y1="${calY}" x2="${calX + 5}" y2="${calY + 10}" stroke="${c.muted}" stroke-width="0.1" stroke-dasharray="0.5 0.5"/>`);
   parts.push(`<text x="${calX + 5}" y="${calY + 4.3}" text-anchor="middle" fill="${c.fg}" font-size="1.25" font-weight="600">${escHtml(t.calSquare)}</text>`);
   parts.push(`<text x="${calX + 5}" y="${calY + 6.4}" text-anchor="middle" fill="${c.fg}" font-size="1.35" font-family="monospace">10 × 10 cm</text>`);
-  parts.push(`<text x="${calX + 12}" y="${calY + 3.0}" fill="${c.fg}" font-size="2.1" font-weight="700">${escHtml(t.garments[state.garment])} — ${escHtml(t.fabrics[state.fabric].name)}</text>`);
-  parts.push(`<text x="${calX + 12}" y="${calY + 5.5}" fill="${c.muted}" font-size="1.3">${escHtml(t.sizePrefix)}: ${escHtml(sizeText)} · ${escHtml(t.seamAllow)}: ${state.seamAllowance.toFixed(1)} cm · ${escHtml(t.hemAllow)}: ${state.hemAllowance.toFixed(1)} cm</text>`);
+  parts.push(`<text x="${calX + 12.5}" y="${calY + 3.0}" fill="${c.fg}" font-size="2.0" font-weight="700">${escHtml(t.garments[state.garment])} — ${escHtml(t.fabrics[state.fabric].name)}</text>`);
+  parts.push(`<text x="${calX + 12.5}" y="${calY + 5.5}" fill="${c.muted}" font-size="1.25">${escHtml(t.sizePrefix)}: ${escHtml(sizeText)}  ·  ${escHtml(t.seamAllow)}: ${state.seamAllowance.toFixed(1)} cm  ·  ${escHtml(t.hemAllow)}: ${state.hemAllowance.toFixed(1)} cm</text>`);
   const brandLine = state.brand.name ? `${state.brand.name}${state.brand.tag ? ' · ' + state.brand.tag : ''}` : t.calNote;
   parts.push(`<text x="${calX + 12}" y="${calY + 7.9}" fill="${state.brand.name ? c.primary : c.muted}" font-size="1.25" font-weight="${state.brand.name ? '600' : '400'}">${escHtml(brandLine)}</text>`);
 
@@ -473,16 +473,24 @@ export function renderNesting(state: any, n: any) {
 
   document.querySelectorAll<HTMLElement>('.fw-btn').forEach((b) => {
     const active = parseInt(b.dataset.fw || '140', 10) === state.fabricRollWidth;
-    b.className = `fw-btn px-2.5 py-1 rounded-md text-xs font-mono transition-colors cursor-pointer ${active ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs font-semibold' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}`;
+    b.className = `fw-btn px-2.5 py-1 rounded-md text-xs font-mono transition-colors cursor-pointer ${
+      active
+        ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-sm font-semibold'
+        : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+    }`;
   });
   document.querySelectorAll<HTMLElement>('.ff-btn').forEach((b) => {
     const active = b.dataset.fold === state.fabricFoldMode;
     b.textContent = b.dataset.fold === 'folded' ? t.foldFolded : t.foldOpen;
-    b.className = `ff-btn px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer ${active ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs font-semibold' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}`;
+    b.className = `ff-btn px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer ${
+      active
+        ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-sm font-semibold'
+        : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+    }`;
   });
 
   const c = getThemeColors();
-  const padL = 12, padT = 10, padR = 6, padB = 12;
+  const padL = 14, padT = 10, padR = 6, padB = 15;
   const vw = n.lengthCm + padL + padR;
   const vh = n.usableW + padT + padB;
   const svg = document.getElementById('nestingSvg');
@@ -505,9 +513,12 @@ export function renderNesting(state: any, n: any) {
 
   for (let x = 0; x <= n.lengthCm; x += 20) {
     parts.push(`<line x1="${padL + x}" y1="${padT + n.usableW}" x2="${padL + x}" y2="${padT + n.usableW + 1.8}" stroke="${c.muted}" stroke-width="0.25"/>`);
-    parts.push(`<text x="${padL + x}" y="${padT + n.usableW + 7.5}" text-anchor="middle" fill="${c.muted}" font-size="2.4" font-family="monospace">${x}cm</text>`);
+    parts.push(`<text x="${padL + x}" y="${padT + n.usableW + 7.2}" text-anchor="middle" fill="${c.muted}" font-size="2.3" font-family="monospace">${x}cm</text>`);
   }
-  parts.push(`<text x="${padL - 4}" y="${padT + n.usableW / 2}" text-anchor="middle" fill="${c.muted}" font-size="2.8" font-family="monospace" transform="rotate(-90 ${padL - 4} ${padT + n.usableW / 2})">${n.usableW.toFixed(0)} cm</text>`);
+  const lenAxisLabel = state.lang === 'ar' ? `طول القماش: ${n.lengthCm} سم (${n.lengthMeters} م)` : `Stofflänge: ${n.lengthCm} cm (${n.lengthMeters} m)`;
+  const widAxisLabel = state.lang === 'ar' ? `عرض القماش المتاح: ${n.usableW.toFixed(0)} cm` : `Nutzbreite: ${n.usableW.toFixed(0)} cm`;
+  parts.push(`<text x="${(padL + n.lengthCm / 2).toFixed(1)}" y="${(padT + n.usableW + 12.2).toFixed(1)}" text-anchor="middle" fill="${c.fg}" font-size="2.5" font-weight="600">${escHtml(lenAxisLabel)}</text>`);
+  parts.push(`<text x="${padL - 5.5}" y="${padT + n.usableW / 2}" text-anchor="middle" fill="${c.fg}" font-size="2.5" font-weight="600" transform="rotate(-90 ${padL - 5.5} ${padT + n.usableW / 2})">${escHtml(widAxisLabel)}</text>`);
 
   n.placed.forEach((item: any, idx: number) => {
     const col = palette[idx % palette.length];
@@ -530,9 +541,13 @@ export function renderNesting(state: any, n: any) {
     }
     const cx = px + item.dx / 2, cy = py + item.dy / 2;
     const minDim = Math.min(item.dx, item.dy);
-    const fs = Math.max(1.1, Math.min(2.8, minDim * 0.22));
-    parts.push(`<text x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${c.fg}" font-size="${fs.toFixed(1)}" font-weight="600">${escHtml(p.name)}${item.copy > 1 ? ` #${item.copy}` : ''}</text>`);
-    if (minDim >= 7.5) {
+    const isNarrowVertical = item.dy > item.dx * 2.2 && item.dx < 9;
+    const fs = isNarrowVertical
+      ? Math.max(1.5, Math.min(2.4, item.dx * 0.42))
+      : Math.max(1.1, Math.min(2.8, minDim * 0.22));
+    const rotateAttr = isNarrowVertical ? ` transform="rotate(-90 ${cx.toFixed(1)} ${cy.toFixed(1)})"` : '';
+    parts.push(`<text x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${c.fg}" font-size="${fs.toFixed(1)}" font-weight="600"${rotateAttr}>${escHtml(p.name)}${item.copy > 1 ? ` #${item.copy}` : ''}</text>`);
+    if (!isNarrowVertical && minDim >= 7.5) {
       parts.push(`<text x="${cx.toFixed(1)}" y="${(cy + fs * 1.15).toFixed(1)}" text-anchor="middle" fill="${c.muted}" font-size="${Math.max(1.0, fs * 0.72).toFixed(1)}" font-family="monospace">${item.dx.toFixed(0)}×${item.dy.toFixed(0)}cm</text>`);
     }
     parts.push('</g>');

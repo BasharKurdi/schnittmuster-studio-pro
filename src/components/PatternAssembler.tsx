@@ -642,7 +642,7 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
                 : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
             }`}
           >
-            3. طباعة A4 / PDF
+            3. طباعة <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>A4 / PDF</span>
           </button>
           <button
             type="button"
@@ -664,7 +664,7 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
             setArchiveTitle(activeCustomerName ? `تصميم ${activeCustomerName}` : 'تصميم جديد');
             setSaveArchiveOpen((v) => !v);
           }}
-          className="px-3 py-1.5 rounded-lg bg-[var(--primary)] hover:opacity-90 text-[var(--primary-foreground)] text-xs font-semibold disabled:opacity-40 cursor-pointer"
+          className="px-3 py-1.5 rounded-lg bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] text-xs font-bold shadow-xs disabled:opacity-40 cursor-pointer"
         >
           💾 حفظ في الأرشيف
         </button>
@@ -762,19 +762,19 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
 
           {/* Target Body Measurements + Customer Selector */}
           <div className="rounded-lg border border-[var(--border)] p-2 space-y-2">
-            <div className="flex items-center justify-between gap-1.5">
+            <div className="flex flex-col gap-1.5">
               <button
                 type="button"
                 onClick={() => setShowTargetMeas((v) => !v)}
-                className="flex-1 flex items-center justify-between text-xs font-bold cursor-pointer"
+                className="w-full flex items-center justify-between text-xs font-bold whitespace-nowrap cursor-pointer"
               >
-                <span>المقاسات الأساسية المستهدفة (سم)</span>
+                <span>المقاسات المستهدفة (سم)</span>
                 <span>{showTargetMeas ? '▲' : '▼'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setCustomersModalOpen(true)}
-                className="px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-semibold shrink-0 cursor-pointer"
+                className="w-full py-1 px-2 rounded-md bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] text-[11px] font-semibold cursor-pointer"
               >
                 الزبونات والمقاسات
               </button>

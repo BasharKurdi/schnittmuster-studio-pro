@@ -1035,7 +1035,7 @@ export default function App() {
                 aria-label="CAD Toolbox"
               >
                 {/* Group 1: Select, Move, Shape & Cut */}
-                <button data-tool="pan" type="button" className="cad-tool-btn" title="Pan / Select">
+                <button data-tool="pan" type="button" className="cad-tool-btn" title="تحديد وتحريك اللوحة (Pan / Select)" aria-label="تحديد وتحريك اللوحة">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0" />
                     <path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v2" />
@@ -1043,7 +1043,7 @@ export default function App() {
                     <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
                   </svg>
                 </button>
-                <button data-tool="move" type="button" className="cad-tool-btn" title="Move Piece">
+                <button data-tool="move" type="button" className="cad-tool-btn" title="نقل القطعة (Move Piece)" aria-label="نقل القطعة">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <polyline points="5 9 2 12 5 15" />
                     <polyline points="9 5 12 2 15 5" />
@@ -1053,7 +1053,7 @@ export default function App() {
                     <line x1="12" y1="2" x2="12" y2="22" />
                   </svg>
                 </button>
-                <button data-tool="node" type="button" className="cad-tool-btn" title="Edit Points / Curves">
+                <button data-tool="node" type="button" className="cad-tool-btn" title="تعديل النقاط والمنحنيات (Edit Points)" aria-label="تعديل النقاط والمنحنيات">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path d="M4 20 L12 6 L20 18" />
                     <rect x="2" y="18" width="4" height="4" fill="currentColor" />
@@ -1061,14 +1061,14 @@ export default function App() {
                     <rect x="18" y="16" width="4" height="4" fill="currentColor" />
                   </svg>
                 </button>
-                <button data-tool="addnode" type="button" className="cad-tool-btn" title="Add / Remove Point">
+                <button data-tool="addnode" type="button" className="cad-tool-btn" title="إضافة / حذف نقطة (Add / Remove Point)" aria-label="إضافة أو حذف نقطة">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <circle cx="12" cy="12" r="9" />
                     <line x1="12" y1="8" x2="12" y2="16" />
                     <line x1="8" y1="12" x2="16" y2="12" />
                   </svg>
                 </button>
-                <button data-tool="curve" type="button" className="cad-tool-btn" title="Bend Edge Curve">
+                <button data-tool="curve" type="button" className="cad-tool-btn" title="تقويس الحافة (Bend Edge Curve)" aria-label="تقويس الحافة">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path d="M4 19 C 6 6, 18 6, 20 19" />
                     <circle cx="4" cy="19" r="2" fill="currentColor" />
@@ -1076,7 +1076,7 @@ export default function App() {
                     <circle cx="12" cy="9" r="2.2" />
                   </svg>
                 </button>
-                <button data-tool="split" type="button" className="cad-tool-btn" title="Split / Slash Piece">
+                <button data-tool="split" type="button" className="cad-tool-btn" title="قص وتقسيم القطعة (Split / Slash)" aria-label="قص وتقسيم القطعة">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <circle cx="6" cy="6" r="3" />
                     <circle cx="6" cy="18" r="3" />
@@ -1089,25 +1089,25 @@ export default function App() {
                 <div className="w-px h-5 lg:col-span-2 lg:w-full lg:h-px bg-[var(--border)] mx-0.5 lg:mx-0 lg:my-0.5 shrink-0" />
 
                 {/* Group 2: Draft Shapes & Fold */}
-                <button data-tool="poly" type="button" className="cad-tool-btn" title="Draw Pattern Piece">
+                <button data-tool="poly" type="button" className="cad-tool-btn" title="رسم قطعة باترون حرة (Draw Pattern Piece)" aria-label="رسم قطعة باترون حرة">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path d="M12 19l7-7 3 3-7 7-3-3z" />
                     <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
                     <circle cx="11" cy="11" r="2" />
                   </svg>
                 </button>
-                <button data-tool="rect" type="button" className="cad-tool-btn" title="Draw Rectangle">
+                <button data-tool="rect" type="button" className="cad-tool-btn" title="رسم مستطيل (Draw Rectangle)" aria-label="رسم مستطيل">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <rect x="3" y="5" width="18" height="14" rx="1" />
                   </svg>
                 </button>
-                <button data-tool="circle" type="button" className="cad-tool-btn" title="Circle / Flounce">
+                <button data-tool="circle" type="button" className="cad-tool-btn" title="رسم دائرة / كلوش (Circle / Flounce)" aria-label="رسم دائرة أو كلوش">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <circle cx="12" cy="12" r="9" />
                     <circle cx="12" cy="12" r="3.2" strokeDasharray="2 1.5" />
                   </svg>
                 </button>
-                <button data-tool="fold" type="button" className="cad-tool-btn" title="Set Fold Edge">
+                <button data-tool="fold" type="button" className="cad-tool-btn" title="تعيين خط الطي (Set Fold Edge)" aria-label="تعيين خط الطي">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <line x1="7" y1="3" x2="7" y2="21" />
                     <polyline points="17 5 7 5 7 19 17 19" strokeDasharray="2.5 2" />
@@ -1118,26 +1118,26 @@ export default function App() {
                 <div className="w-px h-5 lg:col-span-2 lg:w-full lg:h-px bg-[var(--border)] mx-0.5 lg:mx-0 lg:my-0.5 shrink-0" />
 
                 {/* Group 3: Pattern Markings & Measure */}
-                <button data-tool="notch" type="button" className="cad-tool-btn" title="Add Notch">
+                <button data-tool="notch" type="button" className="cad-tool-btn" title="إضافة فورد / علامة تجميع (Add Notch)" aria-label="إضافة علامة تجميع">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <line x1="3" y1="18" x2="21" y2="18" />
                     <polyline points="9 18 12 10 15 18" />
                   </svg>
                 </button>
-                <button data-tool="dart" type="button" className="cad-tool-btn" title="Draw Dart">
+                <button data-tool="dart" type="button" className="cad-tool-btn" title="رسم بنسة (Draw Dart)" aria-label="رسم بنسة">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <polyline points="5 4 12 20 19 4" />
                     <line x1="3" y1="4" x2="21" y2="4" strokeDasharray="2 2" />
                   </svg>
                 </button>
-                <button data-tool="grain" type="button" className="cad-tool-btn" title="Draw Grainline">
+                <button data-tool="grain" type="button" className="cad-tool-btn" title="رسم خط النسيج (Draw Grainline)" aria-label="رسم خط النسيج">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <line x1="12" y1="3" x2="12" y2="21" />
                     <polyline points="8 7 12 3 16 7" />
                     <polyline points="8 17 12 21 16 17" />
                   </svg>
                 </button>
-                <button data-tool="buttons" type="button" className="cad-tool-btn" title="Buttonholes">
+                <button data-tool="buttons" type="button" className="cad-tool-btn" title="عراوي وأزرار (Buttonholes)" aria-label="عراوي وأزرار">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <line x1="6" y1="6" x2="18" y2="6" />
                     <line x1="6" y1="4" x2="6" y2="8" />
@@ -1150,14 +1150,14 @@ export default function App() {
                     <line x1="18" y1="16" x2="18" y2="20" />
                   </svg>
                 </button>
-                <button data-tool="note" type="button" className="cad-tool-btn" title="Text Annotation">
+                <button data-tool="note" type="button" className="cad-tool-btn" title="إضافة ملاحظة نصية (Text Annotation)" aria-label="إضافة ملاحظة نصية">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <polyline points="4 7 4 4 20 4 20 7" />
                     <line x1="9" y1="20" x2="15" y2="20" />
                     <line x1="12" y1="4" x2="12" y2="20" />
                   </svg>
                 </button>
-                <button data-tool="ruler" id="btnRulerTool" type="button" className="cad-tool-btn" title="Measure Ruler">
+                <button data-tool="ruler" id="btnRulerTool" type="button" className="cad-tool-btn" title="مسطرة القياس (Measure Ruler)" aria-label="مسطرة القياس">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" />
                     <path d="m14.5 12.5 2-2" />
@@ -1170,32 +1170,32 @@ export default function App() {
                 <div className="w-px h-5 lg:col-span-2 lg:w-full lg:h-px bg-[var(--border)] mx-0.5 lg:mx-0 lg:my-0.5 shrink-0" />
 
                 {/* Group 4: Pro Tailoring Tools (Slash & Spread, Edge Offset, Pleat, Join, Smooth) */}
-                <button data-tool="spread" type="button" className="cad-tool-btn" title="توسيع وتفريغ (Slash & Spread)">
+                <button data-tool="spread" type="button" className="cad-tool-btn" title="توسيع وتفريغ (Slash & Spread)" aria-label="توسيع وتفريغ">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path d="M12 4L4 20h6l2-6 2 6h6L12 4z" />
                     <path d="M8 17h8" strokeDasharray="2 2" />
                   </svg>
                 </button>
-                <button data-tool="offset" type="button" className="cad-tool-btn" title="توسيع / تضييق حافة (Offset)">
+                <button data-tool="offset" type="button" className="cad-tool-btn" title="توسيع / تضييق حافة (Offset)" aria-label="توسيع أو تضييق حافة">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <line x1="6" y1="4" x2="6" y2="20" />
                     <line x1="18" y1="4" x2="18" y2="20" strokeDasharray="3 2" />
                     <path d="M9 12h6m-2-3 3 3-3 3" />
                   </svg>
                 </button>
-                <button data-tool="pleat" type="button" className="cad-tool-btn" title="إضافة كسرة (Pleat)">
+                <button data-tool="pleat" type="button" className="cad-tool-btn" title="إضافة كسرة (Pleat)" aria-label="إضافة كسرة">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path d="M3 5h5l2 14 2-14 2 14 2-14h5" />
                   </svg>
                 </button>
-                <button data-tool="join" type="button" className="cad-tool-btn" title="دمج قطعتين (Join)">
+                <button data-tool="join" type="button" className="cad-tool-btn" title="دمج قطعتين (Join)" aria-label="دمج قطعتين">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <rect x="3" y="5" width="7" height="14" rx="1" />
                     <rect x="14" y="5" width="7" height="14" rx="1" />
                     <path d="M10 12h4" />
                   </svg>
                 </button>
-                <button data-tool="smooth" type="button" className="cad-tool-btn" title="تنعيم المنحنى (Smooth)">
+                <button data-tool="smooth" type="button" className="cad-tool-btn" title="تنعيم المنحنى (Smooth)" aria-label="تنعيم المنحنى">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path d="M3 17C7 5 17 5 21 17" />
                     <circle cx="12" cy="8" r="2" fill="currentColor" />
@@ -1208,7 +1208,8 @@ export default function App() {
                   id="btnUndo"
                   type="button"
                   className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--secondary)] hover:text-[var(--foreground)] disabled:opacity-35 transition-colors shrink-0 cursor-pointer"
-                  title="Undo (Ctrl+Z)"
+                  title="تراجع (Ctrl+Z)"
+                  aria-label="تراجع"
                 >
                   ↶
                 </button>
@@ -1315,6 +1316,18 @@ export default function App() {
                   type="button"
                   className="h-7 px-2 rounded-md hover:bg-[var(--secondary)] text-[var(--foreground)] font-medium transition-colors cursor-pointer whitespace-nowrap"
                 />
+                <div className="w-px h-4 bg-[var(--border)] mx-0.5" />
+                <button
+                  id="btnToggleA4Grid"
+                  type="button"
+                  dir="rtl"
+                  aria-pressed="true"
+                  title="إظهار / إخفاء شبكة صفحات A4"
+                  aria-label="إظهار أو إخفاء شبكة A4"
+                  className="h-7 px-2 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium transition-colors cursor-pointer whitespace-nowrap text-[11px]"
+                >
+                  شبكة <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>A4</span>
+                </button>
               </div>
 
               {/* Floating Piece Inspector (Appears cleanly only when a pattern piece is selected) */}
