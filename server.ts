@@ -514,9 +514,11 @@ async function createApp() {
       const body = req.body || {};
       const savePayload: Record<string, any> = {
         item: body.item,
-        imageBase64: body.imageBase64,
         mimeType: body.mimeType || 'image/jpeg',
       };
+      if (typeof body.imageBase64 === 'string' && body.imageBase64.trim()) {
+        savePayload.imageBase64 = body.imageBase64.trim().replace(/^data:[^;]+;base64,/i, '');
+      }
       if (typeof body.annotatedImageBase64 === 'string' && body.annotatedImageBase64.trim()) {
         savePayload.annotatedImageBase64 = body.annotatedImageBase64.trim().replace(/^data:[^;]+;base64,/i, '');
       }
@@ -537,7 +539,12 @@ async function createApp() {
           }
         } catch {}
       }
-      res.json(total !== undefined ? { ...result, total } : result);
+      const annotatedFileId = result?.annotatedFileId || result?.item?.annotatedFileId || '';
+      res.json({
+        ...result,
+        ...(annotatedFileId ? { annotatedFileId } : {}),
+        ...(total !== undefined ? { total } : {}),
+      });
     } catch (err: any) {
       console.error('[training/save]', err);
       res.status(502).json({ ok: false, error: String(err?.message || 'تعذر الحفظ في Google Drive') });

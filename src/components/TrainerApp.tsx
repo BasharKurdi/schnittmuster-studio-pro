@@ -436,13 +436,27 @@ async function renderAnnotatedImageBase64(
   markings: PhotoMarking[],
   info: { title: string; lines: string[]; notes?: string },
 ): Promise<string> {
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.crossOrigin = 'anonymous';
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Failed to load image for annotation render'));
-    el.src = imageSrc;
-  });
+  let localSrc = imageSrc;
+  let objectUrlToRevoke: string | null = null;
+  if (!imageSrc.startsWith('data:') && !imageSrc.startsWith('blob:')) {
+    const resp = await fetch(imageSrc);
+    if (!resp.ok) throw new Error(`تعذر تحميل الصورة الأصلية (HTTP ${resp.status})`);
+    const blob = await resp.blob();
+    objectUrlToRevoke = URL.createObjectURL(blob);
+    localSrc = objectUrlToRevoke;
+  }
+
+  let img: HTMLImageElement;
+  try {
+    img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('تعذر قراءة الصورة لتوليد النسخة المعدّلة'));
+      el.src = localSrc;
+    });
+  } finally {
+    if (objectUrlToRevoke) URL.revokeObjectURL(objectUrlToRevoke);
+  }
 
   const maxW = 900;
   const scale = Math.min(1, maxW / Math.max(1, img.naturalWidth || maxW));
@@ -772,8 +786,6 @@ export const TrainerApp: React.FC = () => {
     if (!nextPending) return;
 
     processingRef.current = true;
-    let cancelled = false;
-
     const run = async () => {
       updateQueueItem(nextPending.id, { status: 'processing', errorMsg: undefined });
       try {
@@ -806,60 +818,57 @@ export const TrainerApp: React.FC = () => {
         }
         const data = await res.json();
         const plan = data?.plan || data;
-        if (!cancelled) {
-          const parsedLayers: string[] = Array.isArray(plan?.skirtLayers)
-            ? plan.skirtLayers.map((l: any) => String(l?.role || l)).filter(Boolean)
-            : ['lining', 'main'];
-          updateQueueItem(nextPending.id, {
-            status: 'ready',
-            title: plan?.garmentTitle || nextPending.title,
-            category: plan?.category || 'dress',
-            neckline: plan?.neckline || 'crew',
-            collarType: plan?.collarType || 'none',
-            sleeveType: plan?.sleeveType || 'setIn',
-            closure: plan?.closure || 'pullover',
-            fabricSpecific: plan?.fabricSpecific || (plan?.fabric === 'jersey' ? 'jersey' : 'cotton'),
-            stretchPercent: Number(plan?.stretchPercent ?? (plan?.fabric === 'jersey' ? 30 : plan?.fabric === 'woven_stretch' ? 12 : 0)),
-            fit: plan?.fit || 'regular',
-            skirtStyle: plan?.skirtStyle || 'aline',
-            lengthPreset: inferLengthPreset(plan?.lengthCm),
-            hasPockets: Boolean(plan?.hasHipPocket || plan?.hasChestPocket || plan?.hasWeltPocket || plan?.hasKangarooPocket),
-            hasBelt: Boolean(plan?.hasBelt),
-            shapingType: plan?.shapingType || 'none',
-            slitPosition: Number(plan?.slitLengthCm || 0) > 0 ? (plan?.slitPosition || 'back') : 'none',
-            hasCape: Boolean(plan?.hasCape),
-            hasLining: Boolean(plan?.hasLining || plan?.useTailoredDraft || plan?.isCorsetGown),
-            isCorsetGown: Boolean(plan?.isCorsetGown),
-            corsetPanels: Number(plan?.corsetPanels || 8),
-            backClosureType: plan?.backClosureType || 'lacing',
-            hasBoningChannels: plan?.hasBoningChannels !== false,
-            skirtLayers: parsedLayers.length > 0 ? parsedLayers : ['lining', 'main'],
-            skirtLayersCount: parsedLayers.length || 2,
-            markings: buildSuggestedMarkings(plan),
-            rawPlan: plan,
-          });
-        }
+        const parsedLayers: string[] = Array.isArray(plan?.skirtLayers)
+          ? plan.skirtLayers.map((l: any) => String(l?.role || l)).filter(Boolean)
+          : ['lining', 'main'];
+        const autoNotes = Array.isArray(plan?.detectedDetails) && plan.detectedDetails.length > 0
+          ? plan.detectedDetails.slice(0, 4).join(' · ')
+          : (Array.isArray(plan?.constructionNotes) && plan.constructionNotes.length > 0 ? String(plan.constructionNotes[0]) : '');
+        updateQueueItem(nextPending.id, {
+          status: 'ready',
+          errorMsg: undefined,
+          title: plan?.garmentTitle || nextPending.title,
+          category: plan?.category || 'dress',
+          neckline: plan?.neckline || 'crew',
+          collarType: plan?.collarType || 'none',
+          sleeveType: plan?.sleeveType || 'setIn',
+          closure: plan?.closure || 'pullover',
+          fabricSpecific: plan?.fabricSpecific || (plan?.fabric === 'jersey' ? 'jersey' : 'cotton'),
+          stretchPercent: Number(plan?.stretchPercent ?? (plan?.fabric === 'jersey' ? 30 : plan?.fabric === 'woven_stretch' ? 12 : 0)),
+          fit: plan?.fit || 'regular',
+          skirtStyle: plan?.skirtStyle || 'aline',
+          lengthPreset: inferLengthPreset(plan?.lengthCm),
+          hasPockets: Boolean(plan?.hasHipPocket || plan?.hasChestPocket || plan?.hasWeltPocket || plan?.hasKangarooPocket),
+          hasBelt: Boolean(plan?.hasBelt),
+          shapingType: plan?.shapingType || 'none',
+          slitPosition: Number(plan?.slitLengthCm || 0) > 0 ? (plan?.slitPosition || 'back') : 'none',
+          hasCape: Boolean(plan?.hasCape),
+          hasLining: Boolean(plan?.hasLining || plan?.useTailoredDraft || plan?.isCorsetGown),
+          isCorsetGown: Boolean(plan?.isCorsetGown),
+          corsetPanels: Number(plan?.corsetPanels || 8),
+          backClosureType: plan?.backClosureType || 'lacing',
+          hasBoningChannels: plan?.hasBoningChannels !== false,
+          skirtLayers: parsedLayers.length > 0 ? parsedLayers : ['lining', 'main'],
+          skirtLayersCount: parsedLayers.length || 2,
+          notes: autoNotes || nextPending.notes,
+          markings: buildSuggestedMarkings(plan),
+          rawPlan: plan,
+        });
       } catch (err: any) {
-        if (!cancelled) {
-          updateQueueItem(nextPending.id, {
-            status: 'ready',
-            errorMsg: err?.message || 'تعذر التحليل التلقائي، يمكنك التعبئة يدوياً',
-          });
-        }
+        updateQueueItem(nextPending.id, {
+          status: 'ready',
+          errorMsg: err?.message || 'تعذر التحليل التلقائي، يمكنك التعبئة يدوياً',
+        });
       } finally {
         await new Promise((r) => setTimeout(r, 1500));
         processingRef.current = false;
-        // Trigger next effect tick if not paused
-        if (!cancelled && !pausedRef.current) {
+        if (!pausedRef.current) {
           setQueue((prev) => [...prev]);
         }
       }
     };
 
     run();
-    return () => {
-      cancelled = true;
-    };
   }, [queue, paused, updateQueueItem]);
 
   const advanceToNext = useCallback(
@@ -921,31 +930,29 @@ export const TrainerApp: React.FC = () => {
           markings: item.markings,
         };
 
-        let annotatedImageBase64: string | undefined;
-        try {
-          const annDataUrl = await renderAnnotatedImageBase64(item.imageDataUrl, item.markings, {
-            title: itemObj.title,
-            lines: buildAnnotatedInfoLines(itemObj),
-            notes: item.notes,
-          });
-          const annComma = annDataUrl.indexOf(',');
-          annotatedImageBase64 = annComma >= 0 ? annDataUrl.slice(annComma + 1) : annDataUrl;
-        } catch {
-          // Non-fatal if canvas render fails
+        const annDataUrl = await renderAnnotatedImageBase64(item.imageDataUrl, item.markings, {
+          title: itemObj.title,
+          lines: buildAnnotatedInfoLines(itemObj),
+          notes: item.notes,
+        });
+        const annComma = annDataUrl.indexOf(',');
+        const annotatedImageBase64 = annComma >= 0 ? annDataUrl.slice(annComma + 1) : annDataUrl;
+        if (!annotatedImageBase64 || annotatedImageBase64.length < 200) {
+          throw new Error('تعذر توليد الصورة المعدّلة (bearbeitet.jpg) — حاول مرة أخرى.');
         }
 
         const payload = hasExistingImage
           ? {
               item: itemObj,
               ...itemObj,
-              ...(annotatedImageBase64 ? { annotatedImageBase64 } : {}),
+              annotatedImageBase64,
             }
           : {
               item: itemObj,
               ...itemObj,
               imageBase64,
               mimeType: 'image/jpeg',
-              ...(annotatedImageBase64 ? { annotatedImageBase64 } : {}),
+              annotatedImageBase64,
             };
 
         const controller = new AbortController();
@@ -1095,16 +1102,15 @@ export const TrainerApp: React.FC = () => {
       const origImgSrc = getDriveItemImageUrl(editingDriveItem);
       let annotatedImageBase64: string | undefined;
       if (origImgSrc) {
-        try {
-          const annDataUrl = await renderAnnotatedImageBase64(origImgSrc, editingDriveItem.markings || [], {
-            title: editingDriveItem.title,
-            lines: buildAnnotatedInfoLines(editingDriveItem),
-            notes: editingDriveItem.notes,
-          });
-          const annComma = annDataUrl.indexOf(',');
-          annotatedImageBase64 = annComma >= 0 ? annDataUrl.slice(annComma + 1) : annDataUrl;
-        } catch {
-          // Non-fatal if canvas render fails
+        const annDataUrl = await renderAnnotatedImageBase64(origImgSrc, editingDriveItem.markings || [], {
+          title: editingDriveItem.title,
+          lines: buildAnnotatedInfoLines(editingDriveItem),
+          notes: editingDriveItem.notes,
+        });
+        const annComma = annDataUrl.indexOf(',');
+        annotatedImageBase64 = annComma >= 0 ? annDataUrl.slice(annComma + 1) : annDataUrl;
+        if (!annotatedImageBase64 || annotatedImageBase64.length < 200) {
+          throw new Error('تعذر توليد الصورة المعدّلة (bearbeitet.jpg)');
         }
       }
 
@@ -1411,9 +1417,33 @@ export const TrainerApp: React.FC = () => {
 
               {selectedItem ? (
                 <>
+                  {selectedItem.status === 'processing' && (
+                    <div className="text-[11px] text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5 font-medium">
+                      ⏳ جاري التحليل بالذكاء الاصطناعي وتعبئة الحقول...
+                    </div>
+                  )}
+                  {selectedItem.status !== 'processing' && selectedItem.rawPlan && !selectedItem.errorMsg && (
+                    <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 font-medium flex items-center justify-between gap-2">
+                      <span>✓ تم التحليل بالذكاء الاصطناعي وتعبئة الحقول تلقائياً</span>
+                      <button
+                        type="button"
+                        onClick={() => updateQueueItem(selectedItem.id, { status: 'pending', errorMsg: undefined })}
+                        className="px-2 py-0.5 rounded bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-800 text-[10px] font-semibold cursor-pointer"
+                      >
+                        إعادة التحليل
+                      </button>
+                    </div>
+                  )}
                   {selectedItem.errorMsg && (
-                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                      {selectedItem.errorMsg}
+                    <div className="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                      <span>✕ {selectedItem.errorMsg}</span>
+                      <button
+                        type="button"
+                        onClick={() => updateQueueItem(selectedItem.id, { status: 'pending', errorMsg: undefined })}
+                        className="px-2 py-0.5 rounded bg-rose-600 text-white hover:bg-rose-700 text-[10px] font-semibold cursor-pointer shrink-0"
+                      >
+                        إعادة التحليل
+                      </button>
                     </div>
                   )}
 
