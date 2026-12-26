@@ -1394,7 +1394,11 @@ export const TrainerApp: React.FC = () => {
   };
 
   return (
-    <div className="h-[100dvh] w-full overflow-y-auto bg-slate-50 text-slate-900 flex flex-col pb-12" dir="rtl">
+    <div
+      className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden bg-slate-50 text-slate-900 flex flex-col pb-12"
+      style={{ paddingBottom: 'max(3rem, env(safe-area-inset-bottom, 0px))' }}
+      dir="rtl"
+    >
       {/* Top Bar */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
         <div className="flex items-center gap-3 flex-wrap">
@@ -2526,7 +2530,7 @@ export const TrainerApp: React.FC = () => {
             const editOrigImgSrc = getDriveItemImageUrl(editingDriveItem);
             return (
             <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-              <div className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-4 flex flex-col gap-3 shadow-xl">
+              <div className="bg-white rounded-2xl w-[calc(100vw-16px)] max-w-xl max-h-[90dvh] overflow-y-auto p-4 flex flex-col gap-3 shadow-xl">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <h3 className="text-sm font-bold text-slate-800">تعديل المثال التدريبي</h3>
                   <button

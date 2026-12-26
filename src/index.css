@@ -157,6 +157,36 @@ a:focus-visible {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 4px);
 }
 
+html, body {
+  overflow-x: clip;
+}
+
+@media (max-width: 767px) {
+  /* Prevent mobile browsers from auto-zooming on input focus */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* Keep all floating CAD overlays strictly inside 360px-390px viewports */
+  #cadToolbox,
+  #cadOptsPopover,
+  #cadActionBar,
+  #pieceInspector {
+    max-width: calc(100vw - 16px) !important;
+  }
+
+  #cadToolbox {
+    padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
+  }
+
+  [role="dialog"] > div {
+    max-height: 92dvh;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
 /* Sewing Table Touch Mode */
 body.table-mode button,
 body.table-mode select,
