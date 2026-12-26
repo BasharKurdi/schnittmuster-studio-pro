@@ -676,6 +676,7 @@ export const TrainerApp: React.FC = () => {
   const [extraBackUrl, setExtraBackUrl] = useState<string>('');
   const [extraFabricUrl, setExtraFabricUrl] = useState<string>('');
   const [lastAnalyzedViews, setLastAnalyzedViews] = useState<string[]>([]);
+  const [lastUsedCorrections, setLastUsedCorrections] = useState<{ count: number; topics: string[] } | null>(null);
   const [activeMarking, setActiveMarking] = useState<PhotoMarking | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [failedImgIds, setFailedImgIds] = useState<Set<string>>(() => new Set());
@@ -890,6 +891,9 @@ export const TrainerApp: React.FC = () => {
           throw new Error(errJson?.error || `HTTP ${res.status}`);
         }
         const data = await res.json();
+        const usedCnt = Number(data?.usedCorrectionsCount || 0);
+        const usedTopics = Array.isArray(data?.usedCorrectionTopicsAr) ? data.usedCorrectionTopicsAr : [];
+        setLastUsedCorrections(usedCnt > 0 ? { count: usedCnt, topics: usedTopics } : null);
         const plan = data?.plan || data;
         const parsedLayers: string[] = Array.isArray(plan?.skirtLayers)
           ? plan.skirtLayers.map((l: any) => String(l?.role || l)).filter(Boolean)
@@ -1613,6 +1617,12 @@ export const TrainerApp: React.FC = () => {
                       {lastAnalyzedViews.length > 0 && (
                         <span className="text-[10px] text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">
                           تم التحليل من: {lastAnalyzedViews.join(' + ')}
+                        </span>
+                      )}
+                      {lastUsedCorrections && lastUsedCorrections.count > 0 && (
+                        <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                          استُخدمت {lastUsedCorrections.count} تصحيحات مشابهة من تدريبك
+                          {lastUsedCorrections.topics.length > 0 ? ` (${lastUsedCorrections.topics.join(' / ')})` : ''}
                         </span>
                       )}
                     </div>

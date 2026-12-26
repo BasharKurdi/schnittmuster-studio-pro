@@ -20,6 +20,7 @@ const MAX_TRAINING_IMAGE_BYTES = Math.floor(1.5 * 1024 * 1024);
 
 import { validateAndNormalizeAnalysis } from './src/utils/analysisQualityCheck.ts';
 import { sanitizeComposePlan } from './src/utils/aiPatternComposer.ts';
+import { selectRelevantCorrections } from './src/utils/correctionRetrieval.ts';
 
 const TAILORING_RECOGNITION_RULES = [
   'TAILORING RECOGNITION RULES (STRICT):',
@@ -1176,7 +1177,9 @@ async function createApp() {
       }
 
       // Step A.5: Optionally merge matching Google Drive training examples & corrections (non-blocking)
-      const mergedCorrections: string[] = [...learnedCorrections];
+      let mergedCorrections: string[] = [...learnedCorrections].slice(0, 5);
+      let usedCorrectionsCount = mergedCorrections.length;
+      let usedCorrectionTopicsAr: string[] = [];
       const mergedTrainingParts: any[] = [...trainingParts];
       if (isDriveBridgeConfigured()) {
         try {
@@ -1184,14 +1187,22 @@ async function createApp() {
             getDriveListCached(),
             getDriveCorrectionsCached(),
           ]);
-          const seenCorr = new Set(mergedCorrections);
-          for (const c of corrRes.corrections) {
-            const rule = sanitizeString(typeof c === 'string' ? c : c?.rule, 180);
-            if (rule && !seenCorr.has(rule) && mergedCorrections.length < 10) {
-              seenCorr.add(rule);
-              mergedCorrections.push(rule);
-            }
-          }
+          const markingLabels = Array.isArray(body.userMarkings)
+            ? body.userMarkings.map((m: any) => sanitizeString(m?.label, 40, '')).filter(Boolean)
+            : [];
+          const selected = selectRelevantCorrections(
+            [...learnedCorrections, ...(Array.isArray(corrRes.corrections) ? corrRes.corrections : [])],
+            {
+              inputMode,
+              detectedGroups,
+              userNotes,
+              markingLabels,
+              maxItems: 5,
+            },
+          );
+          mergedCorrections = selected.selectedRules;
+          usedCorrectionsCount = selected.usedCorrectionsCount;
+          usedCorrectionTopicsAr = selected.usedCorrectionTopicsAr;
           const matchedItems = listRes.items.filter((it: any) => categoryMatchesGroups(it?.category, detectedGroups));
           const fallbackItems = listRes.items.filter((it: any) => !matchedItems.includes(it));
           const chosen = [...matchedItems, ...fallbackItems].slice(0, 5);
@@ -1577,7 +1588,11 @@ async function createApp() {
         suggestedSlots: qualityCheck.extras.suggestedSlots,
         recommendedMuslinTest: qualityCheck.extras.recommendedMuslinTest,
       };
-      res.json({ plan: finalPlan });
+      res.json({
+        plan: finalPlan,
+        usedCorrectionsCount,
+        usedCorrectionTopicsAr,
+      });
     } catch (err: any) {
       const status = Number(err?.status || err?.statusCode) || 500;
       const msg = String(err?.message || 'Unexpected error');
