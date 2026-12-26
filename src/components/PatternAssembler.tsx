@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_BASE_MEASUREMENTS,
+  PATTERN_SLOT_META,
   getSlotLabelAr,
   type BaseMeasurements,
   type PatternSlot,
   type SavedPatternPart,
 } from '../types/patternPart';
 import {
+  computeFabricBadge,
   computeSeamAllowanceSvgPath,
   formatCutSpecSummaryAr,
+  generateCadPart,
   getInternalLineStyle,
 } from '../utils/cadPartGenerator';
 import {
@@ -34,6 +37,9 @@ import {
 import { CustomerManager } from './CustomerManager';
 import { SewingGuidePanel } from './SewingGuidePanel';
 import { PatternTextEditBar } from './PatternTextEditBar';
+import { AiPatternComposerBox } from './AiPatternComposerBox';
+import { type AiComposePlan } from '../utils/aiPatternComposer';
+import { STARTER_CATALOG } from '../utils/starterCatalog';
 import {
   applyPatternEditActions,
   type PatternEditAction,
@@ -938,8 +944,156 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
           )}
         </aside>
 
-        {/* Left / Main Workspace: Text Edit + Connection Check + 2D Sheet + Export */}
+        {/* Left / Main Workspace: AI Composer + Text Edit + Connection Check + 2D Sheet + Export */}
         <section className="lg:col-span-8 xl:col-span-9 flex flex-col gap-3 min-w-0">
+          <AiPatternComposerBox
+            availableDriveParts={libraryParts.map((p) => ({
+              id: p.id,
+              title: p.nameAr,
+              slot: p.slot,
+              fabricNameAr: p.fabricBadge?.fabricNameAr,
+              verified: p.verified,
+            }))}
+            availableCatalogTemplates={STARTER_CATALOG.map((t) => ({
+              id: t.id,
+              titleAr: t.titleAr,
+              slots: t.slots,
+              fabricTipAr: t.fabricTipAr,
+            }))}
+            currentParts={placedParts.map((pp) => ({
+              id: pp.part.id,
+              slot: pp.part.slot,
+              title: pp.part.nameAr,
+            }))}
+            canUndo={textEditUndoStack.length > 0}
+            onUndo={() => {
+              if (!textEditUndoStack.length) return;
+              const prev = textEditUndoStack[textEditUndoStack.length - 1];
+              setTextEditUndoStack((s) => s.slice(0, -1));
+              setPlacedParts(prev.placedParts);
+              setSeamAllowanceCm(prev.seamAllowanceCm);
+              setSplitCorsetPanels(prev.splitCorsetPanels);
+              setFabricWidthCm(prev.fabricWidthCm);
+              setLayMode(prev.layMode);
+              setTargetMeas(prev.targetMeas);
+            }}
+            onApplyPlan={async (plan: AiComposePlan) => {
+              // Save undo snapshot so user can undo smart compose with 1 click
+              const snapshot: PatternEditState = {
+                placedParts,
+                seamAllowanceCm,
+                splitCorsetPanels,
+                fabricWidthCm,
+                layMode,
+                targetMeas,
+              };
+              setTextEditUndoStack((prev) => [...prev.slice(-4), snapshot]);
+
+              const resolvedParts: SavedPatternPart[] = [];
+              for (const item of plan.partsToUse) {
+                let part: SavedPatternPart | null = null;
+                if (item.source === 'drive') {
+                  const local = libraryParts.find((lp) => lp.id === item.id);
+                  if (local?.geometry?.points?.length) {
+                    part = local;
+                  } else {
+                    try {
+                      const r = await fetch(`/api/pattern-parts/${encodeURIComponent(item.id)}`);
+                      const d = await r.json();
+                      if (r.ok && d?.ok && d?.part?.geometry) part = d.part;
+                    } catch (err) {
+                      console.warn('[AiComposer] Failed to load Drive part:', item.id, err);
+                    }
+                  }
+                } else if (item.source === 'catalog') {
+                  const tpl = STARTER_CATALOG.find(
+                    (t) => item.id === `catalog_${t.id}_${item.slot}` || item.id === t.id,
+                  );
+                  if (tpl) {
+                    const tplParts = tpl.buildTemplateParts(targetMeas);
+                    part = tplParts.find((tp) => tp.slot === item.slot) || null;
+                  }
+                }
+                if (!part) {
+                  const gen = generateCadPart(
+                    item.slot,
+                    {
+                      fabricSpecific: plan.options.isSheerOrLace ? 'lace' : 'satin',
+                      stretchPercent: plan.options.stretchPercent ?? 0,
+                      corsetPanels: plan.options.corsetPanels ? plan.options.corsetPanels * 2 : undefined,
+                    },
+                    targetMeas,
+                    {
+                      includeDarts: plan.options.includeDarts,
+                      includeBoning: plan.options.includeBoning,
+                      corsetPanels: plan.options.corsetPanels,
+                      includeLining: plan.options.includeLining,
+                    },
+                  );
+                  const color = PATTERN_SLOT_META.find((m) => m.slot === item.slot)?.defaultColor || '#0284c7';
+                  const nowIso = new Date().toISOString();
+                  part = {
+                    id: `generated_${item.slot}_${Date.now()}`,
+                    nameAr: item.titleAr || getSlotLabelAr(item.slot),
+                    slot: item.slot,
+                    sourceLabelAr: getSlotLabelAr(item.slot),
+                    color,
+                    verified: false,
+                    baseMeasurements: gen.baseMeasurements,
+                    anchors: gen.anchors,
+                    params: gen.params,
+                    geometry: gen.geometry,
+                    notesAr: item.reasonAr,
+                    cutSpec: gen.cutSpec,
+                    fabricBadge: computeFabricBadge(gen.params.fabricSpecific, gen.params.stretchPercent),
+                    createdAt: nowIso,
+                    updatedAt: nowIso,
+                  };
+                }
+                if (part) {
+                  // Apply suggested fabric/lining/boning options softly
+                  const updatedPart: SavedPatternPart = {
+                    ...part,
+                    params: {
+                      ...part.params,
+                      ...(plan.options.includeDarts !== undefined ? { includeDarts: plan.options.includeDarts } : {}),
+                      ...(plan.options.includeBoning !== undefined ? { includeBoning: plan.options.includeBoning } : {}),
+                      ...(plan.options.includeLining !== undefined ? { includeLining: plan.options.includeLining } : {}),
+                      ...(plan.options.corsetPanels !== undefined ? { corsetPanels: plan.options.corsetPanels } : {}),
+                    },
+                    fabricBadge: plan.options.fabricNameAr
+                      ? {
+                          ...(part.fabricBadge || computeFabricBadge(part.params.fabricSpecific, plan.options.stretchPercent ?? 0)),
+                          fabricNameAr: plan.options.fabricNameAr,
+                          ...(plan.options.isSheerOrLace !== undefined ? { isSheerOrLace: plan.options.isSheerOrLace } : {}),
+                          ...(plan.options.stretchPercent !== undefined ? { stretchPercent: plan.options.stretchPercent } : {}),
+                        }
+                      : part.fabricBadge,
+                  };
+                  resolvedParts.push(updatedPart);
+                }
+              }
+
+              if (plan.options.seamAllowanceCm !== undefined) setSeamAllowanceCm(plan.options.seamAllowanceCm);
+              if (plan.options.splitCorsetPanels !== undefined) setSplitCorsetPanels(plan.options.splitCorsetPanels);
+
+              const scaledNew = resolvedParts.map((p) => scalePartToMeasurements(p, targetMeas));
+              if (plan.mode === 'add_or_replace_parts' && placedParts.length > 0) {
+                const slotsToReplace = new Set(
+                  plan.partsToUse.filter((p) => p.replaceExistingSlot).map((p) => p.slot),
+                );
+                const kept = placedParts
+                  .filter((pp) => !slotsToReplace.has(pp.part.slot))
+                  .map((pp) => pp.part);
+                const merged = autoLayoutParts([...kept, ...scaledNew]);
+                setPlacedParts(merged);
+              } else {
+                setPlacedParts(autoLayoutParts(scaledNew));
+              }
+              setLoadedBanner(`🤖 ${plan.summaryAr}`);
+            }}
+          />
+
           <PatternTextEditBar
             state={{
               placedParts,

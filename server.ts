@@ -19,6 +19,7 @@ const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_TRAINING_IMAGE_BYTES = Math.floor(1.5 * 1024 * 1024);
 
 import { validateAndNormalizeAnalysis } from './src/utils/analysisQualityCheck.ts';
+import { sanitizeComposePlan } from './src/utils/aiPatternComposer.ts';
 
 const TAILORING_RECOGNITION_RULES = [
   'TAILORING RECOGNITION RULES (STRICT):',
@@ -1773,6 +1774,109 @@ async function createApp() {
         return;
       }
       res.status(502).json({ error: 'تعذر تحليل أمر التعديل عبر الذكاء الاصطناعي.' });
+    }
+  });
+
+  app.post('/api/pattern-compose/suggest', async (req, res) => {
+    try {
+      const ai = getAiClient();
+      if (!ai) {
+        res.status(503).json({ error: 'مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مُعد على الخادم حالياً.' });
+        return;
+      }
+
+      const body = req.body || {};
+      const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : '';
+      if (!instruction || instruction.length > 500) {
+        res.status(400).json({
+          error: !instruction
+            ? 'يرجى كتابة وصف الباترون المطلوب أولاً.'
+            : 'النص طويل جداً (الحد الأقصى 500 حرف). يرجى اختصاره.',
+        });
+        return;
+      }
+
+      // Strictly anonymized template & part metadata — never accept or forward customer PII
+      const safeDriveParts = Array.isArray(body.availableDriveParts)
+        ? body.availableDriveParts.slice(0, 100).map((p: any) => ({
+            id: sanitizeString(p?.id, 120, ''),
+            title: sanitizeString(p?.title, 100, ''),
+            slot: sanitizeString(p?.slot, 40, ''),
+            fabricNameAr: sanitizeString(p?.fabricNameAr, 40, ''),
+            verified: Boolean(p?.verified),
+          })).filter((p: any) => p.id && p.slot)
+        : [];
+
+      const safeCatalogTemplates = Array.isArray(body.availableCatalogTemplates)
+        ? body.availableCatalogTemplates.slice(0, 20).map((t: any) => ({
+            id: sanitizeString(t?.id, 80, ''),
+            titleAr: sanitizeString(t?.titleAr, 120, ''),
+            slots: Array.isArray(t?.slots) ? t.slots.map((s: any) => sanitizeString(s, 40, '')).filter(Boolean) : [],
+            fabricTipAr: sanitizeString(t?.fabricTipAr, 140, ''),
+          })).filter((t: any) => t.id)
+        : [];
+
+      const safeCurrentParts = Array.isArray(body.currentParts)
+        ? body.currentParts.slice(0, 20).map((p: any) => ({
+            id: sanitizeString(p?.id, 120, ''),
+            slot: sanitizeString(p?.slot, 40, ''),
+            title: sanitizeString(p?.title, 100, ''),
+          })).filter((p: any) => p.slot)
+        : [];
+
+      const systemInstruction =
+        `You are a strict JSON pattern composer for a 2D sewing-pattern assembler. ` +
+        `NEVER invent coordinates, body measurements, or template IDs. ` +
+        `Choose ONLY from the real IDs provided in availableDriveParts (source: "drive") or availableCatalogTemplates (source: "catalog"), ` +
+        `or use source: "generated_slot" with an official PatternSlot key if no saved template exists for that slot (and mark reasonAr as "مُولّد تلقائياً لعدم وجود قالب محفوظ").\n` +
+        `Official PatternSlot keys: collar, neckline, bodice, sleeve_right, sleeve_left, skirt, corset, waist_belt, train, pocket, closure_strip, motif_flower, pleat_gather, slit.\n` +
+        `If the user wants to ADD or REPLACE only specific part(s) (e.g. add a sleeve or replace the skirt) while keeping the rest of currentParts, set "mode": "add_or_replace_parts" and set "replaceExistingSlot": true when replacing.\n` +
+        `If the user asks for a complete new garment, set "mode": "replace_all".\n` +
+        `Return ONLY valid JSON matching:\n` +
+        `{"mode":"replace_all"|"add_or_replace_parts","selectedTemplateId":"optional","partsToUse":[{"source":"drive"|"catalog"|"generated_slot","id":"exact_id","slot":"PatternSlot","titleAr":"...","reasonAr":"...","replaceExistingSlot":false}],"options":{"seamAllowanceCm":1.5,"splitCorsetPanels":false,"includeDarts":true,"includeBoning":false,"corsetPanels":3,"includeLining":false,"fabricNameAr":"","isSheerOrLace":false,"stretchPercent":0},"summaryAr":"...","missingOrUnsupportedAr":"...","warningsAr":[]}`;
+
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const response = await ai.models.generateContent({
+        model,
+        contents: JSON.stringify({
+          instruction,
+          availableDriveParts: safeDriveParts,
+          availableCatalogTemplates: safeCatalogTemplates,
+          currentParts: safeCurrentParts,
+        }),
+        config: { systemInstruction, responseMimeType: 'application/json', maxOutputTokens: 1536 },
+      });
+
+      const rawText = String(response?.text || '')
+        .trim()
+        .replace(/^```(?:json)?/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        const first = rawText.indexOf('{');
+        const last = rawText.lastIndexOf('}');
+        if (first >= 0 && last > first) {
+          parsed = JSON.parse(rawText.slice(first, last + 1));
+        }
+      }
+      if (!parsed || typeof parsed !== 'object') {
+        res.status(502).json({ error: 'تعذر فهم استجابة المساعد الذكي.' });
+        return;
+      }
+
+      const plan = sanitizeComposePlan(parsed, safeDriveParts, safeCatalogTemplates);
+      res.json({ ok: true, plan });
+    } catch (err: any) {
+      const status = Number(err?.status || err?.statusCode) || 502;
+      console.error('[pattern-compose/suggest]', err);
+      if (status === 429 || String(err?.message || '').includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({ error: 'تم تجاوز حد الطلبات المؤقت. يرجى المحاولة بعد قليل.' });
+        return;
+      }
+      res.status(502).json({ error: 'تعذر اقتراح تجميع القوالب عبر الذكاء الاصطناعي.' });
     }
   });
 
