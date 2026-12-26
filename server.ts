@@ -542,7 +542,7 @@ async function createApp() {
       const annotatedFileId = result?.annotatedFileId || result?.item?.annotatedFileId || '';
       res.json({
         ...result,
-        ...(annotatedFileId ? { annotatedFileId } : {}),
+        ...(annotatedFileId ? { annotatedFileId, annotatedImageUrl: `/api/training/image/${encodeURIComponent(annotatedFileId)}` } : {}),
         ...(total !== undefined ? { total } : {}),
       });
     } catch (err: any) {

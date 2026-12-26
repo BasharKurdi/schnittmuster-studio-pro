@@ -40,6 +40,7 @@ interface QueueItem {
   notes: string;
   markings: PhotoMarking[];
   imageFileId?: string;
+  entryFolderId?: string;
   rawPlan?: any;
 }
 
@@ -899,6 +900,7 @@ export const TrainerApp: React.FC = () => {
         const itemObj: DriveTrainingItem = {
           id: item.id,
           ...(item.imageFileId ? { imageFileId: item.imageFileId, fileId: item.imageFileId } : {}),
+          ...(item.entryFolderId ? { entryFolderId: item.entryFolderId } : {}),
           createdAt: Date.now(),
           title: item.title.trim() || item.fileName,
           fileName: item.fileName,
@@ -1888,7 +1890,50 @@ export const TrainerApp: React.FC = () => {
                       <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-slate-100">
                         <button
                           type="button"
-                          onClick={() => setEditingDriveItem({ ...item })}
+                          onClick={() => {
+                            const origUrl = getDriveItemImageUrl(item);
+                            const qItem: QueueItem = {
+                              id: item.id,
+                              fileName: item.fileName || `${item.title || 'item'}.jpg`,
+                              fileSize: Number(item.fileSize) || 0,
+                              imageDataUrl: origUrl,
+                              status: 'ready',
+                              title: item.title || '',
+                              category: item.category || 'dress',
+                              neckline: item.neckline || 'crew',
+                              collarType: item.collarType || 'none',
+                              sleeveType: item.sleeveType || 'setIn',
+                              closure: item.closure || 'pullover',
+                              fabricSpecific: item.fabricSpecific || 'cotton',
+                              stretchPercent: Number(item.stretchPercent) || 0,
+                              fit: item.fit || 'regular',
+                              skirtStyle: item.skirtStyle || 'aline',
+                              lengthPreset: item.lengthPreset || 'long',
+                              hasPockets: Boolean(item.hasPockets),
+                              hasBelt: Boolean(item.hasBelt),
+                              shapingType: item.shapingType || 'none',
+                              slitPosition: item.slitPosition || 'none',
+                              hasCape: Boolean(item.hasCape),
+                              hasLining: Boolean(item.hasLining),
+                              isCorsetGown: Boolean(item.isCorsetGown),
+                              corsetPanels: Number(item.corsetPanels) || 8,
+                              backClosureType: item.backClosureType || 'lacing',
+                              hasBoningChannels: item.hasBoningChannels !== false,
+                              skirtLayers: Array.isArray(item.skirtLayers) && item.skirtLayers.length > 0 ? item.skirtLayers : ['lining', 'main'],
+                              skirtLayersCount: Number(item.skirtLayersCount) || (Array.isArray(item.skirtLayers) ? item.skirtLayers.length : 2),
+                              notes: item.notes || '',
+                              markings: Array.isArray(item.markings) ? item.markings.map((m) => ({ ...m })) : [],
+                              imageFileId: item.imageFileId || item.fileId,
+                              entryFolderId: item.entryFolderId,
+                            };
+                            setQueue((prev) => {
+                              const exists = prev.some((x) => x.id === qItem.id);
+                              return exists ? prev.map((x) => (x.id === qItem.id ? qItem : x)) : [qItem, ...prev];
+                            });
+                            setSelectedId(qItem.id);
+                            setSaveError('');
+                            setTab('workshop');
+                          }}
                           className="text-[11px] font-semibold text-indigo-600 hover:underline"
                         >
                           تعديل
