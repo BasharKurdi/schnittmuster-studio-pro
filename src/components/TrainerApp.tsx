@@ -39,12 +39,15 @@ interface QueueItem {
   skirtLayersCount: number;
   notes: string;
   markings: PhotoMarking[];
+  imageFileId?: string;
   rawPlan?: any;
 }
 
 interface DriveTrainingItem {
   id: string;
   fileId?: string;
+  imageFileId?: string;
+  imageUrl?: string;
   fileName?: string;
   fileSize?: number;
   createdAt?: number;
@@ -346,6 +349,12 @@ function downloadTextFile(filename: string, content: string, mime = 'application
   URL.revokeObjectURL(url);
 }
 
+function getDriveItemImageUrl(item: DriveTrainingItem): string {
+  if (item.imageUrl) return item.imageUrl;
+  const fid = item.imageFileId || item.fileId || '';
+  return fid ? `/api/training/image/${encodeURIComponent(fid)}` : '';
+}
+
 export const TrainerApp: React.FC = () => {
   const [tab, setTab] = useState<'workshop' | 'library'>('workshop');
   const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
@@ -355,6 +364,7 @@ export const TrainerApp: React.FC = () => {
   const [loadingDrive, setLoadingDrive] = useState(false);
   const [showSketch, setShowSketch] = useState(true);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [failedImgIds, setFailedImgIds] = useState<Set<string>>(() => new Set());
 
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -617,12 +627,17 @@ export const TrainerApp: React.FC = () => {
       setSavingId(item.id);
       setSaveError(null);
       try {
-        const resizedDataUrl = await resizeImageDataUrl(item.imageDataUrl, 768);
-        const commaIdx = resizedDataUrl.indexOf(',');
-        const imageBase64 = commaIdx >= 0 ? resizedDataUrl.slice(commaIdx + 1) : resizedDataUrl;
+        const hasExistingImage = Boolean(item.imageFileId);
+        let imageBase64: string | undefined;
+        if (!hasExistingImage) {
+          const resizedDataUrl = await resizeImageDataUrl(item.imageDataUrl, 768);
+          const commaIdx = resizedDataUrl.indexOf(',');
+          imageBase64 = commaIdx >= 0 ? resizedDataUrl.slice(commaIdx + 1) : resizedDataUrl;
+        }
 
         const itemObj: DriveTrainingItem = {
           id: item.id,
+          ...(item.imageFileId ? { imageFileId: item.imageFileId, fileId: item.imageFileId } : {}),
           createdAt: Date.now(),
           title: item.title.trim() || item.fileName,
           fileName: item.fileName,
@@ -654,12 +669,14 @@ export const TrainerApp: React.FC = () => {
           markings: item.markings,
         };
 
-        const payload = {
-          item: itemObj,
-          ...itemObj,
-          imageBase64,
-          mimeType: 'image/jpeg',
-        };
+        const payload = hasExistingImage
+          ? { item: itemObj, ...itemObj }
+          : {
+              item: itemObj,
+              ...itemObj,
+              imageBase64,
+              mimeType: 'image/jpeg',
+            };
 
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 30000);
@@ -678,11 +695,22 @@ export const TrainerApp: React.FC = () => {
         if (!res.ok || savedData?.ok !== true) {
           throw new Error(savedData?.error || 'تعذر الحفظ في Google Drive');
         }
+        const savedImageFileId =
+          savedData?.item?.imageFileId ||
+          savedData?.imageFileId ||
+          savedData?.item?.fileId ||
+          savedData?.fileId ||
+          item.imageFileId;
+
         const savedItem: DriveTrainingItem = {
           ...itemObj,
           ...(savedData?.item || {}),
           id: savedData?.item?.id || savedData?.id || itemObj.id,
-          fileId: savedData?.item?.fileId || savedData?.fileId,
+          imageFileId: savedImageFileId,
+          fileId: savedImageFileId,
+          imageUrl:
+            savedData?.item?.imageUrl ||
+            (savedImageFileId ? `/api/training/image/${encodeURIComponent(savedImageFileId)}` : ''),
         };
 
         setDriveItems((prev) => {
@@ -695,7 +723,11 @@ export const TrainerApp: React.FC = () => {
           fetchDriveList();
         }
 
-        updateQueueItem(item.id, { status: 'saved', errorMsg: undefined });
+        updateQueueItem(item.id, {
+          status: 'saved',
+          errorMsg: undefined,
+          imageFileId: savedImageFileId,
+        });
         setSaveError(null);
         showToast(`تم حفظ "${itemObj.title}" في Google Drive ✅`);
         advanceToNext(item.id);
@@ -1399,11 +1431,11 @@ export const TrainerApp: React.FC = () => {
                     )}
                     <button
                       type="button"
-                      disabled={savingId === selectedItem.id}
+                      disabled={savingId !== null}
                       onClick={() => handleSaveToDrive(selectedItem)}
                       className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-bold shadow-sm transition-colors cursor-pointer"
                     >
-                      {savingId === selectedItem.id ? 'جاري الحفظ في Drive...' : 'حفظ في Drive والتالي (Enter) ✅'}
+                      {savingId !== null ? 'جاري الحفظ في Drive...' : 'حفظ في Drive والتالي (Enter) ✅'}
                     </button>
                     <button
                       type="button"
@@ -1484,57 +1516,71 @@ export const TrainerApp: React.FC = () => {
             <div className="text-center py-16 text-sm text-slate-400">لا توجد أمثلة مطابقة في مكتبة Google Drive</div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-              {filteredDriveItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col shadow-2xs"
-                >
-                  <div className="aspect-[4/3] bg-slate-100 relative overflow-hidden">
-                    {item.fileId ? (
-                      <img
-                        src={`/api/training/image/${encodeURIComponent(item.fileId)}`}
-                        alt={item.title}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
-                        بدون صورة
+              {filteredDriveItems.map((item) => {
+                const imgSrc = getDriveItemImageUrl(item);
+                const showImg = Boolean(imgSrc) && !failedImgIds.has(item.id);
+                return (
+                  <div
+                    key={item.id}
+                    className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col shadow-2xs"
+                  >
+                    <div className="aspect-[4/3] bg-slate-100 relative overflow-hidden">
+                      {showImg ? (
+                        <img
+                          src={imgSrc}
+                          alt={item.title}
+                          loading="lazy"
+                          onError={() =>
+                            setFailedImgIds((prev) => {
+                              const next = new Set(prev);
+                              next.add(item.id);
+                              return next;
+                            })
+                          }
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                          بدون صورة
+                        </div>
+                      )}
+                      <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-900/75 text-white">
+                        {catLabel(item.category)}
+                      </span>
+                    </div>
+                    <div className="p-2.5 flex flex-col gap-1.5 flex-1">
+                      <div className="text-xs font-bold text-slate-800 truncate">{item.title}</div>
+                      {item.summary && (
+                        <div className="text-[11px] text-slate-500 line-clamp-2">{item.summary}</div>
+                      )}
+                      <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => setEditingDriveItem({ ...item })}
+                          className="text-[11px] font-semibold text-indigo-600 hover:underline"
+                        >
+                          تعديل
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDriveItem(item.id)}
+                          className="text-[11px] font-semibold text-rose-600 hover:underline"
+                        >
+                          حذف
+                        </button>
                       </div>
-                    )}
-                    <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-900/75 text-white">
-                      {catLabel(item.category)}
-                    </span>
-                  </div>
-                  <div className="p-2.5 flex flex-col gap-1.5 flex-1">
-                    <div className="text-xs font-bold text-slate-800 truncate">{item.title}</div>
-                    {item.summary && (
-                      <div className="text-[11px] text-slate-500 line-clamp-2">{item.summary}</div>
-                    )}
-                    <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-slate-100">
-                      <button
-                        type="button"
-                        onClick={() => setEditingDriveItem({ ...item })}
-                        className="text-[11px] font-semibold text-indigo-600 hover:underline"
-                      >
-                        تعديل
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteDriveItem(item.id)}
-                        className="text-[11px] font-semibold text-rose-600 hover:underline"
-                      >
-                        حذف
-                      </button>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
           {/* Quick Edit Modal for Drive Item */}
-          {editingDriveItem && (
+          {editingDriveItem && (() => {
+            const editImgSrc = getDriveItemImageUrl(editingDriveItem);
+            const showEditImg = Boolean(editImgSrc) && !failedImgIds.has(editingDriveItem.id);
+            return (
             <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
               <div className="bg-white rounded-2xl max-w-md w-full p-4 flex flex-col gap-3 shadow-xl">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
@@ -1546,6 +1592,24 @@ export const TrainerApp: React.FC = () => {
                   >
                     ×
                   </button>
+                </div>
+                <div className="w-full h-40 rounded-xl bg-slate-100 overflow-hidden border border-slate-200 flex items-center justify-center">
+                  {showEditImg ? (
+                    <img
+                      src={editImgSrc}
+                      alt={editingDriveItem.title}
+                      onError={() =>
+                        setFailedImgIds((prev) => {
+                          const next = new Set(prev);
+                          next.add(editingDriveItem.id);
+                          return next;
+                        })
+                      }
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-xs text-slate-400">بدون صورة</span>
+                  )}
                 </div>
                 <label className="flex flex-col gap-1 text-xs">
                   <span className="font-semibold text-slate-600">العنوان</span>
@@ -1595,7 +1659,8 @@ export const TrainerApp: React.FC = () => {
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
         </main>
       )}
     </div>

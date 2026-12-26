@@ -484,7 +484,17 @@ async function createApp() {
   app.get('/api/training/list', async (_req, res) => {
     try {
       const data = await getDriveListCached();
-      res.json(data);
+      const items = (data.items || []).map((item: any) => {
+        if (!item || typeof item !== 'object') return item;
+        const fid = String(item.imageFileId || item.fileId || '').trim();
+        return {
+          ...item,
+          imageFileId: item.imageFileId || fid || undefined,
+          fileId: item.fileId || fid || undefined,
+          imageUrl: fid ? `/api/training/image/${encodeURIComponent(fid)}` : '',
+        };
+      });
+      res.json({ ...data, items });
     } catch (err: any) {
       console.warn('[training/list]', err?.message || err);
       res.status(502).json({ configured: isDriveBridgeConfigured(), items: [], error: String(err?.message || 'Drive list failed') });
@@ -573,13 +583,14 @@ async function createApp() {
         return;
       }
       const result = await callDriveBridge('get_image', { fileId });
-      const rawB64 = typeof result?.imageBase64 === 'string' ? result.imageBase64.trim() : '';
+      const rawCandidate = result?.imageBase64 || result?.base64 || result?.data;
+      const rawB64 = typeof rawCandidate === 'string' ? rawCandidate.trim() : '';
       if (!rawB64) {
         res.status(404).send('Image not found');
         return;
       }
-      const cleaned = rawB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
-      const mime = typeof result?.mimeType === 'string' && ALLOWED_MIMES.has(result.mimeType.toLowerCase().trim())
+      const cleaned = rawB64.replace(/^data:[^;]+;base64,/i, '');
+      const mime = typeof result?.mimeType === 'string' && result.mimeType.trim()
         ? result.mimeType.toLowerCase().trim()
         : 'image/jpeg';
       const buf = Buffer.from(cleaned, 'base64');
