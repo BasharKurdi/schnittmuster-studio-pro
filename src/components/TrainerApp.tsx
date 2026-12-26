@@ -1506,6 +1506,38 @@ export const TrainerApp: React.FC = () => {
                     </div>
                   )}
 
+                  {(selectedItem.rawPlan?.multiPartSummary ||
+                    (Array.isArray(selectedItem.rawPlan?.detectedComponents) && selectedItem.rawPlan.detectedComponents.length > 0) ||
+                    (Array.isArray(selectedItem.rawPlan?.detectedViews) && selectedItem.rawPlan.detectedViews.length > 1)) && (
+                    <div className="text-[11px] text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold">
+                        <span>تفكيك التصميم:</span>
+                        {Array.isArray(selectedItem.rawPlan?.detectedViews) && selectedItem.rawPlan.detectedViews.length > 1 && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-100 text-[10px]">
+                            {selectedItem.rawPlan.detectedViews.length} مناظر
+                          </span>
+                        )}
+                      </div>
+                      {selectedItem.rawPlan?.multiPartSummary && (
+                        <div>{selectedItem.rawPlan.multiPartSummary}</div>
+                      )}
+                      {Array.isArray(selectedItem.rawPlan?.detectedComponents) && selectedItem.rawPlan.detectedComponents.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {selectedItem.rawPlan.detectedComponents.map((comp: any, idx: number) => (
+                            <span
+                              key={idx}
+                              className="px-1.5 py-0.5 rounded bg-white border border-sky-200 text-[10px] text-slate-800"
+                            >
+                              {comp.nameAr}
+                              {comp.isRemovable ? ' (قابل للفصل)' : ''}
+                              {comp.needsSeparatePattern ? ' · باترون منفصل' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {showSketch && (
                     <TechnicalFlatSketch plan={buildPlanFromQueueItem(selectedItem)} lang="ar" />
                   )}

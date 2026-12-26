@@ -321,6 +321,46 @@ const PATTERN_RESPONSE_SCHEMA = {
         required: ['name', 'cutQty', 'onFold', 'points'],
       },
     },
+    multiPartSummary: {
+      type: 'string',
+      description: 'Optional short Arabic summary of multi-view / multi-part / multi-layer garment structure.',
+    },
+    detectedViews: {
+      type: 'array',
+      description: 'Optional list of detected views (front, back, side, detail) with Arabic description and optional bounding box percentages.',
+      items: {
+        type: 'object',
+        properties: {
+          view: { type: 'string', enum: ['front', 'back', 'side', 'detail'] },
+          descriptionAr: { type: 'string' },
+          xPct: { type: 'number' },
+          yPct: { type: 'number' },
+          wPct: { type: 'number' },
+          hPct: { type: 'number' },
+        },
+        required: ['view', 'descriptionAr'],
+      },
+    },
+    detectedComponents: {
+      type: 'array',
+      description: 'Optional list of additional secondary garment components (isPrimary=false, e.g. detachable cape, overskirt, bolero, jacket, separate top).',
+      items: {
+        type: 'object',
+        properties: {
+          nameAr: { type: 'string' },
+          category: { type: 'string' },
+          isRemovable: { type: 'boolean' },
+          fabricSpecific: { type: 'string' },
+          stretchPercent: { type: 'number' },
+          fit: { type: 'string' },
+          lengthCm: { type: 'number' },
+          notesAr: { type: 'string' },
+          needsSeparatePattern: { type: 'boolean' },
+          suggestedShapeIds: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['nameAr', 'category', 'isRemovable', 'needsSeparatePattern'],
+      },
+    },
   },
   required: [
     'garmentTitle',
@@ -947,8 +987,96 @@ async function createApp() {
         }
       }
 
+      // Step A.2: Fast structure pre-scan (multi-view, multi-part, layer breakdown) with safe timeout fallback
+      let preScan: {
+        isMultiView: boolean;
+        views: Array<{ view: 'front' | 'back' | 'side' | 'detail'; descriptionAr: string; xPct?: number; yPct?: number; wPct?: number; hPct?: number }>;
+        garmentParts: Array<{ nameAr: string; category: string; isPrimary: boolean; isRemovable: boolean }>;
+        layerBreakdown: Array<{ role: 'lining' | 'tulle' | 'main' | 'lace_overlay' | 'peplum' | 'overskirt'; nameAr: string; area: 'bodice' | 'skirt' | 'sleeve' | 'cape' | 'full' }>;
+        multiPartSummary: string;
+      } | null = null;
+      try {
+        const preScanPrompt =
+          `Inspect the photo(s) quickly ONLY for structural layout and return ONLY compact valid JSON with:\n` +
+          `- "isMultiView": boolean (true if a single image is a collage showing multiple angles like front+back, or multiple views are present)\n` +
+          `- "views": array of {"view": "front"|"back"|"side"|"detail", "descriptionAr": "short Arabic label", "xPct": 0-100, "yPct": 0-100, "wPct": 0-100, "hPct": 0-100} (include box percentages when multiple views share one image)\n` +
+          `- "garmentParts": array of clearly separate garments/parts (e.g. main dress, detachable cape, bolero, jacket, overskirt, pants, belt) -> {"nameAr": "Arabic name", "category": "dress|jacket|coat|blazer|top|pants|skirt|abaya|cape|bolero|overskirt|belt|other", "isPrimary": boolean, "isRemovable": boolean}\n` +
+          `- "layerBreakdown": array of visible fabric layers -> {"role": "lining"|"tulle"|"main"|"lace_overlay"|"peplum"|"overskirt", "nameAr": "Arabic name", "area": "bodice"|"skirt"|"sleeve"|"cape"|"full"}\n` +
+          `- "multiPartSummary": one short Arabic sentence summarizing the detected views, parts, and layers.\n` +
+          `Do NOT draft pattern measurements yet.`;
+        const preScanRes: any = await Promise.race([
+          ai.models.generateContent({
+            model,
+            contents: [...imageParts, preScanPrompt],
+            config: { responseMimeType: 'application/json', temperature: 0, maxOutputTokens: 1024 },
+          }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Pre-scan timeout')), 12000)),
+        ]);
+        const preParsed = safeParseJson(preScanRes?.text || '');
+        if (preParsed && typeof preParsed === 'object') {
+          const allowedViews = ['front', 'back', 'side', 'detail'] as const;
+          const allowedRoles = ['lining', 'tulle', 'main', 'lace_overlay', 'peplum', 'overskirt'] as const;
+          const allowedAreas = ['bodice', 'skirt', 'sleeve', 'cape', 'full'] as const;
+          const views = Array.isArray(preParsed.views)
+            ? preParsed.views
+                .filter((v: any) => v && typeof v === 'object')
+                .slice(0, 6)
+                .map((v: any) => ({
+                  view: (allowedViews as readonly string[]).includes(v.view) ? v.view : 'front',
+                  descriptionAr: sanitizeString(v.descriptionAr, 80, 'منظر أمامي'),
+                  ...(v.xPct !== undefined ? { xPct: Math.round(clampNum(v.xPct, 0, 100, 0)) } : {}),
+                  ...(v.yPct !== undefined ? { yPct: Math.round(clampNum(v.yPct, 0, 100, 0)) } : {}),
+                  ...(v.wPct !== undefined ? { wPct: Math.round(clampNum(v.wPct, 1, 100, 100)) } : {}),
+                  ...(v.hPct !== undefined ? { hPct: Math.round(clampNum(v.hPct, 1, 100, 100)) } : {}),
+                }))
+            : [];
+          const garmentParts = Array.isArray(preParsed.garmentParts)
+            ? preParsed.garmentParts
+                .filter((p: any) => p && typeof p === 'object')
+                .slice(0, 8)
+                .map((p: any, idx: number) => ({
+                  nameAr: sanitizeString(p.nameAr, 60, idx === 0 ? 'القطعة الرئيسية' : 'قطعة إضافية'),
+                  category: sanitizeString(p.category, 30, 'other'),
+                  isPrimary: Boolean(p.isPrimary ?? idx === 0),
+                  isRemovable: Boolean(p.isRemovable),
+                }))
+            : [];
+          const layerBreakdown = Array.isArray(preParsed.layerBreakdown)
+            ? preParsed.layerBreakdown
+                .filter((l: any) => l && typeof l === 'object')
+                .slice(0, 8)
+                .map((l: any) => ({
+                  role: (allowedRoles as readonly string[]).includes(l.role) ? l.role : 'main',
+                  nameAr: sanitizeString(l.nameAr, 60, 'طبقة رئيسية'),
+                  area: (allowedAreas as readonly string[]).includes(l.area) ? l.area : 'full',
+                }))
+            : [];
+          preScan = {
+            isMultiView: Boolean(preParsed.isMultiView || views.length > 1),
+            views,
+            garmentParts,
+            layerBreakdown,
+            multiPartSummary: sanitizeString(preParsed.multiPartSummary, 220, ''),
+          };
+        }
+      } catch (preErr) {
+        console.warn('[extract-pattern] Step A.2 structure pre-scan skipped (fallback to normal analysis):', preErr);
+        preScan = null;
+      }
+
       // Step B: Targeted shape list for the detected garment group(s) (+ safety net if unclear)
       const targetedShapeIds = getShapeIdsForGarment(detectedGroups);
+
+      const preScanBlock = preScan
+        ? `STRUCTURE PRE-SCAN RESULT (Step 1 — use this to separate views, parts, and layers cleanly):\n` +
+          `${JSON.stringify(preScan)}\n` +
+          `PART-BY-PART WORKING RULES:\n` +
+          `1. Separate views: Use any detected back view specifically for back neckline, closure (closure, backClosureType), train (backTrainCm), and back seams — NEVER mix front and back details.\n` +
+          `2. Separate garment parts: Analyze the primary garment (isPrimary=true) in all main JSON fields. For EVERY additional secondary part (isPrimary=false, e.g. detachable cape, overskirt, jacket, bolero, separate top), populate "detectedComponents" with nameAr, category, isRemovable, fabricSpecific, stretchPercent (follow the Fabric & Stretch Rule), fit, lengthCm, notesAr, needsSeparatePattern, and suggestedShapeIds (ONLY exact IDs from the relevant CAD shape list below).\n` +
+          `3. Preserve layers individually: Map every layer from layerBreakdown into "skirtLayers" (for skirts/dresses) or as clear Arabic notes in detectedComponents[].notesAr.\n` +
+          `4. CAD handoff: Pass exact shapeIds to the app's parametric formulas; use customPieces ONLY for unusual shapes not covered by the fixed shapes.\n` +
+          `Also populate optional "detectedViews" and "multiPartSummary" in your JSON output.\n\n`
+        : '';
 
       const markingsBlock = userMarkings.length
         ? `HIGHEST PRIORITY — User-drawn markings on the current target photo:\n` +
@@ -971,6 +1099,7 @@ async function createApp() {
         `Step 4 (Lower Body & Length): Identify skirtStyle, skirtTiers, waistPosition, waistbandWidthCm (2-12), shapingType, pleatCount (0-12), pleatDepthCm (0-8), gatherRatio, slitLengthCm, slitPosition, backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand. For bridal/layered evening gowns, populate skirtLayers (lining, tulle, main, lace_overlay — each with style, fabricType in Arabic, and hasTrain).\n` +
         `Step 5 (Closures, Pockets, Trims & Motifs): Identify closure, buttonCount, isDoubleBreasted, hasChestPocket, hasHipPocket, hasPocketFlap, hasKangarooPocket, hasWeltPocket, hasBelt, hasBeltLoops, hasBowTie, hasRuffleCollar, hasOversizedBow. Populate "motifs" for any visible print/logo, 3D flower, embroidery, patch, lace border, or allover fabric pattern with layoutType, offsetTopCm, offsetCenterCm, and widthCm/heightCm scaled to bust=${measurements.bust} cm (needsTemplate=true ONLY for sewn fabric 3D parts, NEVER for print or allover_pattern).\n` +
         `Step 6 (Targeted CAD Shapes & Bespoke Curves): Pick up to 10 exact matching IDs for "shapeIds" from the curated list below (${targetedShapeIds.length} relevant shapes), plus up to 12 curved "customPieces" for any unique detail not covered.\n\n` +
+        preScanBlock +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
         (userNotes ? `Additional user tailoring note (HIGH PRIORITY): ${userNotes}\n` : '') +
         markingsBlock +
@@ -1121,6 +1250,50 @@ async function createApp() {
           : [],
         shapeIds: validShapeIds,
         warnings,
+        ...(() => {
+          const allowedViews = ['front', 'back', 'side', 'detail'] as const;
+          const rawViews = Array.isArray(parsed?.detectedViews) && parsed.detectedViews.length > 0
+            ? parsed.detectedViews
+            : (preScan?.views || []);
+          const detectedViews = rawViews
+            .filter((v: any) => v && typeof v === 'object')
+            .slice(0, 6)
+            .map((v: any) => ({
+              view: (allowedViews as readonly string[]).includes(v.view) ? v.view : 'front',
+              descriptionAr: sanitizeString(v.descriptionAr, 80, 'منظر أمامي'),
+              ...(v.xPct !== undefined ? { xPct: Math.round(clampNum(v.xPct, 0, 100, 0)) } : {}),
+              ...(v.yPct !== undefined ? { yPct: Math.round(clampNum(v.yPct, 0, 100, 0)) } : {}),
+              ...(v.wPct !== undefined ? { wPct: Math.round(clampNum(v.wPct, 1, 100, 100)) } : {}),
+              ...(v.hPct !== undefined ? { hPct: Math.round(clampNum(v.hPct, 1, 100, 100)) } : {}),
+            }));
+          const rawComponents = Array.isArray(parsed?.detectedComponents) ? parsed.detectedComponents : [];
+          const detectedComponents = rawComponents
+            .filter((c: any) => c && typeof c === 'object' && typeof c.nameAr === 'string' && c.nameAr.trim())
+            .slice(0, 8)
+            .map((c: any) => ({
+              nameAr: sanitizeString(c.nameAr, 60, 'قطعة إضافية'),
+              category: sanitizeString(c.category, 30, 'other'),
+              isRemovable: Boolean(c.isRemovable),
+              fabricSpecific: sanitizeString(c.fabricSpecific, 40, ''),
+              stretchPercent: Math.round(clampNum(c.stretchPercent, 0, 50, 0)),
+              fit: sanitizeString(c.fit, 24, 'regular'),
+              ...(c.lengthCm !== undefined ? { lengthCm: Math.round(clampNum(c.lengthCm, 15, 220, 60)) } : {}),
+              notesAr: sanitizeString(c.notesAr, 200, ''),
+              needsSeparatePattern: Boolean(c.needsSeparatePattern),
+              suggestedShapeIds: Array.isArray(c.suggestedShapeIds)
+                ? c.suggestedShapeIds
+                    .map((id: unknown) => String(id || '').trim())
+                    .filter((id: string) => VALID_SHAPE_ID_SET.has(id))
+                    .slice(0, 6)
+                : [],
+            }));
+          const multiPartSummary = sanitizeString(parsed?.multiPartSummary || preScan?.multiPartSummary, 220, '');
+          return {
+            ...(detectedViews.length > 0 ? { detectedViews } : {}),
+            ...(detectedComponents.length > 0 ? { detectedComponents } : {}),
+            ...(multiPartSummary ? { multiPartSummary } : {}),
+          };
+        })(),
       };
       res.json({ plan });
     } catch (err: any) {

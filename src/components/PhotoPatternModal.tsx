@@ -717,6 +717,38 @@ export function PhotoPatternModal({
                     </div>
                   )}
 
+                  {((plan as any).multiPartSummary ||
+                    (Array.isArray((plan as any).detectedComponents) && (plan as any).detectedComponents.length > 0) ||
+                    (Array.isArray((plan as any).detectedViews) && (plan as any).detectedViews.length > 1)) && (
+                    <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-2.5 space-y-1.5 text-[11px] text-sky-900 dark:text-sky-200">
+                      <div className="flex flex-wrap items-center gap-2 font-semibold">
+                        <span>تفكيك التصميم متعدد الأجزاء / المناظر:</span>
+                        {Array.isArray((plan as any).detectedViews) && (plan as any).detectedViews.length > 1 && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-[10px]">
+                            {(plan as any).detectedViews.length} مناظر
+                          </span>
+                        )}
+                      </div>
+                      {(plan as any).multiPartSummary && (
+                        <div>{(plan as any).multiPartSummary}</div>
+                      )}
+                      {Array.isArray((plan as any).detectedComponents) && (plan as any).detectedComponents.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {(plan as any).detectedComponents.map((comp: any, idx: number) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-0.5 rounded-md border border-sky-500/30 bg-[var(--card)] text-[10px] text-[var(--foreground)]"
+                            >
+                              {comp.nameAr}
+                              {comp.isRemovable ? ' (قابل للفصل)' : ''}
+                              {comp.needsSeparatePattern ? ' · يُنصح بباترون منفصل' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {plan.detectedDetails.length > 0 && (
                     <div className="space-y-1.5">
                       <div className="text-[11px] font-medium text-[var(--muted-foreground)]">{t.detailsTitle}</div>
