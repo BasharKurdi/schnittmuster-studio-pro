@@ -671,6 +671,9 @@ export const TrainerApp: React.FC = () => {
   const [showSketch, setShowSketch] = useState(true);
   const [rightColTab, setRightColTab] = useState<'queue' | 'cad'>('queue');
   const [inputMode, setInputMode] = useState<'photo' | 'sketch'>('photo');
+  const [extraBackUrl, setExtraBackUrl] = useState<string>('');
+  const [extraFabricUrl, setExtraFabricUrl] = useState<string>('');
+  const [lastAnalyzedViews, setLastAnalyzedViews] = useState<string[]>([]);
   const [activeMarking, setActiveMarking] = useState<PhotoMarking | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [failedImgIds, setFailedImgIds] = useState<Set<string>>(() => new Set());
@@ -844,9 +847,20 @@ export const TrainerApp: React.FC = () => {
             reader.readAsDataURL(blob);
           });
         }
-        const resized = await resizeImageDataUrl(srcForAi, 768);
+        const resized = await resizeImageDataUrl(srcForAi, 1024);
         const commaIdx = resized.indexOf(',');
         const imageBase64 = commaIdx >= 0 ? resized.slice(commaIdx + 1) : resized;
+        const extraImages: Array<{ role: 'back' | 'fabric'; dataUrl: string }> = [];
+        if (extraBackUrl) {
+          const backResized = await resizeImageDataUrl(extraBackUrl, 1024);
+          extraImages.push({ role: 'back', dataUrl: backResized });
+        }
+        if (extraFabricUrl) {
+          const fabResized = await resizeImageDataUrl(extraFabricUrl, 1024);
+          extraImages.push({ role: 'fabric', dataUrl: fabResized });
+        }
+        const viewsUsed = ['الأمام', ...(extraBackUrl ? ['الظهر'] : []), ...(extraFabricUrl ? ['تفصيل القماش'] : [])];
+        setLastAnalyzedViews(viewsUsed);
         const res = await fetch('/api/extract-pattern', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -854,6 +868,7 @@ export const TrainerApp: React.FC = () => {
             imageBase64,
             mimeType: 'image/jpeg',
             inputMode,
+            ...(extraImages.length ? { extraImages } : {}),
             measurements: {
               bust: 92,
               waist: 74,
@@ -1558,6 +1573,83 @@ export const TrainerApp: React.FC = () => {
                       if (mk) setRightColTab('cad');
                     }}
                   />
+                  {/* Optional extra angles for AI analysis only (does not alter Drive storage format) */}
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-2 space-y-1.5 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-medium cursor-pointer">
+                        <span>+ صورة الظهر (اختياري)</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            const r = new FileReader();
+                            r.onload = () => setExtraBackUrl(String(r.result || ''));
+                            r.readAsDataURL(f);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-medium cursor-pointer">
+                        <span>+ صورة قريبة للقماش (اختياري)</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            const r = new FileReader();
+                            r.onload = () => setExtraFabricUrl(String(r.result || ''));
+                            r.readAsDataURL(f);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {lastAnalyzedViews.length > 0 && (
+                        <span className="text-[10px] text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">
+                          تم التحليل من: {lastAnalyzedViews.join(' + ')}
+                        </span>
+                      )}
+                    </div>
+                    {(extraBackUrl || extraFabricUrl) && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {extraBackUrl && (
+                          <div className="relative inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white p-1 pe-6">
+                            <img src={extraBackUrl} alt="الظهر" className="w-9 h-9 rounded object-cover" />
+                            <span className="text-[10px] font-medium text-slate-700">الظهر</span>
+                            <button
+                              type="button"
+                              onClick={() => setExtraBackUrl('')}
+                              className="absolute top-0.5 end-1 text-rose-600 hover:text-rose-800 font-bold cursor-pointer"
+                              aria-label="إزالة صورة الظهر"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        )}
+                        {extraFabricUrl && (
+                          <div className="relative inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white p-1 pe-6">
+                            <img src={extraFabricUrl} alt="تفصيل القماش" className="w-9 h-9 rounded object-cover" />
+                            <span className="text-[10px] font-medium text-slate-700">تفصيل القماش</span>
+                            <button
+                              type="button"
+                              onClick={() => setExtraFabricUrl('')}
+                              className="absolute top-0.5 end-1 text-rose-600 hover:text-rose-800 font-bold cursor-pointer"
+                              aria-label="إزالة صورة القماش"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <p className="text-[10px] text-slate-500">
+                      تُستخدم الصور الإضافية لتحسين تحليل الذكاء الاصطناعي فقط ولا تغيّر ملفات Google Drive المحفوظة.
+                    </p>
+                  </div>
                 </div>
               ) : (
                 <div className="flex-1 flex items-center justify-center text-xs text-slate-400">

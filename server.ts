@@ -910,7 +910,7 @@ async function createApp() {
         return;
       }
 
-      const backMimeType = typeof body.backMimeType === 'string' ? body.backMimeType.toLowerCase().trim() : '';
+      let backMimeType = typeof body.backMimeType === 'string' ? body.backMimeType.toLowerCase().trim() : '';
       const rawBackB64 = typeof body.backImageBase64 === 'string' ? body.backImageBase64.trim() : '';
       let cleanedBackB64 = '';
       if (rawBackB64 && ALLOWED_MIMES.has(backMimeType)) {
@@ -918,12 +918,41 @@ async function createApp() {
         if (c && /^[A-Za-z0-9+/=]+$/.test(c) && Math.floor((c.length * 3) / 4) <= MAX_IMAGE_BYTES) cleanedBackB64 = c;
       }
 
-      const detailMimeType = typeof body.detailMimeType === 'string' ? body.detailMimeType.toLowerCase().trim() : '';
+      let detailMimeType = typeof body.detailMimeType === 'string' ? body.detailMimeType.toLowerCase().trim() : '';
       const rawDetailB64 = typeof body.detailImageBase64 === 'string' ? body.detailImageBase64.trim() : '';
       let cleanedDetailB64 = '';
       if (rawDetailB64 && ALLOWED_MIMES.has(detailMimeType)) {
         const c = rawDetailB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
         if (c && /^[A-Za-z0-9+/=]+$/.test(c) && Math.floor((c.length * 3) / 4) <= MAX_IMAGE_BYTES) cleanedDetailB64 = c;
+      }
+
+      if (body.extraImages !== undefined) {
+        if (!Array.isArray(body.extraImages) || body.extraImages.length > 2) {
+          res.status(400).json({ error: 'يُسمح بصورتين إضافيتين كحد أقصى (الظهر وتفصيل القماش).' });
+          return;
+        }
+        for (const item of body.extraImages) {
+          const role = item?.role;
+          const dataUrl = typeof item?.dataUrl === 'string' ? item.dataUrl.trim() : '';
+          const m = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+          if (!m || !['back', 'fabric', 'detail'].includes(String(role))) {
+            res.status(400).json({ error: 'صيغة إحدى الصور الإضافية غير صالحة (JPG / PNG / WebP فقط).' });
+            return;
+          }
+          const mType = m[1].toLowerCase();
+          const b64 = m[2];
+          if (Math.floor((b64.length * 3) / 4) > MAX_IMAGE_BYTES) {
+            res.status(413).json({ error: 'حجم إحدى الصور الإضافية كبير جداً (الحد الأقصى 6 ميجابايت).' });
+            return;
+          }
+          if (role === 'back') {
+            cleanedBackB64 = b64;
+            backMimeType = mType;
+          } else {
+            cleanedDetailB64 = b64;
+            detailMimeType = mType;
+          }
+        }
       }
 
       const rawM = body.measurements && typeof body.measurements === 'object' ? body.measurements : {};
@@ -948,14 +977,25 @@ async function createApp() {
       }
 
       const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
-      const photoDesc =
+      const analyzedViews: string[] = ['الأمام'];
+      if (cleanedBackB64) analyzedViews.push('الظهر');
+      if (cleanedDetailB64) analyzedViews.push('تفصيل القماش');
+
+      const photoDesc = [
         cleanedBackB64 && cleanedDetailB64
-          ? 'You are given THREE photos of the SAME garment: Image 1 = FRONT, Image 2 = BACK, Image 3 = SIDE / DETAIL.'
+          ? 'You are given THREE labeled photos of the SAME garment: Image 1 = FRONT (الأمام), Image 2 = BACK (الظهر), Image 3 = FABRIC / DETAIL CLOSE-UP (تفصيل القماش).'
           : cleanedBackB64
-            ? 'You are given TWO photos of the SAME garment: Image 1 = FRONT and Image 2 = BACK.'
+            ? 'You are given TWO labeled photos of the SAME garment: Image 1 = FRONT (الأمام) and Image 2 = BACK (الظهر).'
             : cleanedDetailB64
-              ? 'You are given TWO photos of the SAME garment: Image 1 = FRONT and Image 2 = SIDE / DETAIL.'
-              : '';
+              ? 'You are given TWO labeled photos of the SAME garment: Image 1 = FRONT (الأمام) and Image 2 = FABRIC / DETAIL CLOSE-UP (تفصيل القماش).'
+              : '',
+        cleanedBackB64
+          ? 'Because the BACK photo is provided, read the real back closure (zipper/lacing/buttons/open), back neckline, and train directly from Image 2 instead of guessing, and do NOT ask about the back in clarifyingQuestionsAr.'
+          : '',
+        cleanedDetailB64
+          ? 'Because the FABRIC close-up is provided, inspect weave/sheen/transparency (isSheerOrLace, fabricSpecific) directly from the close-up and do NOT ask redundant fabric questions in clarifyingQuestionsAr if clearly visible.'
+          : '',
+      ].filter(Boolean).join(' ');
 
       const SKETCH_RECOGNITION_RULES = [
         'SKETCH / HAND-DRAWING RECOGNITION RULES (STRICT):',
@@ -1076,9 +1116,19 @@ async function createApp() {
         }
       }
 
-      const imageParts: any[] = [{ inlineData: { mimeType, data: cleanedB64 } }];
-      if (cleanedBackB64) imageParts.push({ inlineData: { mimeType: backMimeType, data: cleanedBackB64 } });
-      if (cleanedDetailB64) imageParts.push({ inlineData: { mimeType: detailMimeType, data: cleanedDetailB64 } });
+      const imageParts: any[] = [
+        'صورة 1: الأمام (Front View)',
+        { inlineData: { mimeType, data: cleanedB64 } },
+      ];
+      if (cleanedBackB64) {
+        imageParts.push('صورة 2: الظهر (Back View)', { inlineData: { mimeType: backMimeType, data: cleanedBackB64 } });
+      }
+      if (cleanedDetailB64) {
+        imageParts.push(
+          cleanedBackB64 ? 'صورة 3: تفصيل القماش (Fabric / Detail Close-up)' : 'صورة 2: تفصيل القماش (Fabric / Detail Close-up)',
+          { inlineData: { mimeType: detailMimeType, data: cleanedDetailB64 } },
+        );
+      }
 
       const cleanJsonText = (raw: string) =>
         raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();

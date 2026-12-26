@@ -493,6 +493,11 @@ export function PhotoPatternModal({
                         في وضع الرسم اليدوي تقرأ الأداة الخطوط والتفاصيل فقط — يُرجى تحديد نوع القماش والمطاطية يدوياً.
                       </p>
                     )}
+                    {plan && (
+                      <div className="text-[11px] text-sky-700 dark:text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2.5 py-1">
+                        ✅ تم التحليل من: {['الأمام', backImageB64 ? 'الظهر' : '', detailImageB64 ? 'تفصيل القماش' : ''].filter(Boolean).join(' + ')}
+                      </div>
+                    )}
                   </div>
                   {annotateMode ? (
                     <PhotoAnnotator
