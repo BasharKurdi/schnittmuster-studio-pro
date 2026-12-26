@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PhotoAnnotator } from './PhotoAnnotator';
 import { TechnicalFlatSketch } from './TechnicalFlatSketch';
 import { CadPartPanel } from './CadPartPanel';
+import { ImageCheckBanner } from './ImageCheckBanner';
 import { resizeImageDataUrl, type PhotoMarking } from '../studio/trainingStore';
 import type { ExtractedPatternPlan } from '../studio/photoPattern';
 
@@ -1505,15 +1506,26 @@ export const TrainerApp: React.FC = () => {
                 </div>
               </div>
               {selectedItem ? (
-                <PhotoAnnotator
-                  imageUrl={selectedItem.imageDataUrl}
-                  markings={selectedItem.markings}
-                  onChange={(next) => updateQueueItem(selectedItem.id, { markings: next })}
-                  onSelectMarking={(mk) => {
-                    setActiveMarking(mk);
-                    if (mk) setRightColTab('cad');
-                  }}
-                />
+                <div className="space-y-2">
+                  <ImageCheckBanner
+                    imageDataUrl={selectedItem.imageDataUrl}
+                    onCropped={({ dataUrl }) => {
+                      updateQueueItem(selectedItem.id, {
+                        imageDataUrl: dataUrl,
+                        markings: [],
+                      });
+                    }}
+                  />
+                  <PhotoAnnotator
+                    imageUrl={selectedItem.imageDataUrl}
+                    markings={selectedItem.markings}
+                    onChange={(next) => updateQueueItem(selectedItem.id, { markings: next })}
+                    onSelectMarking={(mk) => {
+                      setActiveMarking(mk);
+                      if (mk) setRightColTab('cad');
+                    }}
+                  />
+                </div>
               ) : (
                 <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
                   اختر صورة من القائمة لتعديل المربعات الملونة

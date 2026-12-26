@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ExtractedPatternPlan, summarizeExtractedPieces } from '../studio/photoPattern';
 import { TechnicalFlatSketch } from './TechnicalFlatSketch';
 import { PhotoAnnotator } from './PhotoAnnotator';
+import { ImageCheckBanner } from './ImageCheckBanner';
 import { TrainingLibraryModal } from './TrainingLibraryModal';
 import {
   PhotoMarking,
@@ -450,6 +451,16 @@ export function PhotoPatternModal({
                 </button>
               ) : (
                 <div className="space-y-2">
+                  <ImageCheckBanner
+                    imageDataUrl={previewUrl}
+                    onCropped={({ dataUrl, base64 }) => {
+                      setPreviewUrl(dataUrl);
+                      setImageBase64(base64);
+                      setMimeType('image/jpeg');
+                      setUserMarkings([]);
+                      setPlan(null);
+                    }}
+                  />
                   {annotateMode ? (
                     <PhotoAnnotator
                       imageUrl={previewUrl}
