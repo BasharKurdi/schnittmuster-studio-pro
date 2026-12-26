@@ -1,5 +1,5 @@
 import { I18N } from './i18n';
-import { escHtml } from './geometry';
+import { escHtml, type Pt } from './geometry';
 import { buildSvgContent, hexToRgb } from './renderers';
 
 export const isFramedEnv = (() => {

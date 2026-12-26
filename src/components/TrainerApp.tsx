@@ -52,6 +52,7 @@ interface QueueItem {
   markings: PhotoMarking[];
   imageFileId?: string;
   entryFolderId?: string;
+  driveItemId?: string;
   rawPlan?: any;
 }
 

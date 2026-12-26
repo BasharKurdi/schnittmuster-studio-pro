@@ -1,4 +1,4 @@
-import { FABRIC_EASE, I18N } from './i18n';
+import { FABRIC_EASE, I18N } from './i18n.ts';
 
 export type Pt = [number, number];
 

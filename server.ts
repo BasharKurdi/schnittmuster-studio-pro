@@ -534,6 +534,13 @@ async function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '40mb' }));
+  app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err && (err.type === 'entity.parse.failed' || (err instanceof SyntaxError && 'body' in err))) {
+      res.status(400).json({ error: 'بيانات JSON المرسلة غير صالحة.' });
+      return;
+    }
+    next(err);
+  });
   app.use('/icons', express.static(path.resolve(__dirname, 'public/icons')));
 
   app.get('/api/training/status', async (_req, res) => {
@@ -602,12 +609,16 @@ async function createApp() {
   });
 
   app.post('/api/training/save', async (req, res) => {
+    const body = req.body || {};
+    if (!body.item || typeof body.item !== 'object' || Array.isArray(body.item)) {
+      res.status(400).json({ ok: false, error: 'بيانات المثال التدريبي (item) مفقودة أو غير صالحة.' });
+      return;
+    }
     if (!isDriveBridgeConfigured()) {
       res.status(503).json({ ok: false, configured: false, error: 'Google Drive Bridge غير مُعد على الخادم.' });
       return;
     }
     try {
-      const body = req.body || {};
       const savePayload: Record<string, any> = {
         item: body.item,
         mimeType: body.mimeType || 'image/jpeg',
@@ -725,13 +736,17 @@ async function createApp() {
   });
 
   app.post('/api/training/corrections', async (req, res) => {
+    const body = req.body || {};
+    if (!Array.isArray(body.corrections)) {
+      res.status(400).json({ ok: false, error: 'قائمة التصحيحات (corrections) يجب أن تكون مصفوفة صالحة.' });
+      return;
+    }
     if (!isDriveBridgeConfigured()) {
       res.status(503).json({ ok: false, configured: false, error: 'Google Drive Bridge غير مُعد على الخادم.' });
       return;
     }
     try {
-      const body = req.body || {};
-      const corrections = Array.isArray(body.corrections) ? body.corrections : [];
+      const corrections = body.corrections;
       const result = await callDriveBridge('save_corrections', { corrections });
       invalidateDriveCorrectionsCache();
       res.json(result);
@@ -1723,6 +1738,10 @@ async function createApp() {
         res.status(400).json({ error: 'يرجى رفع صورة واضحة أولاً.' });
         return;
       }
+      if (Math.floor((cleanedB64.length * 3) / 4) > MAX_IMAGE_BYTES) {
+        res.status(413).json({ error: 'حجم الصورة كبير جداً (الحد الأقصى 6 ميجابايت).' });
+        return;
+      }
 
       const ai = new GoogleGenAI({ apiKey });
       const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
@@ -1760,6 +1779,16 @@ async function createApp() {
         noteAr: typeof parsed?.noteAr === 'string' && parsed.noteAr.trim() ? parsed.noteAr.trim() : 'تم تقدير المقاسات تلقائياً من الصورة بنجاح.',
       });
     } catch (err: any) {
+      const status = Number(err?.status || err?.statusCode) || 500;
+      const msg = String(err?.message || 'Unexpected error');
+      if (status === 403 || msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')) {
+        res.status(403).json({ error: 'مفتاح Gemini API غير صالح أو يفتقر للصلاحية.' });
+        return;
+      }
+      if (status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({ error: 'تم تجاوز حد الطلبات المؤقت. يرجى المحاولة بعد قليل.' });
+        return;
+      }
       console.error('[estimate-measurements]', err);
       res.status(500).json({ error: 'تعذر قراءة المقاسات من الصورة. يرجى المحاولة بصورة أوضح.' });
     }
@@ -2052,6 +2081,10 @@ async function createApp() {
       }
       res.status(502).json({ error: 'تعذر اقتراح تجميع القوالب عبر الذكاء الاصطناعي.' });
     }
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'نقطة النهاية (API) غير موجودة.' });
   });
 
   if (IS_PROD) {

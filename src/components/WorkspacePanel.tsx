@@ -571,9 +571,21 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                         {p.imageDataUrl ? (
                           <img src={p.imageDataUrl} alt={p.title} className="w-16 h-16 rounded-lg object-cover border border-[var(--border)] shrink-0" />
                         ) : p.previewSvg ? (
-                          <div
-                            className="w-16 h-16 rounded-lg border border-[var(--border)] bg-white overflow-hidden shrink-0 [&>svg]:w-full [&>svg]:h-full"
-                            dangerouslySetInnerHTML={{ __html: p.previewSvg }}
+                          <img
+                            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+                              (() => {
+                                const cleaned = p.previewSvg
+                                  .replace(/<script[\s\S]*?<\/script>/gi, '')
+                                  .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+                                  .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+                                  .replace(/javascript\s*:/gi, '');
+                                return /<svg[^>]*\sxmlns=/i.test(cleaned)
+                                  ? cleaned
+                                  : cleaned.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+                              })(),
+                            )}`}
+                            alt={p.title}
+                            className="w-16 h-16 rounded-lg border border-[var(--border)] bg-white object-contain shrink-0"
                           />
                         ) : (
                           <div className="w-16 h-16 rounded-lg border border-[var(--border)] bg-[var(--secondary)] flex items-center justify-center text-[10px] text-[var(--muted-foreground)] shrink-0">

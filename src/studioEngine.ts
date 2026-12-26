@@ -2069,9 +2069,17 @@ export function initStudio(): () => void {
   ['calcFabricPrice:fabricPrice', 'calcNotions:notions', 'calcHours:hours', 'calcHourly:hourly', 'calcOverhead:overhead', 'calcMargin:margin'].forEach((pair) => {
     const [id, key] = pair.split(':');
     on(id, 'input', (e) => {
-      const raw = (e.target as HTMLInputElement).value.replace(',', '.');
+      const raw = (e.target as HTMLInputElement).value.trim().replace(',', '.');
+      if (raw === '') {
+        state.calc[key] = 0;
+        renderBusinessView(state, currentNesting, currentLayout);
+        return;
+      }
       const v = parseFloat(raw);
-      if (!isNaN(v)) { state.calc[key] = v; renderBusinessView(state, currentNesting, currentLayout); }
+      if (!isNaN(v)) {
+        state.calc[key] = Math.max(0, v);
+        renderBusinessView(state, currentNesting, currentLayout);
+      }
     });
   });
   on('btnPrintGuide', 'click', () => {

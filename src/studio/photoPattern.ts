@@ -1036,7 +1036,7 @@ export function buildTailoredPiecesFromPlan(
     m,
     lang,
     undefined,
-    0,
+    undefined,
   );
   for (const ep of extraFromLib) {
     const nm = String(ep.name || '').toLowerCase();
@@ -2013,7 +2013,7 @@ export function buildBridalCorsetGownPieces(
 
   // Also append any 600-shape library extras & customPieces without duplicates
   const existingNames = new Set(pieces.map((p: any) => String(p.name || '').toLowerCase()));
-  const extraFromLib = buildExtraAccessoryPiecesFromPlan(plan, m, lang, undefined, 0);
+  const extraFromLib = buildExtraAccessoryPiecesFromPlan(plan, m, lang, undefined, undefined);
   for (const ep of extraFromLib) {
     const nm = String(ep.name || '').toLowerCase();
     if (!nm || existingNames.has(nm)) continue;

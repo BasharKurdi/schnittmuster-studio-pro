@@ -971,21 +971,28 @@ export function renderBusinessView(state: any, currentNesting: any, currentLayou
   const meters = parseFloat(nest.lengthMeters) || 1.5;
   const curSym = ({ EUR: '€', USD: '$', SAR: 'ر.س', AED: 'د.إ' } as any)[state.calc.currency] || '€';
 
-  const matCost = meters * state.calc.fabricPrice + state.calc.notions;
-  const labCost = state.calc.hours * state.calc.hourly;
+  const fabricPrice = Math.max(0, Number(state.calc.fabricPrice) || 0);
+  const notions = Math.max(0, Number(state.calc.notions) || 0);
+  const hours = Math.max(0, Number(state.calc.hours) || 0);
+  const hourly = Math.max(0, Number(state.calc.hourly) || 0);
+  const overhead = Math.max(0, Number(state.calc.overhead) || 0);
+  const margin = Math.max(0, Number(state.calc.margin) || 0);
+
+  const matCost = meters * fabricPrice + notions;
+  const labCost = hours * hourly;
   const subtotal = matCost + labCost;
-  const overheadCost = subtotal * (state.calc.overhead / 100);
+  const overheadCost = subtotal * (overhead / 100);
   const selfCost = subtotal + overheadCost;
-  const sellPrice = selfCost * (1 + state.calc.margin / 100);
+  const sellPrice = selfCost * (1 + margin / 100);
   const profit = sellPrice - selfCost;
 
   const fmt = (v: number) => `${v.toFixed(2)} ${curSym}`;
   const box = document.getElementById('calcBreakdown');
   if (box) {
     box.innerHTML = [
-      { k: t.calcMatCost, v: fmt(matCost), sub: `${meters} m + ${state.calc.notions} ${curSym}`, accent: false },
-      { k: t.calcLabCost, v: fmt(labCost), sub: `${state.calc.hours} h × ${state.calc.hourly}`, accent: false },
-      { k: t.calcSelfCost, v: fmt(selfCost), sub: `+${state.calc.overhead}%`, accent: false },
+      { k: t.calcMatCost, v: fmt(matCost), sub: `${meters} m + ${notions} ${curSym}`, accent: false },
+      { k: t.calcLabCost, v: fmt(labCost), sub: `${hours} h × ${hourly}`, accent: false },
+      { k: t.calcSelfCost, v: fmt(selfCost), sub: `+${overhead}%`, accent: false },
       { k: t.calcSellPrice, v: fmt(sellPrice), sub: `${t.calcProfit}: ${fmt(profit)}`, accent: true },
     ]
       .map((card) => `

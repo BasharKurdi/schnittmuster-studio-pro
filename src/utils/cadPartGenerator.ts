@@ -320,6 +320,8 @@ export function generateCadPart(
   params: PatternPartParams;
   geometry: PatternPartGeometry;
   anchors: PatternAnchors;
+  cutSpec: CutSpec;
+  fabricBadge: FabricBadge;
 } {
   const m: BaseMeasurements = {
     ...DEFAULT_BASE_MEASUREMENTS,
