@@ -5,6 +5,7 @@ import { PhotoAnnotator } from './PhotoAnnotator';
 import { ImageCheckBanner } from './ImageCheckBanner';
 import { ClarifyingQuestionsPanel } from './ClarifyingQuestionsPanel';
 import { recheckAfterAnswers } from '../utils/analysisQualityCheck';
+import { saveTrainerHandoff } from '../utils/trainerHandoff';
 import { TrainingLibraryModal } from './TrainingLibraryModal';
 import {
   PhotoMarking,
@@ -385,7 +386,34 @@ export function PhotoPatternModal({
             )}
             <button
               type="button"
-              onClick={() => window.open('/trainer', '_blank', 'noopener,noreferrer')}
+              onClick={async () => {
+                if (!previewUrl) {
+                  window.open('/trainer', '_blank', 'noopener,noreferrer');
+                  return;
+                }
+                const win = window.open('about:blank', '_blank');
+                try {
+                  const id = await saveTrainerHandoff({
+                    imageDataUrl: previewUrl,
+                    fileName: plan?.garmentTitle ? `${plan.garmentTitle}.jpg` : 'studio-garment.jpg',
+                    ...(backPreviewUrl ? { backImageDataUrl: backPreviewUrl } : {}),
+                    ...(detailPreviewUrl ? { detailImageDataUrl: detailPreviewUrl } : {}),
+                    inputMode,
+                    plan: plan as any,
+                    markings: userMarkings,
+                    notes: notes.trim(),
+                  });
+                  const targetUrl = `/trainer?handoff=${encodeURIComponent(id)}`;
+                  if (win) {
+                    win.location.href = targetUrl;
+                  } else {
+                    window.location.href = targetUrl;
+                  }
+                } catch (err: unknown) {
+                  if (win) win.close();
+                  setError(err instanceof Error ? err.message : 'تعذر نقل الصورة إلى ورشة التدريب.');
+                }
+              }}
               className="px-2.5 py-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition-colors cursor-pointer"
             >
               ورشة التدريب (/trainer)

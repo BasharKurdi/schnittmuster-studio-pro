@@ -5,6 +5,7 @@ import { CadPartPanel } from './CadPartPanel';
 import { ImageCheckBanner } from './ImageCheckBanner';
 import { ClarifyingQuestionsPanel } from './ClarifyingQuestionsPanel';
 import { recheckAfterAnswers } from '../utils/analysisQualityCheck';
+import { consumeTrainerHandoff } from '../utils/trainerHandoff';
 import { resizeImageDataUrl, type PhotoMarking } from '../studio/trainingStore';
 import type { ExtractedPatternPlan } from '../studio/photoPattern';
 
@@ -739,6 +740,84 @@ export const TrainerApp: React.FC = () => {
   useEffect(() => {
     fetchDriveList();
   }, [fetchDriveList]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const handoffId = params.get('handoff');
+    if (!handoffId) return;
+
+    // Remove ?handoff=... from URL immediately so page reloads never duplicate
+    params.delete('handoff');
+    const nextSearch = params.toString();
+    const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+
+    let cancelled = false;
+    consumeTrainerHandoff(handoffId)
+      .then((payload) => {
+        if (cancelled) return;
+        if (!payload || !payload.imageDataUrl) {
+          showToast('انتهت صلاحية رابط النقل المؤقت — يمكنك رفع الصورة مباشرة هنا.');
+          return;
+        }
+        const p = payload.plan || null;
+        const parsedLayers: string[] = Array.isArray(p?.skirtLayers)
+          ? p.skirtLayers.map((l: any) => String(l?.role || l)).filter(Boolean)
+          : [];
+        const newItem: QueueItem = {
+          id: `handoff_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          fileName: payload.fileName || 'studio-garment.jpg',
+          fileSize: Math.round((payload.imageDataUrl.length * 3) / 4),
+          imageDataUrl: payload.imageDataUrl,
+          status: p ? 'ready' : 'pending',
+          title: String(p?.garmentTitle || payload.fileName?.replace(/\.[^.]+$/, '') || 'تصميم من الاستوديو'),
+          category: String(p?.category || 'dress'),
+          neckline: String(p?.neckline || 'round'),
+          collarType: String(p?.collarType || 'none'),
+          sleeveType: String(p?.sleeveType || 'setIn'),
+          skirtStyle: String(p?.skirtStyle || 'aline'),
+          lengthPreset: String(p?.lengthPreset || 'maxi'),
+          fit: String(p?.fit || 'regular'),
+          fabricSpecific: String(p?.fabricSpecific || 'cotton'),
+          stretchPercent: Number.isFinite(Number(p?.stretchPercent)) ? Number(p.stretchPercent) : 0,
+          closure: String(p?.closure || 'pullover'),
+          waistHeight: String(p?.waistHeight || 'natural'),
+          pleatType: String(p?.pleatType || 'none'),
+          slitPosition: String(p?.slitPosition || 'none'),
+          hasLining: Boolean(p?.hasLining || p?.constructionHints?.includeLining),
+          hasPocket: Boolean(p?.hasChestPocket || p?.hasHipPocket || p?.hasWeltPocket || p?.hasKangarooPocket),
+          hasBelt: Boolean(p?.hasBelt),
+          hasCape: Boolean(p?.hasCape),
+          hasHood: Boolean(p?.hasHood),
+          isCorsetGown: Boolean(p?.isCorsetGown),
+          corsetPanels: Number(p?.corsetPanels || 8),
+          hasBoningChannels: Boolean(p?.hasBoningChannels || p?.constructionHints?.includeBoning),
+          backClosureType: String(p?.backClosureType || 'zipper'),
+          skirtLayers: parsedLayers,
+          notes: String(payload.notes || (Array.isArray(p?.constructionNotes) ? p.constructionNotes.join(' · ') : '')),
+          markings: Array.isArray(payload.markings) ? payload.markings : [],
+          rawPlan: p as ExtractedPatternPlan | undefined,
+        };
+        if (payload.backImageDataUrl) setExtraBackUrl(payload.backImageDataUrl);
+        if (payload.detailImageDataUrl) setExtraFabricUrl(payload.detailImageDataUrl);
+        if (payload.inputMode) setInputMode(payload.inputMode);
+        setActiveTab('workshop');
+        setRightColTab('queue');
+        setQueue((prev) => [newItem, ...prev]);
+        setSelectedId(newItem.id);
+        showToast('تم نقل الصورة ونتائج التحليل من الاستوديو — جاهزة للمراجعة والحفظ.');
+      })
+      .catch((err) => {
+        console.warn('[TrainerApp] handoff consume failed:', err);
+        if (!cancelled) {
+          showToast('تعذر قراءة الصورة المنقولة — يمكنك رفعها مباشرة هنا.');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showToast]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
