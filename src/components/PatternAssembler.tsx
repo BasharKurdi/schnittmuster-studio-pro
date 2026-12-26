@@ -23,8 +23,12 @@ import {
   type PlacedAssemblyPart,
 } from '../utils/patternAssembly';
 import {
+  buildAllCutPlans,
+  buildCutPlanPrintPageSvg,
   buildPrintJob,
   buildPrintableHtmlDocument,
+  type CutMaterialKind,
+  type FabricLayMode,
   type PrintPaperFormat,
 } from '../utils/cutPlanAndPrint';
 
@@ -61,14 +65,25 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
   const [autoFitUndoStack, setAutoFitUndoStack] = useState<PlacedAssemblyPart[] | null>(null);
   const [autoFitLogs, setAutoFitLogs] = useState<string[]>([]);
 
-  // Sub-tab & Print Tiling state (Step 2/4)
-  const [activeTab, setActiveTab] = useState<'assemble' | 'print'>('assemble');
+  // Sub-tab & Print Tiling state (Step 2/4 & 3/4)
+  const [activeTab, setActiveTab] = useState<'assemble' | 'cutplan' | 'print'>('assemble');
   const [printFormat, setPrintFormat] = useState<PrintPaperFormat>('A4');
   const [printMarginMm, setPrintMarginMm] = useState<10 | 15>(10);
   const [skipEmptyPages, setSkipEmptyPages] = useState<boolean>(true);
   const [includeOverviewPage, setIncludeOverviewPage] = useState<boolean>(true);
   const [splitCorsetPanels, setSplitCorsetPanels] = useState<boolean>(false);
+  const [includeCutPlanInPrint, setIncludeCutPlanInPrint] = useState<boolean>(false);
   const [previewPageKey, setPreviewPageKey] = useState<string>('overview');
+
+  // Fabric & Cut-Plan state (Step 3/4)
+  const [selectedMaterial, setSelectedMaterial] = useState<CutMaterialKind>('main');
+  const [fabricWidthCm, setFabricWidthCm] = useState<number>(140);
+  const [layMode, setLayMode] = useState<FabricLayMode>('folded');
+  const [oneWayFabric, setOneWayFabric] = useState<boolean>(false);
+  const [allowRotate90, setAllowRotate90] = useState<boolean>(false);
+  const [bufferPercent, setBufferPercent] = useState<number>(10);
+  const [cutGapCm, setCutGapCm] = useState<number>(0.5);
+  const [cutZoom, setCutZoom] = useState<number>(1);
 
   // Session cache for full part JSON fetched via GET /api/pattern-parts/:id
   const fullPartCacheRef = useRef<Map<string, SavedPatternPart>>(new Map());
@@ -289,11 +304,39 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
     });
   }, [placedParts, printFormat, printMarginMm, seamAllowanceCm, skipEmptyPages, includeOverviewPage, splitCorsetPanels]);
 
+  const cutPlans = useMemo(() => {
+    if (placedParts.length === 0) return null;
+    return buildAllCutPlans(placedParts, {
+      fabricWidthCm,
+      layMode,
+      seamAllowanceCm,
+      splitCorsetPanels,
+      oneWayFabric,
+      allowRotate90,
+      bufferPercent,
+      cutGapCm,
+    });
+  }, [placedParts, fabricWidthCm, layMode, seamAllowanceCm, splitCorsetPanels, oneWayFabric, allowRotate90, bufferPercent, cutGapCm]);
+
+  const handleDownloadCutPlanSvg = () => {
+    const activePlan = cutPlans?.[selectedMaterial];
+    if (!activePlan) return;
+    const blob = new Blob([activePlan.svg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cut_plan_${selectedMaterial}_${fabricWidthCm}cm_${Date.now()}.svg`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const handlePrintViaIframe = () => {
     if (!printJob) return;
     setErrorMsg(null);
     try {
-      const html = buildPrintableHtmlDocument(printJob);
+      const extraCutSvg =
+        includeCutPlanInPrint && cutPlans ? buildCutPlanPrintPageSvg(cutPlans, printJob.paper) : null;
+      const html = buildPrintableHtmlDocument(printJob, extraCutSvg);
       const iframe = document.createElement('iframe');
       iframe.style.position = 'fixed';
       iframe.style.right = '0';
@@ -343,7 +386,9 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
 
   const handleDownloadPrintHtml = () => {
     if (!printJob) return;
-    const html = buildPrintableHtmlDocument(printJob);
+    const extraCutSvg =
+      includeCutPlanInPrint && cutPlans ? buildCutPlanPrintPageSvg(cutPlans, printJob.paper) : null;
+    const html = buildPrintableHtmlDocument(printJob, extraCutSvg);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -415,6 +460,17 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('cutplan')}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                activeTab === 'cutplan'
+                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                  : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              2. خطة القص والقماش
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('print')}
               className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
                 activeTab === 'print'
@@ -422,7 +478,7 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
                   : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
               }`}
             >
-              2. طباعة A4 / PDF
+              3. طباعة A4 / PDF
             </button>
           </div>
         </div>
@@ -885,8 +941,267 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
           </div>
         </section>
       </div>
+      ) : activeTab === 'cutplan' ? (
+        /* TAB 2: Fabric Consumption & Automatic Cutting Layout (Step 3/4) */
+        <div className="flex-1 flex flex-col gap-3 p-3 min-h-0 overflow-y-auto overflow-x-hidden">
+          {!cutPlans ? (
+            <div className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] flex flex-col items-center justify-center gap-3 p-8 text-center">
+              <p className="text-sm text-[var(--muted-foreground)]">
+                لم يتم اختيار أي أجزاء بعد. اختر أجزاء الباترون في التبويب الأول لحساب استهلاك القماش وخطة القص.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('assemble')}
+                className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer"
+              >
+                ← العودة إلى 1. التجميع والقياس
+              </button>
+            </div>
+          ) : (() => {
+            const activePlan = cutPlans[selectedMaterial];
+            return (
+              <>
+                {/* 3 Material Summary Cards (clickable filter) */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {(['main', 'lining', 'interfacing'] as CutMaterialKind[]).map((mat) => {
+                    const pl = cutPlans[mat];
+                    const isSel = selectedMaterial === mat;
+                    return (
+                      <button
+                        key={mat}
+                        type="button"
+                        onClick={() => setSelectedMaterial(mat)}
+                        className={`text-right p-3 rounded-xl border transition-all cursor-pointer ${
+                          isSel
+                            ? 'border-indigo-500 bg-indigo-500/10 ring-1 ring-indigo-400'
+                            : 'border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold">{pl.materialLabelAr}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">
+                            {pl.totalPiecesCount > 0 ? `${pl.totalPiecesCount} قطعة` : 'غير مطلوب'}
+                          </span>
+                        </div>
+                        {pl.totalPiecesCount > 0 ? (
+                          <div className="mt-1.5 space-y-0.5 text-[11px]">
+                            <div>
+                              الموصى به (تقدير):{' '}
+                              <strong className="text-emerald-700 dark:text-emerald-300 font-mono">
+                                {pl.recommendedLengthM.toFixed(2)} م
+                              </strong>
+                            </div>
+                            <div className="text-[10px] text-[var(--muted-foreground)]">
+                              الصافي: {pl.netLengthM.toFixed(2)} م · الهدر: {pl.wastePercent}% · الاستغلال: {pl.utilizationPercent}%
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="mt-1.5 text-[10px] text-[var(--muted-foreground)]">
+                            لا توجد قطع مخصصة لهذه الطبقة
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Settings Bar */}
+                <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="inline-flex items-center gap-1">
+                      <span className="font-semibold">عرض القماش:</span>
+                      {[110, 140, 150].map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => setFabricWidthCm(w)}
+                          className={`px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
+                            fabricWidthCm === w
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)]'
+                          }`}
+                        >
+                          {w} سم
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={40}
+                        max={300}
+                        value={fabricWidthCm}
+                        onChange={(e) => setFabricWidthCm(Math.max(40, Number(e.target.value) || 140))}
+                        className="w-16 rounded border border-[var(--border)] bg-[var(--background)] px-1.5 py-1 text-xs"
+                      />
+                    </div>
+
+                    <div className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setLayMode('folded')}
+                        className={`px-2 py-1 rounded font-semibold cursor-pointer ${
+                          layMode === 'folded' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : ''
+                        }`}
+                      >
+                        طبقة مزدوجة (مطوي)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLayMode('open')}
+                        className={`px-2 py-1 rounded font-semibold cursor-pointer ${
+                          layMode === 'open' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : ''
+                        }`}
+                      >
+                        طبقة واحدة (مفتوح)
+                      </button>
+                    </div>
+
+                    <select
+                      value={seamAllowanceCm}
+                      onChange={(e) => setSeamAllowanceCm(Number(e.target.value))}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-xs"
+                    >
+                      <option value={0}>هامش 0 سم</option>
+                      <option value={1}>هامش 1 سم</option>
+                      <option value={1.5}>هامش 1.5 سم</option>
+                      <option value={2}>هامش 2 سم</option>
+                    </select>
+
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={splitCorsetPanels}
+                        onChange={(e) => setSplitCorsetPanels(e.target.checked)}
+                      />
+                      <span>فصل لوحات الكورسيه للقص</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={oneWayFabric}
+                        onChange={(e) => {
+                          setOneWayFabric(e.target.checked);
+                          if (e.target.checked) setAllowRotate90(false);
+                        }}
+                      />
+                      <span>قماش ذو اتجاه واحد / وبر / نقش</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowRotate90}
+                        disabled={oneWayFabric}
+                        onChange={(e) => setAllowRotate90(e.target.checked)}
+                      />
+                      <span>السماح بتدوير 90°</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <span>هامش أمان %:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={40}
+                        value={bufferPercent}
+                        onChange={(e) => setBufferPercent(Math.max(0, Math.min(40, Number(e.target.value) || 0)))}
+                        className="w-12 rounded border border-[var(--border)] bg-[var(--background)] px-1 py-0.5 text-xs"
+                      />
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <span>مسافة (سم):</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={0.2}
+                        max={3}
+                        value={cutGapCm}
+                        onChange={(e) => setCutGapCm(Math.max(0.2, Math.min(3, Number(e.target.value) || 0.5)))}
+                        className="w-12 rounded border border-[var(--border)] bg-[var(--background)] px-1 py-0.5 text-xs"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1 border border-[var(--border)] rounded-lg px-1 py-0.5">
+                      <button type="button" onClick={() => setCutZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))} className="px-1.5 cursor-pointer">−</button>
+                      <span className="text-[10px] font-mono w-9 text-center">{Math.round(cutZoom * 100)}%</span>
+                      <button type="button" onClick={() => setCutZoom((z) => Math.min(2.0, Math.round((z + 0.15) * 100) / 100))} className="px-1.5 cursor-pointer">+</button>
+                      <button type="button" onClick={() => setCutZoom(1)} className="px-1 text-[10px] cursor-pointer">ملاءمة</button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDownloadCutPlanSvg}
+                      disabled={activePlan.totalPiecesCount === 0}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                    >
+                      ⬇ تحميل خطة القص (SVG)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Oversized Warning Banner */}
+                {activePlan.oversizedCount > 0 && (
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-900 dark:text-rose-200 font-semibold">
+                    ⚠️ تحذير: توجد {activePlan.oversizedCount} قطعة يتجاوز عرضها عرض القماش المتاح ({activePlan.usableWidthCm} سم)! يُنصح بالتحويل إلى «طبقة واحدة (مفتوح)» أو اختيار قماش أعرض.
+                  </div>
+                )}
+
+                {allowRotate90 && !oneWayFabric && (
+                  <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
+                    ملاحظة: تفعيل التدوير 90° يغيّر اتجاه خط النسيج (Grainline) لبعض القطع.
+                  </div>
+                )}
+
+                {/* Visual Cut Plan SVG + Compact Copies List */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1 min-h-[380px]">
+                  <div className="lg:col-span-8 rounded-xl border border-[var(--border)] bg-white p-3 overflow-auto max-h-[60vh]">
+                    {activePlan.totalPiecesCount === 0 ? (
+                      <div className="h-64 flex items-center justify-center text-xs text-slate-400">
+                        لا توجد قطع مطلوبة لمادة «{activePlan.materialLabelAr}»
+                      </div>
+                    ) : (
+                      <div style={{ width: `${Math.round(cutZoom * 100)}%`, minWidth: '100%' }}>
+                        <div dangerouslySetInnerHTML={{ __html: activePlan.svg }} />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="lg:col-span-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col gap-2 max-h-[60vh] overflow-y-auto">
+                    <div className="text-xs font-bold">
+                      قائمة القطع الموضوعة ({activePlan.placedCopies.length})
+                    </div>
+                    <div className="text-[10px] text-[var(--muted-foreground)] bg-[var(--background)] border border-[var(--border)] rounded-lg p-2">
+                      تقدير إرشادي: في أقمشة الدانتيل أو النقوش الكبيرة أو الذيول العريضة يُفضّل إضافة هامش أمان إضافي قبل الشراء.
+                    </div>
+                    <div className="space-y-1.5">
+                      {activePlan.placedCopies.map((cp) => (
+                        <div
+                          key={cp.id}
+                          className={`p-2 rounded-lg border text-[11px] ${
+                            cp.exceedsWidth
+                              ? 'border-rose-500/40 bg-rose-500/10'
+                              : 'border-[var(--border)] bg-[var(--background)]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 font-semibold">
+                            <span className="truncate">{cp.nameAr}</span>
+                            <span className="font-mono text-[10px] shrink-0" dir="ltr">
+                              {cp.widthCm}×{cp.heightCm} cm
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-[var(--muted-foreground)] mt-0.5">
+                            {cp.copyLabelAr} · {cp.layerNoteAr}
+                            {cp.exceedsWidth ? ' · ⚠️ تجاوز العرض' : ''}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </div>
       ) : (
-        /* TAB 2: 1:1 Tiled A4 / A3 / A0 Print & PDF */
+        /* TAB 3: 1:1 Tiled A4 / A3 / A0 Print & PDF */
         <div className="flex-1 flex flex-col gap-3 p-3 min-h-0 overflow-y-auto overflow-x-hidden">
           {!printJob ? (
             <div className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] flex flex-col items-center justify-center gap-3 p-8 text-center">
@@ -965,6 +1280,14 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
                       onChange={(e) => setSplitCorsetPanels(e.target.checked)}
                     />
                     <span>فصل لوحات الكورسيه للقص</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeCutPlanInPrint}
+                      onChange={(e) => setIncludeCutPlanInPrint(e.target.checked)}
+                    />
+                    <span>تضمين خطة القص كصفحة إضافية</span>
                   </label>
                 </div>
 
