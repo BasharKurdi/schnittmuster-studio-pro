@@ -1031,7 +1031,7 @@ export default function App() {
                 id="cadToolbox"
                 className={`${
                   cadDockOpenMobile ? 'flex' : 'hidden lg:grid'
-                } absolute z-20 bottom-14 left-3 right-3 lg:top-auto lg:bottom-3 lg:right-auto lg:left-3 lg:translate-y-0 lg:max-h-[calc(100%-64px)] lg:overflow-y-auto glass-panel border border-[var(--border)] rounded-xl p-1 flex-row items-center lg:grid-cols-2 lg:place-items-center gap-0.5 overflow-x-auto no-scrollbar`}
+                } absolute z-30 bottom-[52px] left-2 right-2 lg:top-auto lg:bottom-3 lg:right-auto lg:left-3 lg:translate-y-0 lg:max-h-[calc(100%-64px)] lg:overflow-y-auto glass-panel border border-[var(--border)] rounded-xl p-1.5 lg:p-1 flex-row items-center lg:grid-cols-2 lg:place-items-center gap-0.5 overflow-x-auto no-scrollbar`}
                 role="toolbar"
                 aria-label="CAD Toolbox"
               >
@@ -1253,7 +1253,7 @@ export default function App() {
                 dir={lang === 'ar' ? 'rtl' : 'ltr'}
                 className={`${
                   cadOptsOpen ? 'block' : 'hidden'
-                } absolute bottom-28 left-3 lg:bottom-14 lg:left-[88px] z-30 w-60 rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-xl p-3 space-y-2 text-xs`}
+                } absolute bottom-[104px] left-2 lg:bottom-14 lg:left-[88px] z-40 w-60 rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-xl p-3 space-y-2 text-xs`}
               >
                 <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--border)]">
                   <span className="font-semibold text-[var(--foreground)]">{ui.cadOptions}</span>
@@ -1335,7 +1335,7 @@ export default function App() {
               {/* Floating Piece Inspector (Appears cleanly only when a pattern piece is selected) */}
               <div
                 id="pieceInspector"
-                className="hidden absolute bottom-14 lg:bottom-3 left-3 lg:left-[88px] right-3 sm:right-auto sm:w-80 z-30 glass-panel border border-[var(--border)] rounded-xl p-3.5 text-xs space-y-2.5"
+                className="hidden absolute bottom-[104px] lg:bottom-3 left-2 lg:left-[88px] right-2 sm:right-auto sm:w-80 z-30 glass-panel border border-[var(--border)] rounded-xl p-3.5 text-xs space-y-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <input

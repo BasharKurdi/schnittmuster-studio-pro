@@ -177,10 +177,6 @@ html, body {
     max-width: calc(100vw - 16px) !important;
   }
 
-  #cadToolbox {
-    padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
-  }
-
   [role="dialog"] > div {
     max-height: 92dvh;
     padding-bottom: env(safe-area-inset-bottom, 0px);
