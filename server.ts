@@ -20,12 +20,15 @@ const MAX_TRAINING_IMAGE_BYTES = Math.floor(1.5 * 1024 * 1024);
 
 const TAILORING_RECOGNITION_RULES = [
   'TAILORING RECOGNITION RULES (STRICT):',
-  '- Jackets / Coats / Blazers / Vests / Hoodies: ALWAYS set useTailoredDraft=true; check single vs double-breasted overlap, lapel/shawl/stand/hood collar, princess seams, back yoke, two-piece vs set-in sleeves, welt/flap/chest/hip/kangaroo pockets, hem band, and belt.',
-  '- Bridal / Evening Corset Gowns: set isCorsetGown=true, bodiceStyle="corset", corsetPanels (6/8/10), hasBoningChannels=true, backClosureType (lacing/invisible_zipper/button_loops), backTrainCm, and populate skirtLayers (lining, tulle, main, lace_overlay) with accurate styles.',
-  '- Abayas / Kaftans: set category="abaya", abayaStyle (standard/bisht/cloche/kaftan), check open vs closed front, kimono/batwing/bell/classic sleeves, and tie belt.',
-  '- Pants / Skirts: detect waistPosition (empire/high/natural/low), waistbandWidthCm, shapingType (darts/pleats/gathers/none), pleatCount & pleatDepthCm, slitLengthCm & slitPosition (back/side/front), and accurate skirtStyle (aline/pencil/flared/straight/mermaid/circle/pleated/gathered) or pantsStyle (standard/palazzo/culotte/cargo/pleated_pants/jogger).',
+  '- Fabric & Stretch Rule (stretchPercent): Non-stretch woven fabrics without elastane (cotton, linen, satin, silk, chiffon, tulle, lace, organza, wool, denim, leather) MUST have stretchPercent = 0 to 5 (default 0, unless stretch lace/satin is clearly visible). Elastic/knit fabrics (jersey, rib knit, lycra, elastane blends, scuba) MUST have stretchPercent = 15 to 45. NEVER default bridal or evening tulle/lace gowns to 10% stretch when no stretch is visible.',
+  '- Jackets / Coats / Blazers / Vests / Hoodies: ALWAYS set useTailoredDraft=true; check single vs double-breasted overlap, collar/hood, princess seams, back yoke, two-piece vs set-in sleeves, welt/flap/chest/hip/kangaroo pockets, hem band, and belt.',
+  '- Bridal / Evening Corset Gowns: set isCorsetGown=true, bodiceStyle="corset", corsetPanels (6/8/10), hasBoningChannels=true, backClosureType, backTrainCm, and populate skirtLayers (lining, tulle, main, lace_overlay) with accurate styles.',
+  '- Abayas / Kaftans: set category="abaya", abayaStyle, check open vs closed front, kimono/batwing/bell/classic sleeves, and tie belt.',
+  '- Pants / Skirts: detect waistPosition, waistbandWidthCm, shapingType, pleatCount & pleatDepthCm, slitLengthCm & slitPosition, and accurate skirtStyle or pantsStyle.',
   '- Collars & Necklines: measure necklineDepthCm, necklineWidthCm, backNeckDepthCm, strapWidthCm (when sleeveless/strapped), and lapelWidthCm; never confuse sweetheart/square/boat/vneck/off_shoulder/halter/cowl.',
   '- Motifs / Prints / 3D Flowers: distinguish flat prints or allover_pattern (needsTemplate=false) from sewn 3D fabric elements like flower_3d, applique, patch, or lace_trim (needsTemplate=true), with accurate targetPiece, layoutType, offsets, and cm dimensions.',
+  '- Unseen Back View Honesty: When ONLY the front photo is provided (no back photo), still estimate sensible back values (closure, backClosureType, backNeckDepthCm, backTrainCm), but honestly state in Arabic inside constructionNotes and/or detectedDetails that the back was estimated (e.g. "الظهر غير ظاهر في الصورة — تم تقدير الإغلاق الخلفي") instead of claiming it was directly seen.',
+  '- Standard Arabic Marking Labels (map user/training boxes to exact pattern parts): "ياقة"=collar, "فتحة الرقبة"=neckline, "صدر"=bodice/bust area, "كم أيمن"=right sleeve, "كم أيسر"=left sleeve, "تنورة"=skirt, "كورسيه"=corset bodice, "خصر / حزام"=waist/belt, "ذيل / حافة"=train/hem, "جيب"=pocket, "أزرار / سحاب"=buttons/zipper closure, "وردة / زخرفة"=3D flower/decorative trim/applique, "كسرة / زم"=pleat/gather, "فتحة / شق"=slit.',
 ].join('\n');
 
 function getAiClient() {
@@ -720,16 +723,10 @@ async function createApp() {
         `The photo(s) may be a studio e-commerce image OR a casual phone photo (laid flat on a bed/floor, hanging on a hanger, slightly angled, wrinkled, dim indoor lighting, or busy background). ` +
         `ALWAYS ignore background clutter, hangers, mannequins, hands, hair, and fabric wrinkles; mentally normalize perspective and inspect dark fabrics closely for real seams, darts, pleats, zippers, buttons, pockets, hoods, collars, trims, trains, capes, bows, and lacing. ` +
         (photoDesc ? `${photoDesc} ` : '') +
-        `Return ONLY valid JSON matching the schema, including: ` +
-        `neckline (crew/vneck/boat/square/sweetheart/off_shoulder/halter/one_shoulder/cowl), necklineDepthCm, backNeckDepthCm, ` +
-        `collarType (none/lapel/shirt/stand/hood/shawl/peter_pan/sailor), hasBowTie, hasRuffleCollar, ` +
-        `waistPosition (empire/high/natural/low), gatherRatio (1.0-2.4), slitLengthCm (0-55), backTrainCm (0-85), hasUpperYoke, hasPeplum, ` +
-        `hasCape (true if shoulder cape/capelet), hasOversizedBow (true if big decorative waist/back bow), hasFlaredCuff (true if bell/ruffled wrist cuff), hasCorsetLacing (true if lace-up corset back), hasKangarooPocket (true if hoodie kangaroo pocket), hasWeltPocket (true if tailored welt pocket), hasBeltLoops (true if waist belt loops), hasBib (true if overall/dungaree bib & straps), ` +
-        `skirtStyle (aline/pencil/flared/straight/mermaid/circle/pleated/gathered), bodiceStyle (standard/wrap/corset/draped), sleeveStyleDetail (standard/puff/bell/raglan/flutter/batwing/bishop/tulip), skirtTiers (1-4), ` +
-        `pantsStyle (standard/palazzo/culotte/cargo/pleated_pants/jogger), abayaStyle (standard/bisht/cloche/kaftan), jacketStyle (standard/trench/bomber/blazer/cape), ` +
-        `lengthCm (mini ~85, knee ~100, midi ~118, floor ~145), and customPieces (up to 12 bespoke curved pattern pieces in cm for any unusual/asymmetric/draped detail not covered by shapeIds — use 8 to 16 clockwise [x,y] points in cm for smooth organic curves, or 4 points for straight strips/bands). ` +
-        `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية). ` +
-        `For jackets, coats, blazers, vests, and hoodies, ALWAYS set useTailoredDraft=true.\n\n` +
+        `Return ONLY valid JSON matching the provided schema. ` +
+        `Reference garment lengths: mini ~85 cm, knee ~100 cm, midi ~118 cm, floor ~145 cm. ` +
+        `For customPieces (up to 12 bespoke curved pattern pieces in cm for any unusual/asymmetric/draped detail not covered by shapeIds), use 8 to 16 clockwise [x,y] points in cm for smooth organic curves, or 4 points for straight strips/bands. ` +
+        `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية).\n\n` +
         TAILORING_RECOGNITION_RULES;
 
       const formatMarkingForPrompt = (mk: any): string => {
@@ -898,15 +895,16 @@ async function createApp() {
           }
           const matchedItems = listRes.items.filter((it: any) => categoryMatchesGroups(it?.category, detectedGroups));
           const fallbackItems = listRes.items.filter((it: any) => !matchedItems.includes(it));
-          const chosen = [...matchedItems, ...fallbackItems].slice(0, 3);
+          const chosen = [...matchedItems, ...fallbackItems].slice(0, 5);
           const ids = chosen.map((it: any) => it?.id).filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
           if (ids.length > 0) {
             const exRes = await callDriveBridge('get_examples', { ids });
-            const driveExamples = Array.isArray(exRes?.examples) ? exRes.examples.slice(0, 3) : [];
+            const driveExamples = Array.isArray(exRes?.examples) ? exRes.examples.slice(0, 5) : [];
             if (driveExamples.length > 0) {
               const driveParts: any[] = [];
               if (mergedTrainingParts.length === 0) {
                 driveParts.push(
+                  `PRIORITY RULE: Always treat the user's saved Google Drive training examples and past corrections below as the highest-priority reference for terminology, fabric/stretch judgment, and tailoring conventions.\n` +
                   `FEW-SHOT REFERENCE EXAMPLES (CHEAT SHEET ONLY — DO NOT DRAFT THESE GARMENTS; use them only to calibrate how this tailor labels and interprets details):`,
                 );
               }
@@ -959,18 +957,19 @@ async function createApp() {
         : '';
 
       const correctionsBlock = mergedCorrections.length
-        ? `HIGH PRIORITY — Learned past tailor corrections (NEVER repeat these mistakes):\n` +
+        ? `PRIORITY RULE: Always treat the user's saved Google Drive training examples and past corrections below as the highest-priority reference for terminology, fabric/stretch judgment, and tailoring conventions.\n` +
+          `HIGH PRIORITY — Learned past tailor corrections (NEVER repeat these mistakes):\n` +
           mergedCorrections.map((rule: string, i: number) => `  ${i + 1}. ${rule}`).join('\n') +
           `\n`
         : '';
 
       const promptText =
         `Analyze the TARGET garment photo(s) step-by-step using this 6-step tailoring checklist:\n` +
-        `Step 1 (Base Garment): Identify category, baseGarment, useTailoredDraft (true for jackets/coats/blazers/vests/hoodies), fabric, fabricSpecific (e.g. denim/satin/wool/chiffon/jersey/cotton/linen/leather/tulle/lace), stretchPercent (0-50), fit, and ease.\n` +
-        `Step 2 (Bodice & Neckline): Identify bodiceStyle, neckline, necklineDepthCm, necklineWidthCm (10-32), backNeckDepthCm, strapWidthCm (1-10 if strapped/sleeveless), collarType, lapelWidthCm, hasPrincessSeam, hasBackYoke, hasUpperYoke, hasCorsetLacing, hasCape, hasBib. For wedding/bridal/evening corset gowns, set isCorsetGown=true, corsetPanels (6, 8, or 10), hasBoningChannels (true/false), and backClosureType (lacing/invisible_zipper/button_loops).\n` +
+        `Step 1 (Base Garment & Fabric): Identify category, baseGarment, useTailoredDraft, fabric, fabricSpecific, stretchPercent (strictly follow the Fabric & Stretch Rule), fit, and ease.\n` +
+        `Step 2 (Bodice & Neckline): Identify bodiceStyle, neckline, necklineDepthCm, necklineWidthCm (10-32), backNeckDepthCm, strapWidthCm (1-10 if strapped/sleeveless), collarType, lapelWidthCm, hasPrincessSeam, hasBackYoke, hasUpperYoke, hasCorsetLacing, hasCape, hasBib. For bridal/evening corset gowns, set isCorsetGown=true, corsetPanels (6/8/10), hasBoningChannels, and backClosureType.\n` +
         `Step 3 (Sleeves & Cuffs): Identify sleeveType, sleeveStyleDetail, hasCuff, hasFlaredCuff.\n` +
-        `Step 4 (Lower Body & Length): Identify skirtStyle (aline/pencil/flared/straight/mermaid/circle/pleated/gathered), skirtTiers, waistPosition (empire/high/natural/low), waistbandWidthCm (2-12), shapingType (darts/pleats/gathers/none), pleatCount (0-12), pleatDepthCm (0-8), gatherRatio, slitLengthCm, slitPosition (back/side/front), backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand. For bridal/layered evening gowns, populate skirtLayers (lining, tulle, main, lace_overlay — each with style, fabricType in Arabic, and hasTrain).\n` +
-        `Step 5 (Closures, Pockets, Trims & Motifs): Identify closure, buttonCount, isDoubleBreasted, hasChestPocket, hasHipPocket, hasPocketFlap, hasKangarooPocket, hasWeltPocket, hasBelt, hasBeltLoops, hasBowTie, hasRuffleCollar, hasOversizedBow. Also populate "motifs" for any visible print/logo, 3D flower, embroidery, patch, lace border, or allover fabric pattern — clearly distinguish layoutType ("single", "mirrored_pair", "border_edge", or "allover_pattern"), give offsetTopCm & offsetCenterCm and widthCm/heightCm scaled to the user's bust=${measurements.bust} cm, and set needsTemplate=true ONLY for sewn fabric 3D parts (flower_3d, patch, applique, lace_trim — NEVER for print or allover_pattern).\n` +
+        `Step 4 (Lower Body & Length): Identify skirtStyle, skirtTiers, waistPosition, waistbandWidthCm (2-12), shapingType, pleatCount (0-12), pleatDepthCm (0-8), gatherRatio, slitLengthCm, slitPosition, backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand. For bridal/layered evening gowns, populate skirtLayers (lining, tulle, main, lace_overlay — each with style, fabricType in Arabic, and hasTrain).\n` +
+        `Step 5 (Closures, Pockets, Trims & Motifs): Identify closure, buttonCount, isDoubleBreasted, hasChestPocket, hasHipPocket, hasPocketFlap, hasKangarooPocket, hasWeltPocket, hasBelt, hasBeltLoops, hasBowTie, hasRuffleCollar, hasOversizedBow. Populate "motifs" for any visible print/logo, 3D flower, embroidery, patch, lace border, or allover fabric pattern with layoutType, offsetTopCm, offsetCenterCm, and widthCm/heightCm scaled to bust=${measurements.bust} cm (needsTemplate=true ONLY for sewn fabric 3D parts, NEVER for print or allover_pattern).\n` +
         `Step 6 (Targeted CAD Shapes & Bespoke Curves): Pick up to 10 exact matching IDs for "shapeIds" from the curated list below (${targetedShapeIds.length} relevant shapes), plus up to 12 curved "customPieces" for any unique detail not covered.\n\n` +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
         (userNotes ? `Additional user tailoring note (HIGH PRIORITY): ${userNotes}\n` : '') +
