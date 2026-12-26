@@ -62,10 +62,12 @@ const ANCHOR_LABELS: Record<keyof PatternAnchors, string> = {
 
 export interface CadPartPanelProps {
   selectedMarking: PhotoMarking | null;
+  allMarkings?: PhotoMarking[];
   sourceEntryId?: string;
   sourceTitle?: string;
   entryContext: EntryFormContext;
   driveConnected: boolean;
+  onSavedPartsChange?: (parts: SavedPatternPart[]) => void;
   analysisHints?: {
     includeDarts?: boolean;
     includeBoning?: boolean;
@@ -78,10 +80,12 @@ export interface CadPartPanelProps {
 
 export const CadPartPanel: React.FC<CadPartPanelProps> = ({
   selectedMarking,
+  allMarkings,
   sourceEntryId,
   sourceTitle,
   entryContext,
   driveConnected,
+  onSavedPartsChange,
   analysisHints,
 }) => {
   const initialSlot: PatternSlot = selectedMarking ? mapLabelToPatternSlot(selectedMarking.label) : 'bodice';
@@ -114,7 +118,32 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
 
   const [savedParts, setSavedParts] = useState<SavedPatternPart[]>([]);
   const [saving, setSaving] = useState<boolean>(false);
+  const [savingAll, setSavingAll] = useState<boolean>(false);
+  const [saveAllProgress, setSaveAllProgress] = useState<string>('');
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    onSavedPartsChange?.(savedParts);
+  }, [savedParts, onSavedPartsChange]);
+
+  const unsavedMarkings = useMemo(() => {
+    const list = Array.isArray(allMarkings) ? allMarkings : [];
+    const seen = new Set<string>();
+    const savedSlots = new Set(savedParts.map((sp) => sp.slot));
+    const savedLabels = new Set(savedParts.map((sp) => String(sp.sourceLabelAr || '').trim()));
+    const missing: Array<{ marking: PhotoMarking; slot: PatternSlot; label: string }> = [];
+    for (const mk of list) {
+      const label = String(mk.label || '').trim();
+      if (!label) continue;
+      const mkSlot = mapLabelToPatternSlot(label);
+      const dedupeKey = `${mkSlot}::${label}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      if (savedSlots.has(mkSlot) || savedLabels.has(label)) continue;
+      missing.push({ marking: mk, slot: mkSlot, label });
+    }
+    return missing;
+  }, [allMarkings, savedParts]);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingIdxRef = useRef<number | null>(null);
@@ -395,6 +424,111 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveAllMarkedParts = async () => {
+    if (saving || savingAll || unsavedMarkings.length === 0) return;
+    setSavingAll(true);
+    setStatusMsg(null);
+    const total = unsavedMarkings.length;
+    let savedDriveCount = 0;
+    let savedLocalOnlyCount = 0;
+    const failedItems: string[] = [];
+
+    try {
+      for (let i = 0; i < unsavedMarkings.length; i++) {
+        const entry = unsavedMarkings[i];
+        setSaveAllProgress(`جاري حفظ ${i + 1} من ${total}: ${entry.label}...`);
+        const nowIso = new Date().toISOString();
+        const isCurrent = Boolean(selectedMarking && entry.marking.id === selectedMarking.id);
+        const gen = isCurrent ? null : generateCadPart(entry.slot, entryContext, baseMeasurements);
+        const meta = PATTERN_SLOT_META.find((m) => m.slot === entry.slot);
+
+        const partGeo = isCurrent ? geometry : gen!.geometry;
+        const partAnchors = isCurrent ? anchors : gen!.anchors;
+        const partCut = isCurrent ? cutSpec : gen!.cutSpec;
+        const partParams = isCurrent ? { ...params, cutSpec: partCut } : { ...gen!.params, cutSpec: partCut };
+        const partFabric = isCurrent
+          ? { ...fabricBadge, stretchPercent: params.stretchPercent }
+          : { ...gen!.fabricBadge, stretchPercent: gen!.params.stretchPercent };
+        const partColor = isCurrent
+          ? color
+          : entry.marking.color || meta?.defaultColor || '#0284c7';
+        const partTitle = isCurrent
+          ? nameAr.trim() || getSlotLabelAr(slot)
+          : `${entry.label}${sourceTitle ? ` — ${sourceTitle}` : ''}`;
+
+        const partToSave: SavedPatternPart = {
+          id: isCurrent ? partId : `part_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+          nameAr: partTitle,
+          slot: isCurrent ? slot : entry.slot,
+          sourceLabelAr: entry.label,
+          color: partColor,
+          sourceEntryId,
+          sourceTitle,
+          verified: isCurrent ? verified : false,
+          baseMeasurements,
+          anchors: partAnchors,
+          params: partParams,
+          geometry: partGeo,
+          notesAr: isCurrent ? notesAr.trim() : '',
+          cutSpec: partCut,
+          fabricBadge: partFabric,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        const svgContent = buildStandalonePartSvg(
+          partToSave.nameAr,
+          partGeo,
+          partParams.seamAllowanceCm || 0,
+          partColor,
+        );
+
+        try {
+          if (driveConnected) {
+            const res = await fetch('/api/pattern-parts/save', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ part: partToSave, svgContent }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data?.ok) {
+              throw new Error(data?.error || 'تعذر الحفظ في Drive');
+            }
+            partToSave.partFileId = data.partFileId || partToSave.partFileId;
+            partToSave.svgFileId = data.svgFileId || partToSave.svgFileId;
+            savedDriveCount += 1;
+          } else {
+            savedLocalOnlyCount += 1;
+          }
+          const existingLocal = loadLocalParts().filter((p) => p.id !== partToSave.id);
+          saveLocalParts([partToSave, ...existingLocal]);
+          setSavedParts((prev) => [partToSave, ...prev.filter((p) => p.id !== partToSave.id)]);
+        } catch (err: any) {
+          failedItems.push(`${entry.label} (${String(err?.message || 'خطأ')})`);
+        }
+      }
+
+      if (failedItems.length > 0) {
+        setStatusMsg({
+          kind: 'err',
+          text: `تم حفظ ${savedDriveCount} في Drive، وفشل حفظ ${failedItems.length}: ${failedItems.join(' · ')}`,
+        });
+      } else if (driveConnected) {
+        setStatusMsg({
+          kind: 'ok',
+          text: `✓ تم حفظ جميع الأجزاء المحددة (${savedDriveCount}) في Google Drive (bausteine/)`,
+        });
+      } else {
+        setStatusMsg({
+          kind: 'ok',
+          text: `✓ تم حفظ جميع الأجزاء المحددة (${savedLocalOnlyCount}) محلياً (Google Drive غير متصل)`,
+        });
+      }
+    } finally {
+      setSavingAll(false);
+      setSaveAllProgress('');
     }
   };
 
@@ -957,10 +1091,29 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
       </div>
 
       {/* 6. Save Bar */}
+      {unsavedMarkings.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[10px] text-amber-900 space-y-1.5">
+          <div className="font-semibold">
+            متبقي {unsavedMarkings.length} {unsavedMarkings.length === 1 ? 'جزء غير محفوظ' : 'أجزاء غير محفوظة'}:{' '}
+            <span className="font-normal">{unsavedMarkings.map((u) => u.label).join('، ')}</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleSaveAllMarkedParts}
+            disabled={saving || savingAll}
+            className="w-full py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer"
+          >
+            {savingAll
+              ? saveAllProgress || 'جاري حفظ الأجزاء...'
+              : `📦 حفظ كل الأجزاء المحددة (${unsavedMarkings.length})`}
+          </button>
+        </div>
+      )}
+
       <button
         type="button"
         onClick={handleSavePart}
-        disabled={saving}
+        disabled={saving || savingAll}
         className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
       >
         {saving ? 'جاري الحفظ...' : '💾 حفظ القطعة في مكتبة الأجزاء'}

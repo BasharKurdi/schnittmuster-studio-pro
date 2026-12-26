@@ -6,7 +6,7 @@ import { ImageCheckBanner } from './ImageCheckBanner';
 import { ClarifyingQuestionsPanel } from './ClarifyingQuestionsPanel';
 import { recheckAfterAnswers } from '../utils/analysisQualityCheck';
 import { consumeTrainerHandoff } from '../utils/trainerHandoff';
-import { getSlotLabelAr } from '../types/patternPart';
+import { getSlotLabelAr, mapLabelToPatternSlot, type SavedPatternPart } from '../types/patternPart';
 import { resizeImageDataUrl, type PhotoMarking } from '../studio/trainingStore';
 import type { ExtractedPatternPlan } from '../studio/photoPattern';
 
@@ -190,7 +190,7 @@ const SKIRT_STYLES = [
 const LENGTH_PRESETS = [
   { value: 'mini', label: 'قصير (Mini)', cm: 88 },
   { value: 'midi', label: 'متوسط (Midi)', cm: 112 },
-  { value: 'long', label: 'طويل (Long)', cm: 136 },
+  { value: 'long', label: 'طويل (Maxi)', cm: 136 },
   { value: 'floor', label: 'للأرض (Floor)', cm: 150 },
 ];
 
@@ -217,6 +217,15 @@ const SKIRT_LAYER_OPTIONS: Array<{ value: string; label: string }> = [
 
 function catLabel(val: string): string {
   return CATEGORIES.find((c) => c.value === val)?.label || val;
+}
+
+function normalizeLengthPreset(val?: string): string {
+  const s = String(val || '').trim().toLowerCase();
+  if (s === 'maxi' || s === 'long') return 'long';
+  if (s === 'floor') return 'floor';
+  if (s === 'midi') return 'midi';
+  if (s === 'mini') return 'mini';
+  return 'long';
 }
 
 function inferLengthPreset(cm?: number): string {
@@ -345,7 +354,27 @@ function reconcileTrainerFieldsFromPlan(plan: any, notesText = ''): Partial<Queu
   else if (/(شيفون|chiffon)/i.test(combined)) patch.fabricSpecific = 'chiffon';
   else if (/(تول|تل|tulle)/i.test(combined)) patch.fabricSpecific = 'tulle';
 
-  if (/(تنورة طويلة|ماكسي|طويل|أرضي|maxi|floor)/i.test(combined)) patch.lengthPreset = 'maxi';
+  if (/(للأرض|حتى\s*الأرض|ذيل\s*أرضي|floor[- ]?length)/i.test(combined)) {
+    patch.lengthPreset = 'floor';
+  } else if (
+    /(تنورة(?:\s+\S+){0,3}\s+طويلة|فستان(?:\s+\S+){0,3}\s+طويل|ماكسي|حتى\s*الكاحل|maxi|ankle[- ]?length)/i.test(
+      combined,
+    )
+  ) {
+    patch.lengthPreset = 'long';
+  } else if (
+    /(تنورة(?:\s+\S+){0,3}\s+متوسطة|فستان(?:\s+\S+){0,3}\s+متوسط|ميدي|تحت\s*الركبة|midi|calf[- ]?length)/i.test(
+      combined,
+    )
+  ) {
+    patch.lengthPreset = 'midi';
+  } else if (
+    /(تنورة(?:\s+\S+){0,3}\s+قصيرة|فستان(?:\s+\S+){0,3}\s+قصير|فوق\s*الركبة|ميني|\bmini\b)/i.test(
+      combined,
+    )
+  ) {
+    patch.lengthPreset = 'mini';
+  }
   if (/(حزام|belt|waistband)/i.test(combined)) patch.hasBelt = true;
   if (/(تطريز|مطرز|مطرزة|embroid)/i.test(combined)) patch.hasEmbroidery = true;
   if (/(دانتيل|lace)/i.test(combined)) patch.hasLace = true;
@@ -395,6 +424,11 @@ function buildSummaryText(item: QueueItem): string {
   if (item.hasBelt) parts.push('حزام');
   if (item.hasCape) parts.push('كاب');
   if (item.hasLining) parts.push('بطانة');
+  if (item.hasEmbroidery) parts.push('تطريز');
+  if (item.hasLace) parts.push('دانتيل');
+  if (item.hasBeading) parts.push('خرز / ترتر');
+  if (item.hasLacing) parts.push('رباط');
+  if (item.hasLayers) parts.push('طبقات');
   if (item.isCorsetGown) {
     parts.push(
       `كورسيه (${item.corsetPanels} ألواح، إغلاق: ${item.backClosureType}${item.hasBoningChannels ? '، دعامات' : ''}، طبقات: ${item.skirtLayers.join('+') || item.skirtLayersCount})`,
@@ -458,6 +492,11 @@ function buildAnnotatedInfoLines(item: {
   hasBelt?: boolean;
   hasCape?: boolean;
   hasLining?: boolean;
+  hasEmbroidery?: boolean;
+  hasLace?: boolean;
+  hasBeading?: boolean;
+  hasLacing?: boolean;
+  hasLayers?: boolean;
   isCorsetGown?: boolean;
   corsetPanels?: number;
   backClosureType?: string;
@@ -495,6 +534,11 @@ function buildAnnotatedInfoLines(item: {
   if (item.hasBelt) extras.push('حزام');
   if (item.hasCape) extras.push('كاب');
   if (item.hasLining) extras.push('بطانة');
+  if (item.hasEmbroidery) extras.push('تطريز');
+  if (item.hasLace) extras.push('دانتيل');
+  if (item.hasBeading) extras.push('خرز / ترتر');
+  if (item.hasLacing) extras.push('رباط');
+  if (item.hasLayers) extras.push('طبقات');
   if (item.isCorsetGown) {
     extras.push(`كورسيه ${item.corsetPanels || 8} ألواح (${item.backClosureType || 'lacing'})`);
   }
@@ -745,11 +789,16 @@ export const TrainerApp: React.FC = () => {
   const [lastAnalyzedViews, setLastAnalyzedViews] = useState<string[]>([]);
   const [lastUsedCorrections, setLastUsedCorrections] = useState<{ count: number; topics: string[] } | null>(null);
   const [activeMarking, setActiveMarking] = useState<PhotoMarking | null>(null);
+  const [savedPartsForEntry, setSavedPartsForEntry] = useState<SavedPatternPart[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [failedImgIds, setFailedImgIds] = useState<Set<string>>(() => new Set());
 
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSavedPartsForEntry([]);
+  }, [selectedId]);
   const [paused, setPaused] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -842,7 +891,7 @@ export const TrainerApp: React.FC = () => {
           collarType: String(p?.collarType || 'none'),
           sleeveType: String(p?.sleeveType || 'setIn'),
           skirtStyle: String(p?.skirtStyle || 'aline'),
-          lengthPreset: String(p?.lengthPreset || 'maxi'),
+          lengthPreset: normalizeLengthPreset(p?.lengthPreset),
           fit: String(p?.fit || 'regular'),
           fabricSpecific: String(p?.fabricSpecific || 'cotton'),
           stretchPercent: Number.isFinite(Number(p?.stretchPercent)) ? Number(p?.stretchPercent) : 0,
@@ -1136,13 +1185,18 @@ export const TrainerApp: React.FC = () => {
           stretchPercent: item.stretchPercent,
           fit: item.fit,
           skirtStyle: item.skirtStyle,
-          lengthPreset: item.lengthPreset,
+          lengthPreset: normalizeLengthPreset(item.lengthPreset),
           hasPockets: item.hasPockets,
           hasBelt: item.hasBelt,
           shapingType: item.shapingType,
           slitPosition: item.slitPosition,
           hasCape: item.hasCape,
           hasLining: item.hasLining,
+          hasEmbroidery: Boolean(item.hasEmbroidery),
+          hasLace: Boolean(item.hasLace),
+          hasBeading: Boolean(item.hasBeading),
+          hasLacing: Boolean(item.hasLacing),
+          hasLayers: Boolean(item.hasLayers),
           isCorsetGown: item.isCorsetGown,
           corsetPanels: item.corsetPanels,
           backClosureType: item.backClosureType,
@@ -1631,8 +1685,10 @@ export const TrainerApp: React.FC = () => {
               ) : selectedItem ? (
                 <CadPartPanel
                   selectedMarking={activeMarking}
+                  allMarkings={selectedItem.markings}
                   sourceEntryId={selectedItem.driveItemId || selectedItem.id}
                   sourceTitle={selectedItem.title || selectedItem.fileName}
+                  onSavedPartsChange={setSavedPartsForEntry}
                   entryContext={{
                     fabricSpecific: selectedItem.fabricSpecific,
                     stretchPercent: selectedItem.stretchPercent,
@@ -2323,6 +2379,56 @@ export const TrainerApp: React.FC = () => {
                   </div>
 
                   <div className="border-t border-slate-200 pt-3 pb-1 mt-1 flex flex-col gap-2">
+                    {(() => {
+                      const entryId = selectedItem.driveItemId || selectedItem.id;
+                      let localParts: SavedPatternPart[] = [];
+                      try {
+                        const raw = localStorage.getItem('alkurdi_pattern_parts_v1');
+                        const parsed = raw ? JSON.parse(raw) : [];
+                        if (Array.isArray(parsed)) {
+                          localParts = parsed.filter((p: any) => !entryId || p?.sourceEntryId === entryId);
+                        }
+                      } catch (err) {
+                        console.warn('[TrainerApp] failed reading local CAD parts:', err);
+                      }
+                      const combinedParts = savedPartsForEntry.length > 0 ? savedPartsForEntry : localParts;
+                      const savedSlots = new Set(combinedParts.map((sp) => sp.slot));
+                      const savedLabels = new Set(combinedParts.map((sp) => String(sp.sourceLabelAr || '').trim()));
+                      const seen = new Set<string>();
+                      const missingLabels: string[] = [];
+                      for (const mk of selectedItem.markings || []) {
+                        const lbl = String(mk.label || '').trim();
+                        if (!lbl) continue;
+                        const mkSlot = mapLabelToPatternSlot(lbl);
+                        const key = `${mkSlot}::${lbl}`;
+                        if (seen.has(key)) continue;
+                        seen.add(key);
+                        if (!savedSlots.has(mkSlot) && !savedLabels.has(lbl)) {
+                          missingLabels.push(lbl);
+                        }
+                      }
+                      if (missingLabels.length === 0) return null;
+                      return (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900 flex items-start justify-between gap-2">
+                          <span>
+                            💡 لم تُحفظ بعد {missingLabels.length}{' '}
+                            {missingLabels.length === 1 ? 'قطعة محددة' : 'أجزاء محددة'} في مكتبة الأجزاء ({missingLabels.join('، ')}).
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRightColTab('cad');
+                              if (!activeMarking && selectedItem.markings.length > 0) {
+                                setActiveMarking(selectedItem.markings[0]);
+                              }
+                            }}
+                            className="text-[10px] font-bold text-indigo-700 hover:underline shrink-0 cursor-pointer"
+                          >
+                            حفظ الأجزاء
+                          </button>
+                        </div>
+                      );
+                    })()}
                     {saveError && (
                       <div className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 flex items-center justify-between gap-2">
                         <span>❌ {saveError}</span>
@@ -2480,13 +2586,18 @@ export const TrainerApp: React.FC = () => {
                               stretchPercent: Number(item.stretchPercent) || 0,
                               fit: item.fit || 'regular',
                               skirtStyle: item.skirtStyle || 'aline',
-                              lengthPreset: item.lengthPreset || 'long',
+                              lengthPreset: normalizeLengthPreset(item.lengthPreset),
                               hasPockets: Boolean(item.hasPockets),
                               hasBelt: Boolean(item.hasBelt),
                               shapingType: item.shapingType || 'none',
                               slitPosition: item.slitPosition || 'none',
                               hasCape: Boolean(item.hasCape),
                               hasLining: Boolean(item.hasLining),
+                              hasEmbroidery: Boolean(item.hasEmbroidery),
+                              hasLace: Boolean(item.hasLace),
+                              hasBeading: Boolean(item.hasBeading),
+                              hasLacing: Boolean(item.hasLacing),
+                              hasLayers: Boolean(item.hasLayers),
                               isCorsetGown: Boolean(item.isCorsetGown),
                               corsetPanels: Number(item.corsetPanels) || 8,
                               backClosureType: item.backClosureType || 'lacing',
@@ -2497,6 +2608,7 @@ export const TrainerApp: React.FC = () => {
                               markings: Array.isArray(item.markings) ? item.markings.map((m) => ({ ...m })) : [],
                               imageFileId: item.imageFileId || item.fileId,
                               entryFolderId: item.entryFolderId,
+                              driveItemId: item.id,
                             };
                             setQueue((prev) => {
                               const exists = prev.some((x) => x.id === qItem.id);
