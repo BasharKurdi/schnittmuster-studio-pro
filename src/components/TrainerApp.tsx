@@ -1474,6 +1474,7 @@ export const TrainerApp: React.FC = () => {
                     shapingType: selectedItem.shapingType,
                   }}
                   driveConnected={Boolean(driveConnected)}
+                  analysisHints={selectedItem.rawPlan?.constructionHints}
                 />
               ) : (
                 <div className="text-xs text-slate-400 text-center py-12">
@@ -1603,6 +1604,68 @@ export const TrainerApp: React.FC = () => {
                               {comp.nameAr}
                               {comp.isRemovable ? ' (قابل للفصل)' : ''}
                               {comp.needsSeparatePattern ? ' · باترون منفصل' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(selectedItem.rawPlan?.confidence ||
+                    (Array.isArray(selectedItem.rawPlan?.qualityWarningsAr) && selectedItem.rawPlan.qualityWarningsAr.length > 0) ||
+                    (Array.isArray(selectedItem.rawPlan?.clarifyingQuestionsAr) && selectedItem.rawPlan.clarifyingQuestionsAr.length > 0) ||
+                    (Array.isArray(selectedItem.rawPlan?.suggestedSlots) && selectedItem.rawPlan.suggestedSlots.length > 0)) && (
+                    <div className="space-y-1.5 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+                        <span>تقدير من الصورة — يُرجى مراجعة التفاصيل قبل الحفظ</span>
+                        {selectedItem.rawPlan?.confidence?.overall && (
+                          <span className={`px-1.5 py-0.5 rounded font-bold ${
+                            selectedItem.rawPlan.confidence.overall === 'high'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : selectedItem.rawPlan.confidence.overall === 'low'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {selectedItem.rawPlan.confidence.overall === 'high'
+                              ? 'ثقة عالية'
+                              : selectedItem.rawPlan.confidence.overall === 'low'
+                                ? 'ثقة منخفضة'
+                                : 'ثقة متوسطة'}
+                          </span>
+                        )}
+                      </div>
+
+                      {Array.isArray(selectedItem.rawPlan?.qualityWarningsAr) && selectedItem.rawPlan.qualityWarningsAr.length > 0 && (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 space-y-0.5 text-amber-900 text-[10px]">
+                          <div className="font-bold">تنبيهات المراجعة التلقائية:</div>
+                          {selectedItem.rawPlan.qualityWarningsAr.map((w: string, i: number) => (
+                            <div key={i}>• {w}</div>
+                          ))}
+                        </div>
+                      )}
+
+                      {Array.isArray(selectedItem.rawPlan?.clarifyingQuestionsAr) && selectedItem.rawPlan.clarifyingQuestionsAr.length > 0 && (
+                        <details className="rounded-lg border border-indigo-200 bg-indigo-50/70 p-2 text-indigo-950 text-[10px]">
+                          <summary className="font-bold cursor-pointer">
+                            أسئلة سريعة للتأكيد ({selectedItem.rawPlan.clarifyingQuestionsAr.length})
+                          </summary>
+                          <div className="mt-1 space-y-0.5">
+                            {selectedItem.rawPlan.clarifyingQuestionsAr.map((q: string, i: number) => (
+                              <div key={i}>• {q}</div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
+
+                      {Array.isArray(selectedItem.rawPlan?.suggestedSlots) && selectedItem.rawPlan.suggestedSlots.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {selectedItem.rawPlan.suggestedSlots.map((s: any, i: number) => (
+                            <span
+                              key={i}
+                              className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] text-slate-700"
+                              title={s?.reasonAr || ''}
+                            >
+                              {s?.slot}
                             </span>
                           ))}
                         </div>

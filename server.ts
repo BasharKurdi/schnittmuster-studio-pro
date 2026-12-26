@@ -18,9 +18,15 @@ const ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_TRAINING_IMAGE_BYTES = Math.floor(1.5 * 1024 * 1024);
 
+import { validateAndNormalizeAnalysis } from './src/utils/analysisQualityCheck.ts';
+
 const TAILORING_RECOGNITION_RULES = [
   'TAILORING RECOGNITION RULES (STRICT):',
-  '- Fabric & Stretch Rule (stretchPercent): Non-stretch woven fabrics without elastane (cotton, linen, satin, silk, chiffon, tulle, lace, organza, wool, denim, leather) MUST have stretchPercent = 0 to 5 (default 0, unless stretch lace/satin is clearly visible). Elastic/knit fabrics (jersey, rib knit, lycra, elastane blends, scuba) MUST have stretchPercent = 15 to 45. NEVER default bridal or evening tulle/lace gowns to 10% stretch when no stretch is visible.',
+  '- Role Separation: You ONLY inspect visible garment construction from the photo(s) for a parametric 2D CAD engine. NEVER invent body measurements or raw pattern coordinates.',
+  '- Official 14 PatternSlot Keys & Arabic Labels ONLY (NEVER output Latin/fantasy names like "sader", "kim 1", "kim 2"): collar="ياقة", neckline="فتحة الرقبة", bodice="صدر", corset="كورسيه", sleeve_right="كم أيمن", sleeve_left="كم أيسر", skirt="تنورة", waistband="خصر / حزام", train="ذيل / حافة", pocket="جيب", closure_strip="أزرار / سحاب", detail="وردة / زخرفة", pleat_zone="كسرة / زم", slit="فتحة / شق". Distinguish structured/fitted evening or bridal upper bodies -> corset ("كورسيه") vs smooth classic upper bodies -> bodice ("صدر").',
+  '- Fabric, Lace & Stretch Rule (stretchPercent): Identify visible outer fabrics realistically (دانتيل/lace, تول/tulle, أورجانزا/organza, شيفون/chiffon, ساتان/satin, كريب/crepe, مخمل/velvet, حرير/silk, قطن/cotton, كتان/linen). NEVER default to "cotton" when lace, tulle, satin, or evening fabric is clearly visible. Set constructionHints.isSheerOrLace=true when lace, tulle, mesh, organza, or sheer sleeves/overlays are visible. Non-stretch woven fabrics MUST have stretchPercent = 0 to 5 (default 0). Elastic/knit fabrics (jersey, rib knit, lycra, scuba) MUST have stretchPercent = 15 to 45.',
+  '- Optional Construction Hints (constructionHints): Provide includeDarts, includeBoning (true for corset/structured evening gowns), corsetPanels (2|3|4 per half ONLY when corset), includeLining (true for lace/tulle/evening gowns), fabricNameAr, isSheerOrLace, and suggestedClosure (never suggest pullover for tight corsets; mark unseen back closure as uncertain).',
+  '- Honesty & Clarifying Questions: Provide confidence ("high"|"medium"|"low") for overall, fabric, closure, construction. Populate clarifyingQuestionsAr with at most 4 short Arabic questions ONLY for genuinely unseen or unclear points (e.g. unseen back closure, sheer vs lined sleeves, slit/train length, fabric stretch/weight). Leave empty if everything is clearly visible. Also populate suggestedSlots with the detected official PatternSlot keys.',
   '- Jackets / Coats / Blazers / Vests / Hoodies: ALWAYS set useTailoredDraft=true; check single vs double-breasted overlap, collar/hood, princess seams, back yoke, two-piece vs set-in sleeves, welt/flap/chest/hip/kangaroo pockets, hem band, and belt.',
   '- Bridal / Evening Corset Gowns: set isCorsetGown=true, bodiceStyle="corset", corsetPanels (6/8/10), hasBoningChannels=true, backClosureType, backTrainCm, and populate skirtLayers (lining, tulle, main, lace_overlay) with accurate styles.',
   '- Abayas / Kaftans: set category="abaya", abayaStyle, check open vs closed front, kimono/batwing/bell/classic sleeves, and tie belt.',
@@ -28,7 +34,6 @@ const TAILORING_RECOGNITION_RULES = [
   '- Collars & Necklines: measure necklineDepthCm, necklineWidthCm, backNeckDepthCm, strapWidthCm (when sleeveless/strapped), and lapelWidthCm; never confuse sweetheart/square/boat/vneck/off_shoulder/halter/cowl.',
   '- Motifs / Prints / 3D Flowers: distinguish flat prints or allover_pattern (needsTemplate=false) from sewn 3D fabric elements like flower_3d, applique, patch, or lace_trim (needsTemplate=true), with accurate targetPiece, layoutType, offsets, and cm dimensions.',
   '- Unseen Back View Honesty: When ONLY the front photo is provided (no back photo), still estimate sensible back values (closure, backClosureType, backNeckDepthCm, backTrainCm), but honestly state in Arabic inside constructionNotes and/or detectedDetails that the back was estimated (e.g. "الظهر غير ظاهر في الصورة — تم تقدير الإغلاق الخلفي") instead of claiming it was directly seen.',
-  '- Standard Arabic Marking Labels (map user/training boxes to exact pattern parts): "ياقة"=collar, "فتحة الرقبة"=neckline, "صدر"=bodice/bust area, "كم أيمن"=right sleeve, "كم أيسر"=left sleeve, "تنورة"=skirt, "كورسيه"=corset bodice, "خصر / حزام"=waist/belt, "ذيل / حافة"=train/hem, "جيب"=pocket, "أزرار / سحاب"=buttons/zipper closure, "وردة / زخرفة"=3D flower/decorative trim/applique, "كسرة / زم"=pleat/gather, "فتحة / شق"=slit.',
 ].join('\n');
 
 function getAiClient() {
@@ -359,6 +364,52 @@ const PATTERN_RESPONSE_SCHEMA = {
           suggestedShapeIds: { type: 'array', items: { type: 'string' } },
         },
         required: ['nameAr', 'category', 'isRemovable', 'needsSeparatePattern'],
+      },
+    },
+    confidence: {
+      type: 'object',
+      description: 'Optional confidence rating (high|medium|low) for overall, fabric, closure, construction.',
+      properties: {
+        overall: { type: 'string', enum: ['high', 'medium', 'low'] },
+        fabric: { type: 'string', enum: ['high', 'medium', 'low'] },
+        closure: { type: 'string', enum: ['high', 'medium', 'low'] },
+        construction: { type: 'string', enum: ['high', 'medium', 'low'] },
+      },
+    },
+    clarifyingQuestionsAr: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'At most 4 short Arabic questions ONLY for genuinely unseen or unclear details.',
+    },
+    constructionHints: {
+      type: 'object',
+      description: 'Optional construction hints for CAD prefill.',
+      properties: {
+        includeDarts: { type: 'boolean' },
+        includeBoning: { type: 'boolean' },
+        corsetPanels: { type: 'integer' },
+        includeLining: { type: 'boolean' },
+        isSheerOrLace: { type: 'boolean' },
+        fabricNameAr: { type: 'string' },
+        suggestedClosure: { type: 'string' },
+      },
+    },
+    suggestedSlots: {
+      type: 'array',
+      description: 'Optional list of detected official PatternSlot keys with short Arabic reason.',
+      items: {
+        type: 'object',
+        properties: {
+          slot: {
+            type: 'string',
+            enum: [
+              'collar', 'neckline', 'bodice', 'corset', 'sleeve_right', 'sleeve_left',
+              'skirt', 'waistband', 'train', 'pocket', 'closure_strip', 'detail', 'pleat_zone', 'slit',
+            ],
+          },
+          reasonAr: { type: 'string' },
+        },
+        required: ['slot'],
       },
     },
   },
@@ -1441,7 +1492,29 @@ async function createApp() {
           };
         })(),
       };
-      res.json({ plan });
+
+      const qualityCheck = validateAndNormalizeAnalysis(
+        {
+          ...plan,
+          confidence: parsed?.confidence,
+          clarifyingQuestionsAr: parsed?.clarifyingQuestionsAr,
+          constructionHints: parsed?.constructionHints,
+          suggestedSlots: parsed?.suggestedSlots,
+        },
+        Boolean(cleanedBackB64),
+      );
+
+      const finalPlan = {
+        ...plan,
+        ...qualityCheck.planPatches,
+        confidence: qualityCheck.extras.confidence,
+        clarifyingQuestionsAr: qualityCheck.extras.clarifyingQuestionsAr,
+        qualityWarningsAr: qualityCheck.extras.qualityWarningsAr,
+        constructionHints: qualityCheck.extras.constructionHints,
+        suggestedSlots: qualityCheck.extras.suggestedSlots,
+        recommendedMuslinTest: qualityCheck.extras.recommendedMuslinTest,
+      };
+      res.json({ plan: finalPlan });
     } catch (err: any) {
       const status = Number(err?.status || err?.statusCode) || 500;
       const msg = String(err?.message || 'Unexpected error');

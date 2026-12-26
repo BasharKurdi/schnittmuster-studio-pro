@@ -749,6 +749,54 @@ export function PhotoPatternModal({
                     </div>
                   )}
 
+                  {((plan as any).confidence ||
+                    (Array.isArray((plan as any).qualityWarningsAr) && (plan as any).qualityWarningsAr.length > 0) ||
+                    (Array.isArray((plan as any).clarifyingQuestionsAr) && (plan as any).clarifyingQuestionsAr.length > 0) ||
+                    (Array.isArray((plan as any).suggestedSlots) && (plan as any).suggestedSlots.length > 0)) && (
+                    <div className="space-y-1.5 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[var(--muted-foreground)] bg-[var(--card)] border border-[var(--border)] rounded-lg px-2.5 py-1">
+                        <span>تقدير من الصورة — يُرجى مراجعة التفاصيل قبل الحفظ</span>
+                        {(plan as any).confidence?.overall && (
+                          <span className={`px-1.5 py-0.5 rounded font-bold ${
+                            (plan as any).confidence.overall === 'high'
+                              ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
+                              : (plan as any).confidence.overall === 'low'
+                                ? 'bg-rose-500/20 text-rose-800 dark:text-rose-200'
+                                : 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
+                          }`}>
+                            {(plan as any).confidence.overall === 'high'
+                              ? 'ثقة عالية'
+                              : (plan as any).confidence.overall === 'low'
+                                ? 'ثقة منخفضة'
+                                : 'ثقة متوسطة'}
+                          </span>
+                        )}
+                      </div>
+
+                      {Array.isArray((plan as any).qualityWarningsAr) && (plan as any).qualityWarningsAr.length > 0 && (
+                        <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 space-y-0.5 text-amber-900 dark:text-amber-200 text-[11px]">
+                          <div className="font-semibold">تنبيهات المراجعة التلقائية:</div>
+                          {(plan as any).qualityWarningsAr.map((w: string, i: number) => (
+                            <div key={i}>• {w}</div>
+                          ))}
+                        </div>
+                      )}
+
+                      {Array.isArray((plan as any).clarifyingQuestionsAr) && (plan as any).clarifyingQuestionsAr.length > 0 && (
+                        <details className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 p-2.5 text-indigo-950 dark:text-indigo-200 text-[11px]">
+                          <summary className="font-semibold cursor-pointer">
+                            أسئلة سريعة للتأكيد ({(plan as any).clarifyingQuestionsAr.length})
+                          </summary>
+                          <div className="mt-1 space-y-0.5">
+                            {(plan as any).clarifyingQuestionsAr.map((q: string, i: number) => (
+                              <div key={i}>• {q}</div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  )}
+
                   {plan.detectedDetails.length > 0 && (
                     <div className="space-y-1.5">
                       <div className="text-[11px] font-medium text-[var(--muted-foreground)]">{t.detailsTitle}</div>

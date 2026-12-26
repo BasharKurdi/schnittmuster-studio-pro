@@ -66,6 +66,14 @@ export interface CadPartPanelProps {
   sourceTitle?: string;
   entryContext: EntryFormContext;
   driveConnected: boolean;
+  analysisHints?: {
+    includeDarts?: boolean;
+    includeBoning?: boolean;
+    corsetPanels?: 2 | 3 | 4;
+    includeLining?: boolean;
+    isSheerOrLace?: boolean;
+    fabricNameAr?: string;
+  };
 }
 
 export const CadPartPanel: React.FC<CadPartPanelProps> = ({
@@ -74,6 +82,7 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
   sourceTitle,
   entryContext,
   driveConnected,
+  analysisHints,
 }) => {
   const initialSlot: PatternSlot = selectedMarking ? mapLabelToPatternSlot(selectedMarking.label) : 'bodice';
   const [partId, setPartId] = useState<string>(() => `part_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
@@ -625,14 +634,45 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
 
       {/* 2.5 Collapsible Sewing, Cut Counts & Fabric Badge */}
       <div className="rounded-lg border border-slate-200 p-2 space-y-2">
-        <button
-          type="button"
-          onClick={() => setShowSewingCut((v) => !v)}
-          className="w-full flex items-center justify-between text-[11px] font-bold text-slate-700 cursor-pointer"
-        >
-          <span>تفاصيل الخياطة والقص</span>
-          <span>{showSewingCut ? '▲' : '▼'}</span>
-        </button>
+        <div className="flex items-center justify-between gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowSewingCut((v) => !v)}
+            className="flex-1 flex items-center justify-between text-[11px] font-bold text-slate-700 cursor-pointer"
+          >
+            <span>تفاصيل الخياطة والقص</span>
+            <span>{showSewingCut ? '▲' : '▼'}</span>
+          </button>
+          {analysisHints && (
+            <button
+              type="button"
+              onClick={() => {
+                const nextParams: PatternPartParams = {
+                  ...params,
+                  ...(analysisHints.includeDarts !== undefined ? { includeDarts: analysisHints.includeDarts } : {}),
+                  ...(analysisHints.includeBoning !== undefined ? { includeBoning: analysisHints.includeBoning } : {}),
+                  ...(analysisHints.corsetPanels && slot === 'corset' ? { corsetPanels: analysisHints.corsetPanels } : {}),
+                  ...(analysisHints.includeLining !== undefined ? { includeLining: analysisHints.includeLining } : {}),
+                };
+                const nextCut: CutSpec = {
+                  ...cutSpec,
+                  ...(analysisHints.includeLining ? { cutLining: Math.max(1, cutSpec.cutLining) } : {}),
+                };
+                setParams(nextParams);
+                setCutSpec(nextCut);
+                setFabricBadge((fb) => ({
+                  ...fb,
+                  ...(analysisHints.fabricNameAr ? { fabricNameAr: analysisHints.fabricNameAr } : {}),
+                  ...(analysisHints.isSheerOrLace !== undefined ? { isSheerOrLace: analysisHints.isSheerOrLace } : {}),
+                }));
+                rebuildFromFormula(slot, baseMeasurements, { ...nextParams, cutSpec: nextCut }, true);
+              }}
+              className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 text-[9px] font-semibold shrink-0 cursor-pointer"
+            >
+              تطبيق نتائج التحليل
+            </button>
+          )}
+        </div>
         {showSewingCut && (
           <div className="space-y-2 text-[10px]">
             <div className="flex flex-wrap gap-x-3 gap-y-1.5">

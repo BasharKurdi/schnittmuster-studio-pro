@@ -1,0 +1,260 @@
+export type ValidPatternSlot =
+  | 'collar'
+  | 'neckline'
+  | 'bodice'
+  | 'corset'
+  | 'sleeve_right'
+  | 'sleeve_left'
+  | 'skirt'
+  | 'waistband'
+  | 'train'
+  | 'pocket'
+  | 'closure_strip'
+  | 'detail'
+  | 'pleat_zone'
+  | 'slit';
+
+export type ConfidenceLevel = 'high' | 'medium' | 'low';
+
+export interface AnalysisConfidence {
+  overall: ConfidenceLevel;
+  fabric: ConfidenceLevel;
+  closure: ConfidenceLevel;
+  construction: ConfidenceLevel;
+}
+
+export interface AnalysisConstructionHints {
+  includeDarts?: boolean;
+  includeBoning?: boolean;
+  corsetPanels?: 2 | 3 | 4;
+  includeLining?: boolean;
+  isSheerOrLace?: boolean;
+  fabricNameAr?: string;
+  suggestedClosure?: string;
+}
+
+export interface SuggestedSlotItem {
+  slot: ValidPatternSlot;
+  reasonAr?: string;
+}
+
+export interface NormalizedAnalysisExtras {
+  confidence: AnalysisConfidence;
+  clarifyingQuestionsAr: string[];
+  qualityWarningsAr: string[];
+  constructionHints: AnalysisConstructionHints;
+  suggestedSlots: SuggestedSlotItem[];
+  recommendedMuslinTest: boolean;
+}
+
+const VALID_SLOT_SET = new Set<string>([
+  'collar',
+  'neckline',
+  'bodice',
+  'corset',
+  'sleeve_right',
+  'sleeve_left',
+  'skirt',
+  'waistband',
+  'train',
+  'pocket',
+  'closure_strip',
+  'detail',
+  'pleat_zone',
+  'slit',
+]);
+
+/**
+ * Maps common Latin/Arabic/typo slot labels safely onto the 14 official PatternSlot keys.
+ */
+export function normalizeSlotKey(raw: unknown, isCorsetContext = false): ValidPatternSlot | null {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return null;
+  if (VALID_SLOT_SET.has(s)) return s as ValidPatternSlot;
+
+  if (/^(ياقة|collar|kragen)$/.test(s)) return 'collar';
+  if (/^(فتحة الرقبة|neckline|ausschnitt)$/.test(s)) return 'neckline';
+  if (/^(كورسيه|corset|korsett|corsage)$/.test(s)) return 'corset';
+  if (/^(صدر|sader|sadr|bodice|oberteil)$/.test(s)) return isCorsetContext ? 'corset' : 'bodice';
+  if (/^(كم أيمن|kim\s*1|right\s*sleeve|sleeve_r|كم يمين)$/.test(s)) return 'sleeve_right';
+  if (/^(كم أيسر|kim\s*2|left\s*sleeve|sleeve_l|كم يسار)$/.test(s)) return 'sleeve_left';
+  if (/^(كم|kim|sleeve|ärmel)$/.test(s)) return 'sleeve_right';
+  if (/^(تنورة|tannoura|tanoura|skirt|rock)$/.test(s)) return 'skirt';
+  if (/^(خصر|حزام|خصر \/ حزام|waistband|belt|bund)$/.test(s)) return 'waistband';
+  if (/^(ذيل|حافة|ذيل \/ حافة|train|schleppe)$/.test(s)) return 'train';
+  if (/^(جيب|pocket|tasche)$/.test(s)) return 'pocket';
+  if (/^(أزرار|سحاب|أزرار \/ سحاب|closure|zipper|buttons)$/.test(s)) return 'closure_strip';
+  if (/^(وردة|زخرفة|وردة \/ زخرفة|detail|flower|applique|blume)$/.test(s)) return 'detail';
+  if (/^(كسرة|زم|كسرة \/ زم|pleat|gather|falte)$/.test(s)) return 'pleat_zone';
+  if (/^(فتحة|شق|فتحة \/ شق|slit|schlitz)$/.test(s)) return 'slit';
+
+  return null;
+}
+
+function pickConfidence(val: unknown, fallback: ConfidenceLevel = 'medium'): ConfidenceLevel {
+  if (val === 'high' || val === 'medium' || val === 'low') return val;
+  return fallback;
+}
+
+/**
+ * Deterministic, fast quality & contradiction checker for photo analysis results.
+ * Runs without any extra AI call and never throws on older/partial payloads.
+ */
+export function validateAndNormalizeAnalysis(
+  raw: Record<string, any>,
+  hasBackPhoto = false,
+): {
+  planPatches: Record<string, any>;
+  extras: NormalizedAnalysisExtras;
+} {
+  const qualityWarningsAr: string[] = [];
+  const clarifyingQuestionsAr: string[] = [];
+  const planPatches: Record<string, any> = {};
+
+  const title = String(raw?.garmentTitle || '');
+  const detailsText = Array.isArray(raw?.detectedDetails) ? raw.detectedDetails.join(' ') : '';
+  const notesText = Array.isArray(raw?.constructionNotes) ? raw.constructionNotes.join(' ') : '';
+  const fabricSpecific = String(raw?.fabricSpecific || '').trim().toLowerCase();
+  const fabricNameArRaw = String(raw?.constructionHints?.fabricNameAr || '').trim();
+  const combinedText = `${title} ${detailsText} ${notesText} ${fabricSpecific} ${fabricNameArRaw}`.toLowerCase();
+
+  const isCorsetOrBridal = Boolean(
+    raw?.isCorsetGown ||
+      raw?.bodiceStyle === 'corset' ||
+      raw?.hasCorsetLacing ||
+      /كورسيه|زفاف|عروس|سهرة|corset|bridal|wedding|evening\s*gown/i.test(combinedText),
+  );
+
+  // 1. Normalize suggestedSlots
+  const seenSlots = new Set<ValidPatternSlot>();
+  const suggestedSlots: SuggestedSlotItem[] = [];
+  if (Array.isArray(raw?.suggestedSlots)) {
+    for (const entry of raw.suggestedSlots.slice(0, 14)) {
+      const rawKey = typeof entry === 'string' ? entry : entry?.slot;
+      const reasonAr = typeof entry === 'object' && typeof entry?.reasonAr === 'string' ? entry.reasonAr.trim().slice(0, 80) : undefined;
+      const norm = normalizeSlotKey(rawKey, isCorsetOrBridal);
+      if (norm && !seenSlots.has(norm)) {
+        seenSlots.add(norm);
+        suggestedSlots.push({ slot: norm, ...(reasonAr ? { reasonAr } : {}) });
+      }
+    }
+  }
+
+  // 2. Fabric & sheer/lace contradiction check
+  const mentionsSheerOrLace = /دانتيل|تول|أورجانزا|شيفون|شبك|شفاف|lace|tulle|organza|chiffon|sheer|mesh/i.test(combinedText);
+  let isSheerOrLace = Boolean(raw?.constructionHints?.isSheerOrLace || mentionsSheerOrLace);
+  let resolvedFabricSpecific = fabricSpecific || 'cotton';
+  let resolvedFabricNameAr = fabricNameArRaw;
+
+  if (mentionsSheerOrLace && (resolvedFabricSpecific === 'cotton' || resolvedFabricSpecific === '')) {
+    if (/دانتيل|lace/i.test(combinedText)) {
+      resolvedFabricSpecific = 'lace';
+      if (!resolvedFabricNameAr) resolvedFabricNameAr = 'دانتيل';
+    } else if (/تول|tulle/i.test(combinedText)) {
+      resolvedFabricSpecific = 'tulle';
+      if (!resolvedFabricNameAr) resolvedFabricNameAr = 'تول';
+    } else if (/شيفون|chiffon/i.test(combinedText)) {
+      resolvedFabricSpecific = 'chiffon';
+      if (!resolvedFabricNameAr) resolvedFabricNameAr = 'شيفون';
+    } else if (/أورجانزا|organza/i.test(combinedText)) {
+      resolvedFabricSpecific = 'organza';
+      if (!resolvedFabricNameAr) resolvedFabricNameAr = 'أورجانزا';
+    }
+    planPatches.fabricSpecific = resolvedFabricSpecific;
+    isSheerOrLace = true;
+    qualityWarningsAr.push('تم تصحيح نوع القماش تلقائياً من «قطن» إلى قماش شفاف/دانتيل بناءً على تفاصيل الصورة.');
+  }
+
+  // 3. Corset / bridal gown contradiction check
+  const rawHints = raw?.constructionHints && typeof raw.constructionHints === 'object' ? raw.constructionHints : {};
+  let includeBoning = rawHints.includeBoning !== undefined ? Boolean(rawHints.includeBoning) : Boolean(raw?.hasBoningChannels);
+  let includeLining = rawHints.includeLining !== undefined ? Boolean(rawHints.includeLining) : Boolean(isSheerOrLace || isCorsetOrBridal);
+  const includeDarts = rawHints.includeDarts !== undefined ? Boolean(rawHints.includeDarts) : true;
+  const rawPanels = Number(rawHints.corsetPanels ?? (Number(raw?.corsetPanels) >= 8 ? 4 : Number(raw?.corsetPanels) <= 4 ? 2 : 3));
+  const corsetPanels: 2 | 3 | 4 | undefined = isCorsetOrBridal
+    ? (rawPanels <= 2 ? 2 : rawPanels >= 4 ? 4 : 3)
+    : undefined;
+
+  let suggestedClosure = typeof rawHints.suggestedClosure === 'string' && rawHints.suggestedClosure.trim()
+    ? rawHints.suggestedClosure.trim()
+    : undefined;
+
+  if (isCorsetOrBridal) {
+    if (!includeBoning) {
+      includeBoning = true;
+      qualityWarningsAr.push('تم رصد كورسيه/فستان سهرة ضيق — تم اقتراح تفعيل عظام الكورسيه (يمكنك إيقافها يدوياً).');
+    }
+    if (String(raw?.closure || '') === 'pullover') {
+      planPatches.closure = 'zipper';
+      suggestedClosure = 'سحاب خلفي مخفي';
+      qualityWarningsAr.push('الفستان ضيق/كورسيه ولا يناسبه «مغلق (بلوفر)» — تم اقتراح سحاب خلفي مخفي (يرجى تأكيد نوع إغلاق الظهر).');
+      clarifyingQuestionsAr.push('ما نوع إغلاق الظهر المطلوب لهذا الفستان (سحاب مخفي، أربطة كورسيه، أم أزرار)؟');
+    }
+  }
+
+  // 4. Missing back photo & sleeve/detail cross-check
+  if (!hasBackPhoto && isCorsetOrBridal && !clarifyingQuestionsAr.some((q) => q.includes('الظهر'))) {
+    clarifyingQuestionsAr.push('صورة الظهر غير مرفقة — هل الإغلاق الخلفي سحاب مخفي أم أربطة كورسيه؟');
+  }
+  if (isSheerOrLace && (String(raw?.sleeveType || '') !== 'sleeveless')) {
+    clarifyingQuestionsAr.push('هل الأكمام شفافة من الدانتيل/التول فقط أم مبطّنة بالكامل؟');
+  }
+
+  if (seenSlots.size > 0) {
+    if (/كم|أكمام|sleeve/i.test(detailsText) && !seenSlots.has('sleeve_right') && !seenSlots.has('sleeve_left')) {
+      qualityWarningsAr.push('ذُكرت الأكمام في الوصف لكنها غير مضافة في قائمة الأجزاء المقترحة.');
+    }
+    if (/شق|فتحة|slit/i.test(detailsText) && !seenSlots.has('slit')) {
+      qualityWarningsAr.push('ذُكرت فتحة/شق في الوصف ولم تُضف في قائمة الأجزاء المقترحة.');
+    }
+    if (/ذيل|train/i.test(detailsText) && !seenSlots.has('train')) {
+      qualityWarningsAr.push('ذُكر ذيل خلفي في الوصف ولم يُضف في قائمة الأجزاء المقترحة.');
+    }
+  }
+
+  // Merge AI clarifyingQuestionsAr (max 4 total, deduplicated)
+  if (Array.isArray(raw?.clarifyingQuestionsAr)) {
+    for (const q of raw.clarifyingQuestionsAr) {
+      const clean = String(q || '').trim().slice(0, 140);
+      if (clean && !clarifyingQuestionsAr.includes(clean) && clarifyingQuestionsAr.length < 4) {
+        clarifyingQuestionsAr.push(clean);
+      }
+    }
+  }
+
+  // 5. Confidence & Muslin Test Recommendation
+  const rawConf = raw?.confidence && typeof raw.confidence === 'object' ? raw.confidence : {};
+  const confidence: AnalysisConfidence = {
+    overall: pickConfidence(rawConf.overall, 'medium'),
+    fabric: pickConfidence(rawConf.fabric, mentionsSheerOrLace ? 'medium' : 'high'),
+    closure: pickConfidence(rawConf.closure, hasBackPhoto ? 'high' : 'low'),
+    construction: pickConfidence(rawConf.construction, 'medium'),
+  };
+
+  const recommendedMuslinTest = Boolean(
+    isCorsetOrBridal || isSheerOrLace || confidence.overall === 'low',
+  );
+  if (recommendedMuslinTest) {
+    qualityWarningsAr.push('يُنصح بعمل قطعة تجربة (بروفة أولية) قبل قص القماش النهائي.');
+  }
+
+  return {
+    planPatches,
+    extras: {
+      confidence,
+      clarifyingQuestionsAr: clarifyingQuestionsAr.slice(0, 4),
+      qualityWarningsAr: Array.from(new Set(qualityWarningsAr)),
+      constructionHints: {
+        includeDarts,
+        includeBoning,
+        ...(corsetPanels ? { corsetPanels } : {}),
+        includeLining,
+        isSheerOrLace,
+        ...(resolvedFabricNameAr ? { fabricNameAr: resolvedFabricNameAr } : {}),
+        ...(suggestedClosure ? { suggestedClosure } : {}),
+      },
+      suggestedSlots,
+      recommendedMuslinTest,
+    },
+  };
+}
