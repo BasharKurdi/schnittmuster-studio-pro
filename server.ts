@@ -1592,6 +1592,117 @@ async function createApp() {
     }
   });
 
+  app.post('/api/pattern-edit/parse', async (req, res) => {
+    try {
+      const ai = getAiClient();
+      if (!ai) {
+        res.status(503).json({ error: 'مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مُعد على الخادم حالياً.' });
+        return;
+      }
+
+      const body = req.body || {};
+      const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : '';
+      if (!instruction || instruction.length > 500) {
+        res.status(400).json({
+          error: !instruction
+            ? 'يرجى كتابة التعديل المطلوب أولاً.'
+            : 'النص طويل جداً (الحد الأقصى 500 حرف). يرجى اختصاره.',
+        });
+        return;
+      }
+
+      const ctx = body.context && typeof body.context === 'object' ? body.context : {};
+      // Strictly anonymized snapshot — never accept or forward customer name/phone/notes
+      const safeContext = {
+        seamAllowanceCm: Number(ctx.seamAllowanceCm ?? 1.5),
+        splitCorsetPanels: Boolean(ctx.splitCorsetPanels),
+        fabricWidthCm: Number(ctx.fabricWidthCm ?? 140),
+        fabricLayout: ctx.fabricLayout === 'open' ? 'open' : 'folded',
+        targetMeasurements: ctx.targetMeasurements && typeof ctx.targetMeasurements === 'object'
+          ? {
+              bustCm: Number(ctx.targetMeasurements.bustCm || 92),
+              waistCm: Number(ctx.targetMeasurements.waistCm || 74),
+              hipCm: Number(ctx.targetMeasurements.hipCm || 98),
+              shoulderCm: Number(ctx.targetMeasurements.shoulderCm || 40),
+              armLengthCm: Number(ctx.targetMeasurements.armLengthCm || 60),
+              neckCm: Number(ctx.targetMeasurements.neckCm || 37),
+              backLengthCm: Number(ctx.targetMeasurements.backLengthCm || 41),
+            }
+          : undefined,
+        parts: Array.isArray(ctx.parts) ? ctx.parts.slice(0, 20) : [],
+      };
+
+      const systemInstruction =
+        `You are a strict JSON parser for a 2D sewing-pattern assembler. ` +
+        `Translate the user's Arabic, German, or English edit instruction into ONLY valid JSON:\n` +
+        `{"actions":[...],"summaryAr":"short Arabic summary","warningsAr":[],"unsupportedAr":""}\n` +
+        `ALLOWED action objects ONLY (NEVER output coordinates or code):\n` +
+        `- {"type":"set_seam_allowance","value":0|1|1.5|2}\n` +
+        `- {"type":"set_split_corset_panels","value":true|false}\n` +
+        `- {"type":"set_part_flag","slot":"optional_slot","flag":"includeDarts"|"includeBoning"|"includeLining"|"onFold"|"mirrorPair","value":true|false}\n` +
+        `- {"type":"set_corset_panels","value":2|3|4}\n` +
+        `- {"type":"set_cut_spec","slot":"optional_slot","cutMain":0..20,"cutLining":0..20,"cutInterfacing":0..20}\n` +
+        `- {"type":"set_fabric_badge","slot":"optional_slot","fabricNameAr":"...","stretchPercent":0..100,"isSheerOrLace":true|false}\n` +
+        `- {"type":"set_part_param","slot":"optional_slot","param":"collarHeightCm"|"sleeveLengthCm"|"necklineDepthCm"|"lengthCm"|"easeCm"|"stretchPercent","mode":"set"|"delta","value":number}\n` +
+        `- {"type":"adjust_target_measurement","key":"bustCm"|"waistCm"|"hipCm"|"shoulderCm"|"armLengthCm"|"neckCm"|"backLengthCm","mode":"set"|"delta","value":number}\n` +
+        `- {"type":"set_part_note","slot":"optional_slot","noteAr":"short Arabic note"}\n` +
+        `- {"type":"run_auto_fit"}\n` +
+        `- {"type":"set_fabric_layout_prefs","fabricWidthCm":60..300,"fabricLayout":"folded"|"open"}\n` +
+        `If the user asks for something not supported by these actions (e.g. a 3D view, a brand-new garment type, or a missing slot), explain honestly in Arabic inside "unsupportedAr" instead of inventing actions.`;
+
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const response = await ai.models.generateContent({
+        model,
+        contents: `Current anonymized pattern state:\n${JSON.stringify(safeContext)}\n\nUser instruction:\n${instruction}`,
+        config: { systemInstruction, responseMimeType: 'application/json', maxOutputTokens: 1024 },
+      });
+
+      const rawText = String(response?.text || '')
+        .trim()
+        .replace(/^```(?:json)?/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        const first = rawText.indexOf('{');
+        const last = rawText.lastIndexOf('}');
+        if (first >= 0 && last > first) {
+          parsed = JSON.parse(rawText.slice(first, last + 1));
+        }
+      }
+      if (!parsed || typeof parsed !== 'object') {
+        res.status(502).json({ error: 'تعذر فهم استجابة المساعد الذكي.' });
+        return;
+      }
+
+      const allowedTypes = new Set([
+        'set_seam_allowance', 'set_split_corset_panels', 'set_part_flag', 'set_corset_panels',
+        'set_cut_spec', 'set_fabric_badge', 'set_part_param', 'adjust_target_measurement',
+        'set_part_note', 'run_auto_fit', 'set_fabric_layout_prefs',
+      ]);
+      const actions = Array.isArray(parsed.actions)
+        ? parsed.actions.filter((a: any) => a && typeof a === 'object' && allowedTypes.has(String(a.type))).slice(0, 12)
+        : [];
+      const summaryAr = sanitizeString(parsed.summaryAr, 200, '');
+      const warningsAr = Array.isArray(parsed.warningsAr)
+        ? parsed.warningsAr.map((w: unknown) => sanitizeString(w, 160, '')).filter(Boolean).slice(0, 6)
+        : [];
+      const unsupportedAr = sanitizeString(parsed.unsupportedAr, 220, '');
+
+      res.json({ ok: true, actions, summaryAr, warningsAr, unsupportedAr });
+    } catch (err: any) {
+      const status = Number(err?.status || err?.statusCode) || 502;
+      console.error('[pattern-edit/parse]', err);
+      if (status === 429 || String(err?.message || '').includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({ error: 'تم تجاوز حد الطلبات المؤقت. يرجى المحاولة بعد قليل.' });
+        return;
+      }
+      res.status(502).json({ error: 'تعذر تحليل أمر التعديل عبر الذكاء الاصطناعي.' });
+    }
+  });
+
   if (IS_PROD) {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));

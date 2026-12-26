@@ -33,6 +33,12 @@ import {
 } from '../utils/cutPlanAndPrint';
 import { CustomerManager } from './CustomerManager';
 import { SewingGuidePanel } from './SewingGuidePanel';
+import { PatternTextEditBar } from './PatternTextEditBar';
+import {
+  applyPatternEditActions,
+  type PatternEditAction,
+  type PatternEditState,
+} from '../utils/patternTextEdit';
 
 const LOCAL_PARTS_KEY = 'alkurdi_pattern_parts_v1';
 
@@ -91,6 +97,9 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
   const [customersModalOpen, setCustomersModalOpen] = useState<boolean>(false);
   const [activeCustomerName, setActiveCustomerName] = useState<string | null>(null);
   const [activeCustomerModified, setActiveCustomerModified] = useState<boolean>(false);
+
+  // Text-Edit Undo Stack (up to 5 snapshots, Extension 2/3)
+  const [textEditUndoStack, setTextEditUndoStack] = useState<PatternEditState[]>([]);
 
   // Session cache for full part JSON fetched via GET /api/pattern-parts/:id
   const fullPartCacheRef = useRef<Map<string, SavedPatternPart>>(new Map());
@@ -724,8 +733,52 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
           )}
         </aside>
 
-        {/* Left / Main Workspace: Connection Check + 2D Sheet + Export */}
+        {/* Left / Main Workspace: Text Edit + Connection Check + 2D Sheet + Export */}
         <section className="lg:col-span-8 xl:col-span-9 flex flex-col gap-3 min-w-0">
+          <PatternTextEditBar
+            state={{
+              placedParts,
+              seamAllowanceCm,
+              splitCorsetPanels,
+              fabricWidthCm,
+              layMode,
+              targetMeas,
+            }}
+            undoCount={textEditUndoStack.length}
+            onApplyActions={(actions: PatternEditAction[]) => {
+              const snapshot: PatternEditState = {
+                placedParts,
+                seamAllowanceCm,
+                splitCorsetPanels,
+                fabricWidthCm,
+                layMode,
+                targetMeas,
+              };
+              setTextEditUndoStack((prev) => [...prev.slice(-4), snapshot]);
+              const { nextState, measurementsChanged } = applyPatternEditActions(actions, snapshot);
+              setPlacedParts(nextState.placedParts);
+              setSeamAllowanceCm(nextState.seamAllowanceCm);
+              setSplitCorsetPanels(nextState.splitCorsetPanels);
+              setFabricWidthCm(nextState.fabricWidthCm);
+              setLayMode(nextState.layMode);
+              setTargetMeas(nextState.targetMeas);
+              if (measurementsChanged && activeCustomerName) {
+                setActiveCustomerModified(true);
+              }
+            }}
+            onUndoLastEdit={() => {
+              if (textEditUndoStack.length === 0) return;
+              const prev = textEditUndoStack[textEditUndoStack.length - 1];
+              setTextEditUndoStack((s) => s.slice(0, -1));
+              setPlacedParts(prev.placedParts);
+              setSeamAllowanceCm(prev.seamAllowanceCm);
+              setSplitCorsetPanels(prev.splitCorsetPanels);
+              setFabricWidthCm(prev.fabricWidthCm);
+              setLayMode(prev.layMode);
+              setTargetMeas(prev.targetMeas);
+            }}
+          />
+
           {/* Connection Check Bar */}
           {connectionRows.length > 0 && (
             <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 space-y-2">
