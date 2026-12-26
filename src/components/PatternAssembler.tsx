@@ -1077,14 +1077,28 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
               if (plan.options.seamAllowanceCm !== undefined) setSeamAllowanceCm(plan.options.seamAllowanceCm);
               if (plan.options.splitCorsetPanels !== undefined) setSplitCorsetPanels(plan.options.splitCorsetPanels);
 
-              const scaledNew = resolvedParts.map((p) => scalePartToMeasurements(p, targetMeas));
+              const nowTs = Date.now();
+              const scaledNew: PlacedAssemblyPart[] = resolvedParts.map((p, idx) => {
+                const scaled = scalePartToMeasurements(p, targetMeas);
+                return {
+                  instanceId: `${p.id}_${nowTs}_${idx}`,
+                  part: p,
+                  geometry: scaled.geometry,
+                  anchors: scaled.anchors,
+                  cutSpec: scaled.cutSpec,
+                  fabricBadge: scaled.fabricBadge,
+                  scaledProportionally: scaled.scaledProportionally,
+                  xCm: 5,
+                  yCm: 5,
+                  rotationDeg: 0,
+                  mirrored: false,
+                };
+              });
               if (plan.mode === 'add_or_replace_parts' && placedParts.length > 0) {
                 const slotsToReplace = new Set(
                   plan.partsToUse.filter((p) => p.replaceExistingSlot).map((p) => p.slot),
                 );
-                const kept = placedParts
-                  .filter((pp) => !slotsToReplace.has(pp.part.slot))
-                  .map((pp) => pp.part);
+                const kept = placedParts.filter((pp) => !slotsToReplace.has(pp.part.slot));
                 const merged = autoLayoutParts([...kept, ...scaledNew]);
                 setPlacedParts(merged);
               } else {

@@ -2003,7 +2003,7 @@ async function createApp() {
         `NEVER invent coordinates, body measurements, or template IDs. ` +
         `Choose ONLY from the real IDs provided in availableDriveParts (source: "drive") or availableCatalogTemplates (source: "catalog"), ` +
         `or use source: "generated_slot" with an official PatternSlot key if no saved template exists for that slot (and mark reasonAr as "مُولّد تلقائياً لعدم وجود قالب محفوظ").\n` +
-        `Official PatternSlot keys: collar, neckline, bodice, sleeve_right, sleeve_left, skirt, corset, waist_belt, train, pocket, closure_strip, motif_flower, pleat_gather, slit.\n` +
+        `Official PatternSlot keys: collar, neckline, bodice, sleeve_right, sleeve_left, skirt, corset, waistband, train, pocket, closure_strip, detail, pleat_zone, slit.\n` +
         `If the user wants to ADD or REPLACE only specific part(s) (e.g. add a sleeve or replace the skirt) while keeping the rest of currentParts, set "mode": "add_or_replace_parts" and set "replaceExistingSlot": true when replacing.\n` +
         `If the user asks for a complete new garment, set "mode": "replace_all".\n` +
         `Return ONLY valid JSON matching:\n` +

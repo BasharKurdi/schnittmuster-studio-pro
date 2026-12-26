@@ -487,7 +487,7 @@ export function PhotoPatternModal({
                     imageDataUrl={previewUrl}
                     onCropped={({ dataUrl, base64 }) => {
                       setPreviewUrl(dataUrl);
-                      setImageBase64(base64);
+                      setImageB64(base64);
                       setMimeType('image/jpeg');
                       setUserMarkings([]);
                       setPlan(null);

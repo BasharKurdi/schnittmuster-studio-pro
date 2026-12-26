@@ -844,21 +844,20 @@ export const TrainerApp: React.FC = () => {
           lengthPreset: String(p?.lengthPreset || 'maxi'),
           fit: String(p?.fit || 'regular'),
           fabricSpecific: String(p?.fabricSpecific || 'cotton'),
-          stretchPercent: Number.isFinite(Number(p?.stretchPercent)) ? Number(p.stretchPercent) : 0,
+          stretchPercent: Number.isFinite(Number(p?.stretchPercent)) ? Number(p?.stretchPercent) : 0,
           closure: String(p?.closure || 'pullover'),
-          waistHeight: String(p?.waistHeight || 'natural'),
-          pleatType: String(p?.pleatType || 'none'),
+          shapingType: String(p?.shapingType || (p?.pleatType && p.pleatType !== 'none' ? 'pleats' : 'none')),
           slitPosition: String(p?.slitPosition || 'none'),
           hasLining: Boolean(p?.hasLining || p?.constructionHints?.includeLining),
-          hasPocket: Boolean(p?.hasChestPocket || p?.hasHipPocket || p?.hasWeltPocket || p?.hasKangarooPocket),
+          hasPockets: Boolean(p?.hasPockets || p?.hasChestPocket || p?.hasHipPocket || p?.hasWeltPocket || p?.hasKangarooPocket),
           hasBelt: Boolean(p?.hasBelt),
           hasCape: Boolean(p?.hasCape),
-          hasHood: Boolean(p?.hasHood),
           isCorsetGown: Boolean(p?.isCorsetGown),
           corsetPanels: Number(p?.corsetPanels || 8),
           hasBoningChannels: Boolean(p?.hasBoningChannels || p?.constructionHints?.includeBoning),
           backClosureType: String(p?.backClosureType || 'zipper'),
           skirtLayers: parsedLayers,
+          skirtLayersCount: Number(p?.skirtLayersCount) || parsedLayers.length,
           notes: String(payload.notes || (Array.isArray(p?.constructionNotes) ? p.constructionNotes.join(' · ') : '')),
           markings: Array.isArray(payload.markings) ? payload.markings : [],
           rawPlan: p as ExtractedPatternPlan | undefined,
@@ -867,7 +866,7 @@ export const TrainerApp: React.FC = () => {
         if (payload.backImageDataUrl) setExtraBackUrl(payload.backImageDataUrl);
         if (payload.detailImageDataUrl) setExtraFabricUrl(payload.detailImageDataUrl);
         if (payload.inputMode) setInputMode(payload.inputMode);
-        setActiveTab('workshop');
+        setTab('workshop');
         setRightColTab('queue');
         setQueue((prev) => [newItem, ...prev]);
         setSelectedId(newItem.id);

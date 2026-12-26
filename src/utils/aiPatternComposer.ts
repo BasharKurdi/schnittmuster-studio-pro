@@ -333,9 +333,9 @@ export function parseLocalComposePlan(
   if (/(ذيل|schleppe|train)/i.test(txt)) addSlot('train');
   if (/(شق|فتحة ساق|schlitz|slit)/i.test(txt)) addSlot('slit');
   if (/(جيب|جيوب|tasche|pocket)/i.test(txt)) addSlot('pocket');
-  if (/(حزام|خصر|gürtel|belt)/i.test(txt)) addSlot('waist_belt');
-  if (/(كسرة|زم|falte|pleat)/i.test(txt)) addSlot('pleat_gather');
-  if (/(وردة|زخرفة|blume|motif)/i.test(txt)) addSlot('motif_flower');
+  if (/(حزام|خصر|gürtel|belt)/i.test(txt)) addSlot('waistband');
+  if (/(كسرة|زم|falte|pleat)/i.test(txt)) addSlot('pleat_zone');
+  if (/(وردة|زخرفة|blume|motif)/i.test(txt)) addSlot('detail');
   if (/(سحاب|أزرار|ازرار|reißverschluss|closure)/i.test(txt)) addSlot('closure_strip');
 
   // If full dress / evening gown requested with no explicit slots, default to evening corset gown
