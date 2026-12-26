@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PhotoAnnotator } from './PhotoAnnotator';
 import { TechnicalFlatSketch } from './TechnicalFlatSketch';
+import { CadPartPanel } from './CadPartPanel';
 import { resizeImageDataUrl, type PhotoMarking } from '../studio/trainingStore';
 import type { ExtractedPatternPlan } from '../studio/photoPattern';
 
@@ -667,6 +668,8 @@ export const TrainerApp: React.FC = () => {
   const [driveCount, setDriveCount] = useState<number>(0);
   const [loadingDrive, setLoadingDrive] = useState(false);
   const [showSketch, setShowSketch] = useState(true);
+  const [rightColTab, setRightColTab] = useState<'queue' | 'cad'>('queue');
+  const [activeMarking, setActiveMarking] = useState<PhotoMarking | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [failedImgIds, setFailedImgIds] = useState<Set<string>>(() => new Set());
 
@@ -1366,80 +1369,149 @@ export const TrainerApp: React.FC = () => {
 
           {/* 3-Column Assembly-Line Layout */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-[540px]">
-            {/* Column 1: Queue List */}
-            <section className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-2 max-h-[72vh] overflow-y-auto">
-              <div className="flex items-center justify-between pb-1 border-b border-slate-100">
-                <h2 className="text-xs font-bold text-slate-700">قائمة الصور ({queue.length})</h2>
-                {queue.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQueue([]);
-                      setSelectedId(null);
-                    }}
-                    className="text-[11px] text-rose-600 hover:underline"
-                  >
-                    تفريغ الطابور
-                  </button>
-                )}
+            {/* Column 1: Queue List / CAD Pattern Part Editor */}
+            <section className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-2 max-h-[78vh] overflow-y-auto overflow-x-hidden">
+              <div className="flex items-center gap-1 pb-1.5 border-b border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setRightColTab('queue')}
+                  className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    rightColTab === 'queue'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  قائمة الصور ({queue.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightColTab('cad')}
+                  className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    rightColTab === 'cad'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  قطعة CAD
+                </button>
               </div>
-              {queue.length === 0 ? (
-                <div className="text-xs text-slate-400 text-center py-12">
-                  ارفع مجموعة صور للبدء في ورشة التدريب السريعة
-                </div>
+
+              {rightColTab === 'queue' ? (
+                <>
+                  {queue.length > 0 && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQueue([]);
+                          setSelectedId(null);
+                          setActiveMarking(null);
+                        }}
+                        className="text-[11px] text-rose-600 hover:underline cursor-pointer"
+                      >
+                        تفريغ الطابور
+                      </button>
+                    </div>
+                  )}
+                  {queue.length === 0 ? (
+                    <div className="text-xs text-slate-400 text-center py-12">
+                      ارفع مجموعة صور للبدء في ورشة التدريب السريعة
+                    </div>
+                  ) : (
+                    queue.map((item) => {
+                      const isSel = item.id === selectedId;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setSelectedId(item.id)}
+                          className={`w-full text-right p-2 rounded-lg border transition-all flex items-center gap-2.5 ${
+                            isSel
+                              ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300'
+                              : 'border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <img
+                            src={item.imageDataUrl}
+                            alt={item.title}
+                            className="w-11 h-11 rounded object-cover shrink-0 border border-slate-200"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-semibold text-slate-800 truncate">
+                              {item.title || item.fileName}
+                            </div>
+                            <div className="flex items-center gap-1 mt-1 flex-wrap">
+                              {statusBadge(item.status)}
+                              {item.isDuplicate && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-orange-100 text-orange-800 font-semibold">
+                                  مكرر محتمل ⚠️
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </>
+              ) : selectedItem ? (
+                <CadPartPanel
+                  selectedMarking={activeMarking}
+                  sourceEntryId={selectedItem.driveItemId || selectedItem.id}
+                  sourceTitle={selectedItem.title || selectedItem.fileName}
+                  entryContext={{
+                    fabricSpecific: selectedItem.fabricSpecific,
+                    stretchPercent: selectedItem.stretchPercent,
+                    fit: selectedItem.fit,
+                    collarType: selectedItem.collarType,
+                    sleeveType: selectedItem.sleeveType,
+                    neckline: selectedItem.neckline,
+                    skirtStyle: selectedItem.skirtStyle,
+                    lengthPreset: selectedItem.lengthPreset,
+                    isCorsetGown: selectedItem.isCorsetGown,
+                    corsetPanels: selectedItem.corsetPanels,
+                    slitPosition: selectedItem.slitPosition,
+                    shapingType: selectedItem.shapingType,
+                  }}
+                  driveConnected={Boolean(driveConnected)}
+                />
               ) : (
-                queue.map((item) => {
-                  const isSel = item.id === selectedId;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setSelectedId(item.id)}
-                      className={`w-full text-right p-2 rounded-lg border transition-all flex items-center gap-2.5 ${
-                        isSel
-                          ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300'
-                          : 'border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <img
-                        src={item.imageDataUrl}
-                        alt={item.title}
-                        className="w-11 h-11 rounded object-cover shrink-0 border border-slate-200"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-xs font-semibold text-slate-800 truncate">
-                          {item.title || item.fileName}
-                        </div>
-                        <div className="flex items-center gap-1 mt-1 flex-wrap">
-                          {statusBadge(item.status)}
-                          {item.isDuplicate && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] bg-orange-100 text-orange-800 font-semibold">
-                              مكرر محتمل ⚠️
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })
+                <div className="text-xs text-slate-400 text-center py-12">
+                  اختر صورة وحدد مربعاً على الصورة لفتح قطعة CAD
+                </div>
               )}
             </section>
 
             {/* Column 2: Center PhotoAnnotator */}
             <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-2">
-              <div className="flex items-center justify-between pb-1 border-b border-slate-100">
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
                 <h2 className="text-xs font-bold text-slate-700">تحديد التفاصيل على الصورة</h2>
-                {selectedItem && (
-                  <span className="text-[11px] text-slate-500 truncate max-w-[220px]">
-                    {selectedItem.fileName}
-                  </span>
-                )}
+                <div className="flex items-center gap-2 min-w-0">
+                  {activeMarking && (
+                    <button
+                      type="button"
+                      onClick={() => setRightColTab('cad')}
+                      className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 text-[10px] font-semibold shrink-0 cursor-pointer"
+                    >
+                      فتح كقطعة CAD
+                    </button>
+                  )}
+                  {selectedItem && (
+                    <span className="text-[11px] text-slate-500 truncate max-w-[160px]">
+                      {selectedItem.fileName}
+                    </span>
+                  )}
+                </div>
               </div>
               {selectedItem ? (
                 <PhotoAnnotator
                   imageUrl={selectedItem.imageDataUrl}
                   markings={selectedItem.markings}
                   onChange={(next) => updateQueueItem(selectedItem.id, { markings: next })}
+                  onSelectMarking={(mk) => {
+                    setActiveMarking(mk);
+                    if (mk) setRightColTab('cad');
+                  }}
                 />
               ) : (
                 <div className="flex-1 flex items-center justify-center text-xs text-slate-400">

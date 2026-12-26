@@ -24,6 +24,7 @@ export interface PhotoAnnotatorProps {
   imageUrl: string;
   markings: PhotoMarking[];
   onChange: (next: PhotoMarking[]) => void;
+  onSelectMarking?: (marking: PhotoMarking | null) => void;
   compact?: boolean;
 }
 
@@ -84,6 +85,7 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
   imageUrl,
   markings,
   onChange,
+  onSelectMarking,
   compact = false,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -95,6 +97,14 @@ export const PhotoAnnotator: React.FC<PhotoAnnotatorProps> = ({
   const [draftPoly, setDraftPoly] = useState<Array<{ xPct: number; yPct: number }>>([]);
   const [dragState, setDragState] = useState<DragMoveState | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const onSelectMarkingRef = useRef(onSelectMarking);
+  onSelectMarkingRef.current = onSelectMarking;
+
+  useEffect(() => {
+    if (!onSelectMarkingRef.current) return;
+    const found = selectedId ? markings.find((m) => m.id === selectedId) || null : null;
+    onSelectMarkingRef.current(found);
+  }, [selectedId, markings]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [popoverId, setPopoverId] = useState<string | null>(null);
   const [popoverLabel, setPopoverLabel] = useState('');

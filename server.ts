@@ -688,6 +688,90 @@ async function createApp() {
     }
   });
 
+  // ── Modular CAD Pattern Parts Library (strictly separated from AI training index.json) ──
+  let patternPartsCache: { ts: number; items: any[] } | null = null;
+
+  app.get('/api/pattern-parts/list', async (req, res) => {
+    if (!isDriveBridgeConfigured()) {
+      res.json({ ok: false, configured: false, items: [], error: 'Google Drive Bridge غير مُعد على الخادم.' });
+      return;
+    }
+    try {
+      const now = Date.now();
+      let items: any[];
+      if (patternPartsCache && now - patternPartsCache.ts < DRIVE_CACHE_TTL_MS) {
+        items = patternPartsCache.items;
+      } else {
+        const result = await callDriveBridge('list_parts', { folderName: 'bausteine' });
+        items = Array.isArray(result?.items) ? result.items : [];
+        patternPartsCache = { ts: now, items };
+      }
+      const sourceEntryId = typeof req.query.sourceEntryId === 'string' ? req.query.sourceEntryId.trim() : '';
+      const slot = typeof req.query.slot === 'string' ? req.query.slot.trim() : '';
+      const filtered = items.filter((it: any) => {
+        if (sourceEntryId && it?.sourceEntryId !== sourceEntryId) return false;
+        if (slot && it?.slot !== slot) return false;
+        return true;
+      });
+      res.json({ ok: true, configured: true, items: filtered, total: items.length });
+    } catch (err: any) {
+      console.warn('[pattern-parts/list]', err?.message || err);
+      res.status(502).json({ ok: false, configured: true, items: [], error: String(err?.message || 'Drive list_parts failed') });
+    }
+  });
+
+  app.post('/api/pattern-parts/save', async (req, res) => {
+    if (!isDriveBridgeConfigured()) {
+      res.status(503).json({ ok: false, configured: false, error: 'Google Drive Bridge غير مُعد على الخادم.' });
+      return;
+    }
+    try {
+      const body = req.body || {};
+      const part = body.part;
+      if (!part || typeof part !== 'object' || !part.id || !part.slot || !part.geometry) {
+        res.status(400).json({ ok: false, error: 'بيانات قطعة الباترون غير مكتملة.' });
+        return;
+      }
+      const svgContent = typeof body.svgContent === 'string' ? body.svgContent : '';
+      const result = await callDriveBridge('save_part', {
+        folderName: 'bausteine',
+        part,
+        svgContent,
+      });
+      patternPartsCache = null;
+      res.json({
+        ok: true,
+        part: result?.part || part,
+        partFileId: result?.partFileId || part.partFileId || '',
+        svgFileId: result?.svgFileId || part.svgFileId || '',
+        total: result?.total,
+      });
+    } catch (err: any) {
+      console.error('[pattern-parts/save]', err);
+      res.status(502).json({ ok: false, error: String(err?.message || 'Drive save_part failed') });
+    }
+  });
+
+  app.delete('/api/pattern-parts/:id', async (req, res) => {
+    if (!isDriveBridgeConfigured()) {
+      res.status(503).json({ ok: false, configured: false, error: 'Google Drive Bridge غير مُعد على الخادم.' });
+      return;
+    }
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!id) {
+        res.status(400).json({ ok: false, error: 'معرف القطعة مفقود.' });
+        return;
+      }
+      const result = await callDriveBridge('delete_part', { folderName: 'bausteine', id });
+      patternPartsCache = null;
+      res.json({ ok: true, total: result?.total });
+    } catch (err: any) {
+      console.error('[pattern-parts/delete]', err);
+      res.status(502).json({ ok: false, error: String(err?.message || 'Drive delete_part failed') });
+    }
+  });
+
   app.post('/api/extract-pattern', async (req, res) => {
     try {
       const body = req.body || {};
