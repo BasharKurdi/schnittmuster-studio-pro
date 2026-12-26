@@ -1,0 +1,580 @@
+import {
+  computeFabricBadge,
+  computeSeamAllowanceSvgPath,
+  formatCutSpecSummaryAr,
+  getDefaultCutSpecForSlot,
+  getInternalLineStyle,
+  splitCorsetIntoPanels,
+} from './cadPartGenerator';
+import {
+  autoLayoutParts,
+  getRotatedDims,
+  type PlacedAssemblyPart,
+} from './patternAssembly';
+
+export type PrintPaperFormat = 'A4' | 'A3' | 'A0';
+
+export interface PaperSpec {
+  format: PrintPaperFormat;
+  widthMm: number;
+  heightMm: number;
+  cssSize: string;
+}
+
+export const PAPER_SPECS: Record<PrintPaperFormat, PaperSpec> = {
+  A4: { format: 'A4', widthMm: 210, heightMm: 297, cssSize: 'A4 portrait' },
+  A3: { format: 'A3', widthMm: 297, heightMm: 420, cssSize: 'A3 portrait' },
+  A0: { format: 'A0', widthMm: 841, heightMm: 1189, cssSize: '841mm 1189mm' },
+};
+
+export interface PrintTilingOptions {
+  format: PrintPaperFormat;
+  marginMm: 10 | 15;
+  seamAllowanceCm: number;
+  skipEmptyPages: boolean;
+  includeOverviewPage: boolean;
+  splitCorsetPanels: boolean;
+}
+
+export interface TilePage {
+  code: string;
+  row: number;
+  col: number;
+  isEmpty: boolean;
+  hasCalibrationSquare: boolean;
+  svg: string;
+}
+
+export interface PrintJobResult {
+  format: PrintPaperFormat;
+  paper: PaperSpec;
+  marginMm: number;
+  usableWmm: number;
+  usableHmm: number;
+  rows: number;
+  cols: number;
+  sheetWidthCm: number;
+  sheetHeightCm: number;
+  printParts: PlacedAssemblyPart[];
+  allTiles: TilePage[];
+  printedTiles: TilePage[];
+  overviewSvg: string | null;
+  totalPrintedPages: number;
+}
+
+function r1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+function escXml(s: string): string {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function rowLetter(rowIdx: number): string {
+  // 0 -> A, 1 -> B, ... 25 -> Z, 26 -> AA
+  let n = rowIdx;
+  let out = '';
+  do {
+    out = String.fromCharCode(65 + (n % 26)) + out;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return out;
+}
+
+/**
+ * Prepares the print parts list without mutating the Tab 1 assembly layout.
+ * If splitCorsetPanels is enabled, corset parts are split into individual numbered panels
+ * and re-laid out cleanly without overlap.
+ */
+export function preparePrintParts(
+  placedParts: PlacedAssemblyPart[],
+  splitCorsetPanels: boolean,
+): PlacedAssemblyPart[] {
+  if (!splitCorsetPanels) return placedParts;
+  let didSplit = false;
+  const expanded: PlacedAssemblyPart[] = [];
+  for (const item of placedParts) {
+    if (item.part.slot === 'corset') {
+      didSplit = true;
+      const panels = splitCorsetIntoPanels({
+        ...item.part,
+        geometry: item.geometry,
+        anchors: item.anchors,
+        cutSpec: item.cutSpec,
+        fabricBadge: item.fabricBadge,
+      });
+      for (const panel of panels) {
+        expanded.push({
+          instanceId: `${item.instanceId}_${panel.id}`,
+          part: panel,
+          geometry: panel.geometry,
+          anchors: panel.anchors,
+          cutSpec: panel.cutSpec || getDefaultCutSpecForSlot('corset'),
+          fabricBadge: panel.fabricBadge || computeFabricBadge(panel.params?.fabricSpecific, panel.params?.stretchPercent),
+          scaledProportionally: item.scaledProportionally,
+          xCm: 5,
+          yCm: 5,
+          rotationDeg: 0,
+          mirrored: false,
+        });
+      }
+    } else {
+      expanded.push({ ...item });
+    }
+  }
+  return didSplit ? autoLayoutParts(expanded, 120, 9) : expanded;
+}
+
+/**
+ * Renders all print parts into SVG `<g>` elements in cm coordinates (1 unit = 1 cm).
+ * Used inside both 1:1 mm tiles (via scale(10)) and the overview map.
+ */
+function renderPartsGroupCm(parts: PlacedAssemblyPart[], seamAllowanceCm: number): string {
+  return parts
+    .map((item) => {
+      const { w, h } = getRotatedDims(item);
+      const saPath = computeSeamAllowanceSvgPath(item.geometry.points, seamAllowanceCm);
+      const cx = r1(item.geometry.widthCm / 2);
+      const cy = r1(item.geometry.heightCm / 2);
+      const tx = r1(item.xCm + w / 2);
+      const ty = r1(item.yCm + h / 2);
+      const sx = item.mirrored ? -1 : 1;
+      const gl = item.geometry.grainline;
+      const notches = (item.geometry.notches || [])
+        .map((nt) => `<circle cx="${r1(nt.x)}" cy="${r1(nt.y)}" r="0.35" fill="#dc2626"/>`)
+        .join('');
+      const internalSvg = (item.geometry.internalLines || [])
+        .map((line) => {
+          if (!line.points || line.points.length < 2) return '';
+          const st = getInternalLineStyle(line.kind);
+          const ptsStr = line.points.map((p) => `${r1(p.x)},${r1(p.y)}`).join(' ');
+          const mid = line.points[Math.floor(line.points.length / 2)];
+          const foldLbl =
+            line.kind === 'fold_line' && line.labelAr
+              ? `<text x="${r1(mid.x + 1.1)}" y="${r1(mid.y)}" font-size="1.2" fill="${st.stroke}">${escXml(line.labelAr)}</text>`
+              : '';
+          return `<polyline points="${ptsStr}" fill="none" stroke="${st.stroke}" stroke-width="${st.strokeWidth}"${st.dash ? ` stroke-dasharray="${st.dash}"` : ''}/>${foldLbl}`;
+        })
+        .join('');
+      const labelBaseY = r1(item.yCm + h + seamAllowanceCm + 2.6);
+      const cutSummary = formatCutSpecSummaryAr(item.cutSpec);
+      const fabLabel = `${item.fabricBadge.fabricNameAr} — ${item.fabricBadge.stretchPercent}%`;
+      return [
+        `<g transform="translate(${tx}, ${ty}) rotate(${item.rotationDeg}) scale(${sx}, 1) translate(${-cx}, ${-cy})">`,
+        saPath
+          ? `<path d="${saPath}" fill="none" stroke="#64748b" stroke-width="0.18" stroke-dasharray="0.7 0.45"/>`
+          : '',
+        `<path d="${item.geometry.svgPath}" fill="${item.part.color || '#0284c7'}12" stroke="${item.part.color || '#0284c7'}" stroke-width="0.28"/>`,
+        internalSvg,
+        gl
+          ? `<line x1="${r1(gl.x1)}" y1="${r1(gl.y1)}" x2="${r1(gl.x2)}" y2="${r1(gl.y2)}" stroke="#334155" stroke-width="0.16" stroke-dasharray="0.6 0.35"/>`
+          : '',
+        notches,
+        `</g>`,
+        `<text x="${tx}" y="${labelBaseY}" text-anchor="middle" font-size="1.4" fill="#0f172a">${escXml(item.part.nameAr)} (${item.geometry.widthCm}×${item.geometry.heightCm} cm)</text>`,
+        `<text x="${tx}" y="${r1(labelBaseY + 1.8)}" text-anchor="middle" font-size="1.1" fill="#475569">${escXml(fabLabel)}${cutSummary ? ` · ${escXml(cutSummary)}` : ''}</text>`,
+      ].join('');
+    })
+    .join('\n');
+}
+
+/**
+ * Checks whether a tile rectangle (in cm) intersects any part's bounding box
+ * (including seam allowance + below-piece labels + 1.5 cm safety margin).
+ */
+function tileIntersectsParts(
+  tileXcm: number,
+  tileYcm: number,
+  tileWcm: number,
+  tileHcm: number,
+  parts: PlacedAssemblyPart[],
+  seamAllowanceCm: number,
+): boolean {
+  const pad = seamAllowanceCm + 1.5;
+  const labelExtraBottom = seamAllowanceCm + 5.5;
+  const tRight = tileXcm + tileWcm;
+  const tBottom = tileYcm + tileHcm;
+
+  for (const item of parts) {
+    const { w, h } = getRotatedDims(item);
+    const pLeft = item.xCm - pad;
+    const pTop = item.yCm - pad;
+    const pRight = item.xCm + w + pad;
+    const pBottom = item.yCm + h + labelExtraBottom;
+    if (pLeft < tRight && pRight > tileXcm && pTop < tBottom && pBottom > tileYcm) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildSingleTileSvg(params: {
+  paper: PaperSpec;
+  marginMm: number;
+  usableWmm: number;
+  usableHmm: number;
+  row: number;
+  col: number;
+  rows: number;
+  cols: number;
+  code: string;
+  originXcm: number;
+  originYcm: number;
+  partsGroupCm: string;
+  includeCalibrationSquare: boolean;
+}): string {
+  const {
+    paper,
+    marginMm,
+    usableWmm,
+    usableHmm,
+    row,
+    col,
+    rows,
+    cols,
+    code,
+    originXcm,
+    originYcm,
+    partsGroupCm,
+    includeCalibrationSquare,
+  } = params;
+
+  const x0 = marginMm;
+  const y0 = marginMm;
+  const x1 = marginMm + usableWmm;
+  const y1 = marginMm + usableHmm;
+  const clipId = `clip_${code}`;
+
+  // 4 corner registration crosshairs + diamonds exactly at the cut frame corners
+  const regMark = (cx: number, cy: number) =>
+    `<g stroke="#0f172a" stroke-width="0.3" fill="none">` +
+    `<line x1="${cx - 4}" y1="${cy}" x2="${cx + 4}" y2="${cy}"/>` +
+    `<line x1="${cx}" y1="${cy - 4}" x2="${cx}" y2="${cy + 4}"/>` +
+    `<polygon points="${cx},${cy - 2.2} ${cx + 2.2},${cy} ${cx},${cy + 2.2} ${cx - 2.2},${cy}" fill="#ffffff"/>` +
+    `</g>`;
+
+  // Physical edge neighbor references (strictly physical left/right/top/bottom in SVG LTR space!)
+  const rightNeighbor = col + 1 < cols ? `${rowLetter(row)}${col + 2}` : '';
+  const leftNeighbor = col > 0 ? `${rowLetter(row)}${col}` : '';
+  const bottomNeighbor = row + 1 < rows ? `${rowLetter(row + 1)}${col + 1}` : '';
+  const topNeighbor = row > 0 ? `${rowLetter(row - 1)}${col + 1}` : '';
+
+  const edgeLabels = [
+    rightNeighbor
+      ? `<text x="${x1 - 3}" y="${r1((y0 + y1) / 2)}" text-anchor="end" font-size="3.6" font-weight="bold" fill="#334155">${code} → ${rightNeighbor}</text>`
+      : '',
+    leftNeighbor
+      ? `<text x="${x0 + 3}" y="${r1((y0 + y1) / 2)}" text-anchor="start" font-size="3.6" font-weight="bold" fill="#334155">${leftNeighbor} ← ${code}</text>`
+      : '',
+    bottomNeighbor
+      ? `<text x="${r1((x0 + x1) / 2)}" y="${y1 - 2.5}" text-anchor="middle" font-size="3.6" font-weight="bold" fill="#334155">${code} ↓ ${bottomNeighbor}</text>`
+      : '',
+    topNeighbor
+      ? `<text x="${r1((x0 + x1) / 2)}" y="${y0 + 5.5}" text-anchor="middle" font-size="3.6" font-weight="bold" fill="#334155">${topNeighbor} ↑ ${code}</text>`
+      : '',
+  ].join('');
+
+  // Exact 10x10 cm (100x100 mm) calibration square + 5 cm ruler scale on the first printed page
+  const calBlock = includeCalibrationSquare
+    ? [
+        `<g transform="translate(${x1 - 106}, ${y1 - 110})">`,
+        `<rect x="0" y="0" width="100" height="100" fill="#ffffffcc" stroke="#0f172a" stroke-width="0.45"/>`,
+        `<line x1="0" y1="50" x2="100" y2="50" stroke="#94a3b8" stroke-width="0.2" stroke-dasharray="2 2"/>`,
+        `<line x1="50" y1="0" x2="50" y2="100" stroke="#94a3b8" stroke-width="0.2" stroke-dasharray="2 2"/>`,
+        `<text x="50" y="42" text-anchor="middle" font-size="4.2" font-weight="bold" fill="#0f172a">10 × 10 cm (100 × 100 mm)</text>`,
+        `<text x="50" y="57" text-anchor="middle" font-size="3.2" fill="#334155">مربع التحقق: اطبع بنسبة 100% / الحجم الفعلي</text>`,
+        // 5 cm ruler bar (50 mm)
+        `<g transform="translate(25, 72)">`,
+        `<line x1="0" y1="0" x2="50" y2="0" stroke="#0f172a" stroke-width="0.4"/>`,
+        ...[0, 10, 20, 30, 40, 50].map(
+          (mm, i) =>
+            `<line x1="${mm}" y1="0" x2="${mm}" y2="${i % 5 === 0 ? 5 : 3}" stroke="#0f172a" stroke-width="0.35"/>` +
+            `<text x="${mm}" y="9" text-anchor="middle" font-size="2.6" fill="#0f172a">${i}</text>`,
+        ),
+        `<text x="25" y="14" text-anchor="middle" font-size="2.6" fill="#475569">مسطرة فحص 5 سم</text>`,
+        `</g>`,
+        `</g>`,
+      ].join('')
+    : '';
+
+  // 1 cm = 10 mm exact 1:1 scale transform: translate(x0 - originXcm*10, y0 - originYcm*10) scale(10)
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" dir="ltr" width="${paper.widthMm}mm" height="${paper.heightMm}mm" viewBox="0 0 ${paper.widthMm} ${paper.heightMm}" style="display:block;background:#ffffff;">`,
+    `<defs><clipPath id="${clipId}"><rect x="${x0}" y="${y0}" width="${usableWmm}" height="${usableHmm}"/></clipPath></defs>`,
+    `<rect x="0" y="0" width="${paper.widthMm}" height="${paper.heightMm}" fill="#ffffff"/>`,
+    // Pattern content clipped strictly to usable cut frame at exact 1 cm = 10 mm scale
+    `<g clip-path="url(#${clipId})">`,
+    `<g transform="translate(${r1(x0 - originXcm * 10)}, ${r1(y0 - originYcm * 10)}) scale(10)">`,
+    partsGroupCm,
+    `</g>`,
+    calBlock,
+    `</g>`,
+    // Cut frame ("قص على هذا الخط")
+    `<rect x="${x0}" y="${y0}" width="${usableWmm}" height="${usableHmm}" fill="none" stroke="#94a3b8" stroke-width="0.3" stroke-dasharray="3 2"/>`,
+    `<text x="${x0 + 4}" y="${y0 - 2.2}" font-size="2.8" fill="#64748b">قص على هذا الخط — ${paper.format} (${paper.widthMm}×${paper.heightMm}mm)</text>`,
+    // Page code badge top-left inside usable frame
+    `<rect x="${x0 + 3}" y="${y0 + 3}" width="16" height="8" rx="1.5" fill="#0f172a"/>`,
+    `<text x="${x0 + 11}" y="${y0 + 8.4}" text-anchor="middle" font-size="4.4" font-weight="bold" fill="#ffffff">${code}</text>`,
+    edgeLabels,
+    regMark(x0, y0),
+    regMark(x1, y0),
+    regMark(x0, y1),
+    regMark(x1, y1),
+    `</svg>`,
+  ].join('\n');
+}
+
+function buildOverviewPageSvg(params: {
+  paper: PaperSpec;
+  marginMm: number;
+  rows: number;
+  cols: number;
+  usableWcm: number;
+  usableHcm: number;
+  sheetWidthCm: number;
+  sheetHeightCm: number;
+  parts: PlacedAssemblyPart[];
+  partsGroupCm: string;
+  allTiles: TilePage[];
+  printedCount: number;
+}): string {
+  const {
+    paper,
+    marginMm,
+    rows,
+    cols,
+    usableWcm,
+    usableHcm,
+    sheetWidthCm,
+    sheetHeightCm,
+    parts,
+    partsGroupCm,
+    allTiles,
+    printedCount,
+  } = params;
+
+  const w = paper.widthMm;
+  const h = paper.heightMm;
+  const innerW = w - marginMm * 2;
+  const mapBoxH = Math.min(115, h * 0.4);
+  const totalGridWcm = Math.max(10, cols * usableWcm);
+  const totalGridHcm = Math.max(10, rows * usableHcm);
+  const mapScale = Math.min((innerW - 8) / totalGridWcm, (mapBoxH - 12) / totalGridHcm);
+  const mapRenderW = r1(totalGridWcm * mapScale);
+  const mapRenderH = r1(totalGridHcm * mapScale);
+  const mapOffsetX = r1(marginMm + (innerW - mapRenderW) / 2);
+  const mapOffsetY = r1(marginMm + 22);
+
+  const gridCellsSvg = allTiles
+    .map((tile) => {
+      const gx = r1(tile.col * usableWcm * mapScale);
+      const gy = r1(tile.row * usableHcm * mapScale);
+      const gw = r1(usableWcm * mapScale);
+      const gh = r1(usableHcm * mapScale);
+      return (
+        `<rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" fill="${tile.isEmpty ? '#f1f5f9aa' : 'none'}" stroke="#475569" stroke-width="0.3"/>` +
+        `<text x="${r1(gx + gw / 2)}" y="${r1(gy + gh / 2 + 1.5)}" text-anchor="middle" font-size="${Math.max(2.6, Math.min(5, gw * 0.28))}" font-weight="bold" fill="${tile.isEmpty ? '#94a3b8' : '#0f172a'}">${tile.code}${tile.isEmpty ? ' (فارغة)' : ''}</text>`
+      );
+    })
+    .join('');
+
+  // Cut counts table
+  const tableStartY = r1(mapOffsetY + mapRenderH + 12);
+  const rowH = 6.2;
+  const maxRows = Math.min(parts.length, Math.max(4, Math.floor((h - marginMm - tableStartY - 28) / rowH)));
+  const tableRowsSvg = parts
+    .slice(0, maxRows)
+    .map((item, idx) => {
+      const ry = r1(tableStartY + 8 + idx * rowH);
+      const foldMirror = [
+        item.cutSpec.onFold ? 'على الطي' : '',
+        item.cutSpec.mirrorPair ? 'متناظر' : '',
+      ]
+        .filter(Boolean)
+        .join(' / ') || 'عادي';
+      const note = item.cutSpec.noteAr || item.part.notesAr || '';
+      return [
+        `<rect x="${marginMm}" y="${ry - 4.4}" width="${innerW}" height="${rowH}" fill="${idx % 2 === 0 ? '#f8fafc' : '#ffffff'}" stroke="#e2e8f0" stroke-width="0.2"/>`,
+        `<text x="${w - marginMm - 2}" y="${ry}" text-anchor="end" font-size="2.8" fill="#0f172a">${escXml(item.part.nameAr.slice(0, 26))}</text>`,
+        `<text x="${w - marginMm - 48}" y="${ry}" text-anchor="end" font-size="2.7" fill="#334155">${escXml(item.fabricBadge.fabricNameAr)} (${item.fabricBadge.stretchPercent}%)</text>`,
+        `<text x="${w - marginMm - 78}" y="${ry}" text-anchor="middle" font-size="2.8" fill="#0f172a">${item.cutSpec.cutMain}</text>`,
+        `<text x="${w - marginMm - 92}" y="${ry}" text-anchor="middle" font-size="2.8" fill="#0f172a">${item.cutSpec.cutLining}</text>`,
+        `<text x="${w - marginMm - 106}" y="${ry}" text-anchor="middle" font-size="2.8" fill="#0f172a">${item.cutSpec.cutInterfacing}</text>`,
+        `<text x="${w - marginMm - 126}" y="${ry}" text-anchor="middle" font-size="2.6" fill="#334155">${escXml(foldMirror)}</text>`,
+        `<text x="${w - marginMm - 150}" y="${ry}" text-anchor="middle" font-size="2.6" fill="#0f172a">${item.geometry.widthCm}×${item.geometry.heightCm}</text>`,
+        `<text x="${marginMm + 2}" y="${ry}" text-anchor="start" font-size="2.4" fill="#64748b">${escXml(note.slice(0, 18))}</text>`,
+      ].join('');
+    })
+    .join('');
+
+  const instrY = r1(h - marginMm - 16);
+
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" dir="ltr" width="${w}mm" height="${h}mm" viewBox="0 0 ${w} ${h}" style="display:block;background:#ffffff;">`,
+    `<rect x="0" y="0" width="${w}" height="${h}" fill="#ffffff"/>`,
+    `<text x="${w - marginMm}" y="${marginMm + 7}" text-anchor="end" font-size="5.2" font-weight="bold" fill="#0f172a">خريطة اللصق وجدول القص (الصفحة 0)</text>`,
+    `<text x="${w - marginMm}" y="${marginMm + 13}" text-anchor="end" font-size="3.1" fill="#475569">الورق: ${paper.format} | الشبكة: ${rows} صفوف × ${cols} أعمدة | الصفحات المطبوعة: ${printedCount} | حجم اللوح: ${sheetWidthCm} × ${sheetHeightCm} سم</text>`,
+    // Map container
+    `<g transform="translate(${mapOffsetX}, ${mapOffsetY})">`,
+    `<g transform="scale(${mapScale})">${partsGroupCm}</g>`,
+    gridCellsSvg,
+    `</g>`,
+    // Table header
+    `<rect x="${marginMm}" y="${tableStartY}" width="${innerW}" height="6.5" fill="#0f172a"/>`,
+    `<text x="${w - marginMm - 2}" y="${tableStartY + 4.4}" text-anchor="end" font-size="2.8" font-weight="bold" fill="#ffffff">اسم القطعة</text>`,
+    `<text x="${w - marginMm - 48}" y="${tableStartY + 4.4}" text-anchor="end" font-size="2.8" font-weight="bold" fill="#ffffff">القماش</text>`,
+    `<text x="${w - marginMm - 78}" y="${tableStartY + 4.4}" text-anchor="middle" font-size="2.8" font-weight="bold" fill="#ffffff">أساسي</text>`,
+    `<text x="${w - marginMm - 92}" y="${tableStartY + 4.4}" text-anchor="middle" font-size="2.8" font-weight="bold" fill="#ffffff">بطانة</text>`,
+    `<text x="${w - marginMm - 106}" y="${tableStartY + 4.4}" text-anchor="middle" font-size="2.8" font-weight="bold" fill="#ffffff">فازلين</text>`,
+    `<text x="${w - marginMm - 126}" y="${tableStartY + 4.4}" text-anchor="middle" font-size="2.8" font-weight="bold" fill="#ffffff">الطي / التناظر</text>`,
+    `<text x="${w - marginMm - 150}" y="${tableStartY + 4.4}" text-anchor="middle" font-size="2.8" font-weight="bold" fill="#ffffff">المقاس (سم)</text>`,
+    `<text x="${marginMm + 2}" y="${tableStartY + 4.4}" text-anchor="start" font-size="2.8" font-weight="bold" fill="#ffffff">ملاحظة</text>`,
+    tableRowsSvg,
+    // Arabic printing instructions footer
+    `<rect x="${marginMm}" y="${instrY}" width="${innerW}" height="15" rx="2" fill="#f8fafc" stroke="#cbd5e1" stroke-width="0.3"/>`,
+    `<text x="${w - marginMm - 3}" y="${instrY + 5}" text-anchor="end" font-size="3.0" font-weight="bold" fill="#0f172a">تعليمات الطباعة واللصق بمقياس 1:1:</text>`,
+    `<text x="${w - marginMm - 3}" y="${instrY + 9.5}" text-anchor="end" font-size="2.7" fill="#334155">1) اختر في إعدادات الطابعة: الحجم الفعلي (100% / Actual Size) بدون تصغير. 2) قِس مربع التحقق 10×10 سم بالمسطرة قبل القص.</text>`,
+    `<text x="${w - marginMm - 3}" y="${instrY + 13.5}" text-anchor="end" font-size="2.7" fill="#334155">3) قص على الإطار المتقطع وطابق علامات الزوايا (A1→A2 أفقياً، A1↓B1 عمودياً) ثم الصق الأوراق بدقة.</text>`,
+    `</svg>`,
+  ].join('\n');
+}
+
+export function buildPrintJob(
+  placedParts: PlacedAssemblyPart[],
+  options: PrintTilingOptions,
+): PrintJobResult {
+  const paper = PAPER_SPECS[options.format];
+  const marginMm = options.marginMm;
+  const usableWmm = paper.widthMm - marginMm * 2;
+  const usableHmm = paper.heightMm - marginMm * 2;
+  const usableWcm = usableWmm / 10;
+  const usableHcm = usableHmm / 10;
+
+  const printParts = preparePrintParts(placedParts, options.splitCorsetPanels);
+
+  let maxXcm = 20;
+  let maxYcm = 20;
+  for (const item of printParts) {
+    const { w, h } = getRotatedDims(item);
+    maxXcm = Math.max(maxXcm, item.xCm + w + options.seamAllowanceCm + 3);
+    maxYcm = Math.max(maxYcm, item.yCm + h + options.seamAllowanceCm + 7);
+  }
+  const sheetWidthCm = r1(maxXcm);
+  const sheetHeightCm = r1(maxYcm);
+
+  const cols = Math.max(1, Math.ceil(sheetWidthCm / usableWcm));
+  const rows = Math.max(1, Math.ceil(sheetHeightCm / usableHcm));
+  const partsGroupCm = renderPartsGroupCm(printParts, options.seamAllowanceCm);
+
+  const rawTiles: Array<{ code: string; row: number; col: number; isEmpty: boolean }> = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const code = `${rowLetter(r)}${c + 1}`;
+      const isEmpty = !tileIntersectsParts(
+        c * usableWcm,
+        r * usableHcm,
+        usableWcm,
+        usableHcm,
+        printParts,
+        options.seamAllowanceCm,
+      );
+      rawTiles.push({ code, row: r, col: c, isEmpty });
+    }
+  }
+
+  // Place the 10x10 cm calibration square on the first actually printed tile
+  const firstPrintedCode =
+    rawTiles.find((t) => !(options.skipEmptyPages && t.isEmpty))?.code || rawTiles[0]?.code || 'A1';
+
+  const allTiles: TilePage[] = rawTiles.map((t) => {
+    const hasCalibrationSquare = t.code === firstPrintedCode;
+    const svg = buildSingleTileSvg({
+      paper,
+      marginMm,
+      usableWmm,
+      usableHmm,
+      row: t.row,
+      col: t.col,
+      rows,
+      cols,
+      code: t.code,
+      originXcm: t.col * usableWcm,
+      originYcm: t.row * usableHcm,
+      partsGroupCm,
+      includeCalibrationSquare: hasCalibrationSquare,
+    });
+    return { ...t, hasCalibrationSquare, svg };
+  });
+
+  const printedTiles = options.skipEmptyPages ? allTiles.filter((t) => !t.isEmpty) : allTiles;
+  const overviewSvg = options.includeOverviewPage
+    ? buildOverviewPageSvg({
+        paper,
+        marginMm,
+        rows,
+        cols,
+        usableWcm,
+        usableHcm,
+        sheetWidthCm,
+        sheetHeightCm,
+        parts: printParts,
+        partsGroupCm,
+        allTiles,
+        printedCount: printedTiles.length,
+      })
+    : null;
+
+  return {
+    format: options.format,
+    paper,
+    marginMm,
+    usableWmm,
+    usableHmm,
+    rows,
+    cols,
+    sheetWidthCm,
+    sheetHeightCm,
+    printParts,
+    allTiles,
+    printedTiles,
+    overviewSvg,
+    totalPrintedPages: printedTiles.length + (overviewSvg ? 1 : 0),
+  };
+}
+
+export function buildPrintableHtmlDocument(job: PrintJobResult): string {
+  const pages: string[] = [];
+  if (job.overviewSvg) pages.push(job.overviewSvg);
+  for (const tile of job.printedTiles) {
+    pages.push(tile.svg);
+  }
+  const pagesHtml = pages
+    .map(
+      (svg, idx) =>
+        `<div class="print-page"${idx < pages.length - 1 ? ' style="break-after:page;page-break-after:always;"' : ''}>${svg}</div>`,
+    )
+    .join('\n');
+
+  return [
+    `<!DOCTYPE html>`,
+    `<html lang="ar">`,
+    `<head>`,
+    `<meta charset="utf-8"/>`,
+    `<title>طباعة الباترون 1:1 (${job.format})</title>`,
+    `<style>`,
+    `@page { size: ${job.paper.cssSize}; margin: 0; }`,
+    `html, body { margin: 0; padding: 0; background: #ffffff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
+    `.print-page { width: ${job.paper.widthMm}mm; height: ${job.paper.heightMm}mm; overflow: hidden; margin: 0; padding: 0; }`,
+    `svg { display: block; width: ${job.paper.widthMm}mm; height: ${job.paper.heightMm}mm; }`,
+    `</style>`,
+    `</head>`,
+    `<body>`,
+    pagesHtml,
+    `</body>`,
+    `</html>`,
+  ].join('\n');
+}

@@ -22,6 +22,11 @@ import {
   scalePartToMeasurements,
   type PlacedAssemblyPart,
 } from '../utils/patternAssembly';
+import {
+  buildPrintJob,
+  buildPrintableHtmlDocument,
+  type PrintPaperFormat,
+} from '../utils/cutPlanAndPrint';
 
 const LOCAL_PARTS_KEY = 'alkurdi_pattern_parts_v1';
 
@@ -55,6 +60,15 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
   const [zoom, setZoom] = useState<number>(1);
   const [autoFitUndoStack, setAutoFitUndoStack] = useState<PlacedAssemblyPart[] | null>(null);
   const [autoFitLogs, setAutoFitLogs] = useState<string[]>([]);
+
+  // Sub-tab & Print Tiling state (Step 2/4)
+  const [activeTab, setActiveTab] = useState<'assemble' | 'print'>('assemble');
+  const [printFormat, setPrintFormat] = useState<PrintPaperFormat>('A4');
+  const [printMarginMm, setPrintMarginMm] = useState<10 | 15>(10);
+  const [skipEmptyPages, setSkipEmptyPages] = useState<boolean>(true);
+  const [includeOverviewPage, setIncludeOverviewPage] = useState<boolean>(true);
+  const [splitCorsetPanels, setSplitCorsetPanels] = useState<boolean>(false);
+  const [previewPageKey, setPreviewPageKey] = useState<string>('overview');
 
   // Session cache for full part JSON fetched via GET /api/pattern-parts/:id
   const fullPartCacheRef = useRef<Map<string, SavedPatternPart>>(new Map());
@@ -263,20 +277,80 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handlePrintPdf = () => {
-    const { svg, sheetWidthCm: sw, sheetHeightCm: sh } = buildAssemblySheetSvg(placedParts, seamAllowanceCm);
-    const win = window.open('', '_blank', 'width=1100,height=800');
-    if (!win) {
-      setErrorMsg('يرجى السماح بفتح النوافذ المنبثقة للطباعة / حفظ PDF.');
-      return;
+  const printJob = useMemo(() => {
+    if (placedParts.length === 0) return null;
+    return buildPrintJob(placedParts, {
+      format: printFormat,
+      marginMm: printMarginMm,
+      seamAllowanceCm,
+      skipEmptyPages,
+      includeOverviewPage,
+      splitCorsetPanels,
+    });
+  }, [placedParts, printFormat, printMarginMm, seamAllowanceCm, skipEmptyPages, includeOverviewPage, splitCorsetPanels]);
+
+  const handlePrintViaIframe = () => {
+    if (!printJob) return;
+    setErrorMsg(null);
+    try {
+      const html = buildPrintableHtmlDocument(printJob);
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(iframe);
+
+      const cleanup = () => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      };
+
+      const win = iframe.contentWindow;
+      const doc = iframe.contentDocument || win?.document;
+      if (!win || !doc) {
+        cleanup();
+        setErrorMsg('تعذر فتح إطار الطباعة. يمكنك استخدام زر "تحميل ملف طباعة (HTML)" بدلاً من ذلك.');
+        return;
+      }
+
+      doc.open();
+      doc.write(html);
+      doc.close();
+
+      win.addEventListener('afterprint', () => {
+        setTimeout(cleanup, 300);
+      });
+
+      setTimeout(() => {
+        try {
+          win.focus();
+          win.print();
+        } catch (printErr: any) {
+          setErrorMsg(`تعذر بدء الطباعة: ${String(printErr?.message || 'خطأ غير معروف')}`);
+          cleanup();
+        }
+      }, 250);
+
+      // Fallback cleanup in case afterprint does not fire
+      setTimeout(cleanup, 60000);
+    } catch (err: any) {
+      setErrorMsg(`تعذر تجهيز ملف الطباعة: ${String(err?.message || 'خطأ غير معروف')}`);
     }
-    win.document.write(
-      `<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"/><title>طباعة الباترون المُجمّع</title>` +
-      `<style>@page{margin:8mm;} body{margin:0;font-family:sans-serif;background:#fff;} .hdr{padding:8px 12px;font-size:12px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;} @media print{.no-print{display:none!important;}}</style>` +
-      `</head><body><div class="hdr no-print"><span>لوح الباترون (${sw} × ${sh} سم) — يتضمن مربع معايرة 10×10 سم</span><button onclick="window.print()">طباعة / PDF</button></div>${svg}</body></html>`,
-    );
-    win.document.close();
-    setTimeout(() => win.print(), 300);
+  };
+
+  const handleDownloadPrintHtml = () => {
+    if (!printJob) return;
+    const html = buildPrintableHtmlDocument(printJob);
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pattern_print_${printJob.format}_${Date.now()}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleExportJson = () => {
@@ -323,13 +397,34 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
 
   return (
     <div className="flex-1 flex flex-col bg-[var(--background)] text-[var(--foreground)] overflow-x-hidden" dir="rtl">
-      {/* Compact top bar */}
+      {/* Compact top bar with 2 working sub-tabs */}
       <div className="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-bold">مُجمّع الباترون المعياري</h2>
-          <span className="text-[11px] text-[var(--muted-foreground)]">
-            ({placedParts.length} قطعة مختارة)
-          </span>
+          <div className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setActiveTab('assemble')}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                activeTab === 'assemble'
+                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                  : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              1. التجميع والقياس ({placedParts.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('print')}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                activeTab === 'print'
+                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                  : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              2. طباعة A4 / PDF
+            </button>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <a
@@ -354,7 +449,8 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
         </div>
       )}
 
-      {/* Main 2-column compact RTL layout */}
+      {/* TAB 1: Assembly & Measurements */}
+      {activeTab === 'assemble' ? (
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 min-h-0 overflow-x-hidden">
         {/* Right Sidebar: Library & Target Measurements */}
         <aside className="lg:col-span-4 xl:col-span-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col gap-3 max-h-[80vh] overflow-y-auto overflow-x-hidden">
@@ -635,11 +731,11 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
               </button>
               <button
                 type="button"
-                onClick={handlePrintPdf}
+                onClick={() => setActiveTab('print')}
                 disabled={placedParts.length === 0}
                 className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-40 cursor-pointer"
               >
-                طباعة / PDF
+                طباعة A4 / PDF →
               </button>
               <button
                 type="button"
@@ -789,6 +885,187 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
           </div>
         </section>
       </div>
+      ) : (
+        /* TAB 2: 1:1 Tiled A4 / A3 / A0 Print & PDF */
+        <div className="flex-1 flex flex-col gap-3 p-3 min-h-0 overflow-y-auto overflow-x-hidden">
+          {!printJob ? (
+            <div className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] flex flex-col items-center justify-center gap-3 p-8 text-center">
+              <p className="text-sm text-[var(--muted-foreground)]">
+                لم يتم اختيار أي أجزاء للطباعة بعد. اختر أجزاء الباترون أولاً في تبويب التجميع.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('assemble')}
+                className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer"
+              >
+                ← العودة إلى 1. التجميع والقياس
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Settings & Export Actions Bar */}
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="inline-flex items-center gap-1.5">
+                    <span className="font-semibold">الورق:</span>
+                    <select
+                      value={printFormat}
+                      onChange={(e) => setPrintFormat(e.target.value as PrintPaperFormat)}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-xs"
+                    >
+                      <option value="A4">A4 (210×297 مم)</option>
+                      <option value="A3">A3 (297×420 مم)</option>
+                      <option value="A0">A0 (841×1189 مم)</option>
+                    </select>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5">
+                    <span className="font-semibold">الهامش:</span>
+                    <select
+                      value={printMarginMm}
+                      onChange={(e) => setPrintMarginMm(Number(e.target.value) as 10 | 15)}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-xs"
+                    >
+                      <option value={10}>10 مم</option>
+                      <option value={15}>15 مم</option>
+                    </select>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5">
+                    <span className="font-semibold">هامش الخياطة:</span>
+                    <select
+                      value={seamAllowanceCm}
+                      onChange={(e) => setSeamAllowanceCm(Number(e.target.value))}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-xs"
+                    >
+                      <option value={0}>0 سم</option>
+                      <option value={1}>1 سم</option>
+                      <option value={1.5}>1.5 سم</option>
+                      <option value={2}>2 سم</option>
+                    </select>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={skipEmptyPages}
+                      onChange={(e) => setSkipEmptyPages(e.target.checked)}
+                    />
+                    <span>تخطي الصفحات الفارغة</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeOverviewPage}
+                      onChange={(e) => setIncludeOverviewPage(e.target.checked)}
+                    />
+                    <span>تضمين خريطة اللصق وجدول القص</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={splitCorsetPanels}
+                      onChange={(e) => setSplitCorsetPanels(e.target.checked)}
+                    />
+                    <span>فصل لوحات الكورسيه للقص</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePrintViaIframe}
+                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    🖨️ طباعة / حفظ كـ PDF ({printJob.totalPrintedPages} صفحة)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadPrintHtml}
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] text-xs font-semibold cursor-pointer"
+                  >
+                    ⬇ تحميل ملف طباعة (HTML)
+                  </button>
+                </div>
+              </div>
+
+              {/* Status & 100% Scale Calibration Notice */}
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950 dark:text-emerald-200">
+                <div className="flex flex-wrap items-center gap-3 font-semibold">
+                  <span>الصفحات المطبوعة: {printJob.totalPrintedPages}</span>
+                  <span>الشبكة: {printJob.rows} صفوف × {printJob.cols} أعمدة</span>
+                  <span>حجم اللوح: {printJob.sheetWidthCm} × {printJob.sheetHeightCm} سم</span>
+                </div>
+                <div className="text-[11px] font-bold">
+                  اختر في الطابعة: الحجم الفعلي / 100% — وقِس مربع 10×10 سم بالمسطرة قبل القص
+                </div>
+              </div>
+
+              {/* Thumbnails + Enlarged Preview */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1 min-h-[420px]">
+                <div className="lg:col-span-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 space-y-2 max-h-[65vh] overflow-y-auto">
+                  <div className="text-xs font-bold">صفحات الطباعة (اضغط للمعاينة)</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2">
+                    {printJob.overviewSvg && (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewPageKey('overview')}
+                        className={`p-1.5 rounded-lg border text-right space-y-1 cursor-pointer ${
+                          previewPageKey === 'overview'
+                            ? 'border-indigo-500 bg-indigo-500/10 ring-1 ring-indigo-400'
+                            : 'border-[var(--border)] hover:bg-[var(--secondary)]'
+                        }`}
+                      >
+                        <div
+                          className="w-full aspect-[210/297] bg-white rounded border border-slate-200 overflow-hidden [&>svg]:w-full [&>svg]:h-full"
+                          dangerouslySetInnerHTML={{ __html: printJob.overviewSvg }}
+                        />
+                        <div className="text-[10px] font-bold text-center">صفحة 0 · خريطة اللصق</div>
+                      </button>
+                    )}
+                    {printJob.printedTiles.map((tile) => (
+                      <button
+                        key={tile.code}
+                        type="button"
+                        onClick={() => setPreviewPageKey(tile.code)}
+                        className={`p-1.5 rounded-lg border text-right space-y-1 cursor-pointer ${
+                          previewPageKey === tile.code
+                            ? 'border-indigo-500 bg-indigo-500/10 ring-1 ring-indigo-400'
+                            : 'border-[var(--border)] hover:bg-[var(--secondary)]'
+                        }`}
+                      >
+                        <div
+                          className="w-full aspect-[210/297] bg-white rounded border border-slate-200 overflow-hidden [&>svg]:w-full [&>svg]:h-full"
+                          dangerouslySetInnerHTML={{ __html: tile.svg }}
+                        />
+                        <div className="text-[10px] font-bold text-center">
+                          {tile.code}{tile.hasCalibrationSquare ? ' · 10×10' : ''}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Enlarged Page Preview */}
+                <div className="lg:col-span-8 rounded-xl border border-[var(--border)] bg-slate-100 dark:bg-zinc-900 p-3 flex flex-col items-center justify-start overflow-auto max-h-[65vh]">
+                  {(() => {
+                    const activeSvg =
+                      previewPageKey === 'overview' && printJob.overviewSvg
+                        ? printJob.overviewSvg
+                        : printJob.printedTiles.find((t) => t.code === previewPageKey)?.svg ||
+                          printJob.overviewSvg ||
+                          printJob.printedTiles[0]?.svg ||
+                          '';
+                    return (
+                      <div
+                        className="w-full max-w-[540px] bg-white shadow-md rounded border border-slate-300 overflow-hidden [&>svg]:w-full [&>svg]:h-auto"
+                        dangerouslySetInnerHTML={{ __html: activeSvg }}
+                      />
+                    );
+                  })()}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 };
