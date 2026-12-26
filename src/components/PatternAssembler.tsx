@@ -39,6 +39,14 @@ import {
   type PatternEditAction,
   type PatternEditState,
 } from '../utils/patternTextEdit';
+import {
+  PROJECT_STATUS_META,
+  loadWorkspace,
+  saveWorkspace,
+  type ArchiveProject,
+  type AssemblySnapshot,
+  type ProjectStatus,
+} from '../utils/workspaceStorage';
 
 const LOCAL_PARTS_KEY = 'alkurdi_pattern_parts_v1';
 
@@ -54,11 +62,23 @@ function readLocalPartsFallback(): SavedPatternPart[] {
   }
 }
 
-export interface PatternAssemblerProps {
-  onBackToStudio: () => void;
+export interface AssemblerInitialPayload {
+  sourceLabel: string;
+  snapshot: AssemblySnapshot;
+  customerName?: string;
 }
 
-export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStudio }) => {
+export interface PatternAssemblerProps {
+  onBackToStudio: () => void;
+  initialPayload?: AssemblerInitialPayload | null;
+  onConsumeInitialPayload?: () => void;
+}
+
+export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
+  onBackToStudio,
+  initialPayload,
+  onConsumeInitialPayload,
+}) => {
   const [libraryParts, setLibraryParts] = useState<SavedPatternPart[]>([]);
   const [loadingList, setLoadingList] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -100,6 +120,125 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
 
   // Text-Edit Undo Stack (up to 5 snapshots, Extension 2/3)
   const [textEditUndoStack, setTextEditUndoStack] = useState<PatternEditState[]>([]);
+
+  // Archive Save & Initial Payload state (Extension 3/3)
+  const [loadedBanner, setLoadedBanner] = useState<string | null>(null);
+  const [saveArchiveOpen, setSaveArchiveOpen] = useState<boolean>(false);
+  const [archiveTitle, setArchiveTitle] = useState<string>('');
+  const [archiveStatus, setArchiveStatus] = useState<ProjectStatus>('draft');
+  const [archiveNotes, setArchiveNotes] = useState<string>('');
+  const [archiveSavedMsg, setArchiveSavedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialPayload) return;
+    let cancelled = false;
+    const loadFromPayload = async () => {
+      const snap = initialPayload.snapshot;
+      const target = { ...DEFAULT_BASE_MEASUREMENTS, ...(snap.targetMeasurements || {}) };
+      setTargetMeas(target);
+      setSeamAllowanceCm(snap.seamAllowanceCm ?? 1.5);
+      setSplitCorsetPanels(Boolean(snap.splitCorsetPanels));
+      if (snap.fabricWidthCm) setFabricWidthCm(snap.fabricWidthCm);
+      if (snap.fabricLayout) setLayMode(snap.fabricLayout);
+      if (initialPayload.customerName) {
+        setActiveCustomerName(initialPayload.customerName);
+        setActiveCustomerModified(false);
+      }
+
+      const loadedParts: SavedPatternPart[] = [];
+      const missingIds: string[] = [];
+      const customMap = new Map<string, SavedPatternPart>();
+      for (const cp of snap.customParts || []) customMap.set(cp.id, cp);
+
+      const idsToLoad = snap.partIds?.length ? snap.partIds : Array.from(customMap.keys());
+      for (const id of idsToLoad) {
+        if (customMap.has(id)) {
+          loadedParts.push(customMap.get(id)!);
+          continue;
+        }
+        if (id.startsWith('catalog_')) continue;
+        try {
+          const res = await fetch(`/api/pattern-parts/${encodeURIComponent(id)}`);
+          const data = await res.json();
+          if (res.ok && data?.ok && data?.part?.geometry) {
+            loadedParts.push(data.part);
+          } else {
+            missingIds.push(id);
+          }
+        } catch (err) {
+          console.warn('[PatternAssembler] Missing Drive part when opening archive:', id, err);
+          missingIds.push(id);
+        }
+      }
+
+      if (cancelled) return;
+      const placed: PlacedAssemblyPart[] = loadedParts.map((part, i) => {
+        const s = scalePartToMeasurements(part, target);
+        return {
+          instanceId: `${part.id}_${Date.now()}_${i}`,
+          part,
+          geometry: s.geometry,
+          anchors: s.anchors,
+          cutSpec: s.cutSpec,
+          fabricBadge: s.fabricBadge,
+          scaledProportionally: s.scaledProportionally,
+          xCm: 5,
+          yCm: 5,
+          rotationDeg: 0,
+          mirrored: false,
+        };
+      });
+      setPlacedParts(autoLayoutParts(placed));
+      setLoadedBanner(initialPayload.sourceLabel);
+      if (missingIds.length > 0) {
+        setErrorMsg(`تنبيه: تعذر العثور على ${missingIds.length} قطعة في Google Drive وتم فتح باقي الأجزاء المتوفرة.`);
+      }
+      onConsumeInitialPayload?.();
+    };
+    loadFromPayload();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPayload, onConsumeInitialPayload]);
+
+  const handleSaveToArchive = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!archiveTitle.trim()) return;
+    const { projects, events } = loadWorkspace();
+    const nowIso = new Date().toISOString();
+    const { svg } = buildAssemblySheetSvg(placedParts, seamAllowanceCm);
+    const snapshot: AssemblySnapshot = {
+      partIds: placedParts.map((p) => p.part.id),
+      partTitles: placedParts.map((p) => p.part.nameAr),
+      targetMeasurements: { ...targetMeas },
+      seamAllowanceCm: ([0, 1, 1.5, 2].includes(seamAllowanceCm) ? seamAllowanceCm : 1.5) as 0 | 1 | 1.5 | 2,
+      splitCorsetPanels,
+      fabricWidthCm,
+      fabricLayout: layMode,
+      customParts: placedParts.filter((p) => p.part.id.startsWith('catalog_')).map((p) => p.part),
+    };
+    const newProj: ArchiveProject = {
+      id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: archiveTitle.trim(),
+      status: archiveStatus,
+      notes: archiveNotes.trim(),
+      customerName: activeCustomerName || undefined,
+      previewSvg: svg,
+      assemblySnapshot: snapshot,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const res = saveWorkspace([newProj, ...projects], events);
+    if (!res.ok) {
+      setErrorMsg(res.error || 'تعذر حفظ المشروع في الأرشيف.');
+      return;
+    }
+    setSaveArchiveOpen(false);
+    setArchiveTitle('');
+    setArchiveNotes('');
+    setArchiveSavedMsg('✓ تم حفظ التصميم في «الأرشيف والمواعيد».');
+    setTimeout(() => setArchiveSavedMsg(null), 4000);
+  };
 
   // Session cache for full part JSON fetched via GET /api/pattern-parts/:id
   const fullPartCacheRef = useRef<Map<string, SavedPatternPart>>(new Map());
@@ -510,6 +649,17 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={placedParts.length === 0}
+            onClick={() => {
+              setArchiveTitle(activeCustomerName ? `تصميم ${activeCustomerName}` : 'تصميم جديد');
+              setSaveArchiveOpen((v) => !v);
+            }}
+            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
+          >
+            💾 حفظ في الأرشيف
+          </button>
           <a
             href="/trainer"
             className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium"
@@ -525,6 +675,65 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
           </button>
         </div>
       </div>
+
+      {loadedBanner && (
+        <div className="mx-4 mt-2 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-900 dark:text-sky-200 flex items-center justify-between gap-2">
+          <span>{loadedBanner}</span>
+          <button type="button" onClick={() => setLoadedBanner(null)} className="font-bold px-1 cursor-pointer">×</button>
+        </div>
+      )}
+
+      {archiveSavedMsg && (
+        <div className="mx-4 mt-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-200">
+          {archiveSavedMsg}
+        </div>
+      )}
+
+      {saveArchiveOpen && (
+        <form
+          onSubmit={handleSaveToArchive}
+          className="mx-4 mt-2 rounded-xl border border-emerald-500/40 bg-[var(--card)] p-3 flex flex-wrap items-end gap-2 text-xs"
+        >
+          <label className="flex-1 min-w-[160px] flex flex-col gap-0.5">
+            <span className="font-semibold">اسم المشروع *</span>
+            <input
+              type="text"
+              required
+              value={archiveTitle}
+              onChange={(e) => setArchiveTitle(e.target.value)}
+              className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1"
+            />
+          </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="font-semibold">الحالة</span>
+            <select
+              value={archiveStatus}
+              onChange={(e) => setArchiveStatus(e.target.value as ProjectStatus)}
+              className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1"
+            >
+              {PROJECT_STATUS_META.map((s) => (
+                <option key={s.key} value={s.key}>{s.labelAr}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex-1 min-w-[160px] flex flex-col gap-0.5">
+            <span className="font-semibold">ملاحظة قصيرة</span>
+            <input
+              type="text"
+              value={archiveNotes}
+              onChange={(e) => setArchiveNotes(e.target.value)}
+              placeholder="اختياري..."
+              className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1"
+            />
+          </label>
+          <button type="submit" className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer">
+            حفظ
+          </button>
+          <button type="button" onClick={() => setSaveArchiveOpen(false)} className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] cursor-pointer">
+            إلغاء
+          </button>
+        </form>
+      )}
 
       {errorMsg && (
         <div className="mx-4 mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">

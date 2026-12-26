@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { initStudio } from './studioEngine';
 import { PhotoPatternModal } from './components/PhotoPatternModal';
-import { PatternAssembler } from './components/PatternAssembler';
+import { PatternAssembler, type AssemblerInitialPayload } from './components/PatternAssembler';
+import { WorkspacePanel } from './components/WorkspacePanel';
 import { ExtractedPatternPlan } from './studio/photoPattern';
 import { SIZE_PRESETS } from './studio/i18n';
 
@@ -68,6 +69,8 @@ export default function App() {
   const [legendOpen, setLegendOpen] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [assemblerOpen, setAssemblerOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [pendingAssemblyPayload, setPendingAssemblyPayload] = useState<AssemblerInitialPayload | null>(null);
   const [liveMeasurements, setLiveMeasurements] = useState<Record<string, number>>(() => ({ ...SIZE_PRESETS.M }));
   const [liveSize, setLiveSize] = useState<string>('M');
 
@@ -204,10 +207,23 @@ export default function App() {
           <button type="button" data-view="business" className="stage-tab whitespace-nowrap shrink-0" />
           <button
             type="button"
-            onClick={() => setAssemblerOpen(true)}
+            onClick={() => {
+              setWorkspaceOpen(false);
+              setAssemblerOpen(true);
+            }}
             className="stage-tab whitespace-nowrap shrink-0 text-emerald-700 dark:text-emerald-300 font-semibold cursor-pointer"
           >
             {lang === 'de' ? 'Baukasten' : 'مُجمّع الباترون'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAssemblerOpen(false);
+              setWorkspaceOpen(true);
+            }}
+            className="stage-tab whitespace-nowrap shrink-0 text-indigo-700 dark:text-indigo-300 font-semibold cursor-pointer"
+          >
+            {lang === 'de' ? 'Archiv & Termine' : 'الأرشيف والمواعيد'}
           </button>
         </nav>
 
@@ -215,10 +231,23 @@ export default function App() {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setAssemblerOpen(true)}
+            onClick={() => {
+              setWorkspaceOpen(false);
+              setAssemblerOpen(true);
+            }}
             className="lg:hidden h-9 px-2.5 rounded-lg text-xs font-semibold border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {lang === 'de' ? 'Baukasten' : 'مُجمّع الباترون'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAssemblerOpen(false);
+              setWorkspaceOpen(true);
+            }}
+            className="lg:hidden h-9 px-2.5 rounded-lg text-xs font-semibold border border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {lang === 'de' ? 'Archiv' : 'الأرشيف والمواعيد'}
           </button>
           {/* Export & Beamer Popover Trigger */}
           <div className="relative" ref={exportWrapRef}>
@@ -1974,7 +2003,24 @@ export default function App() {
       {/* Modular Pattern Assembler ("مُجمّع الباترون") */}
       {assemblerOpen && (
         <div className="fixed inset-0 z-40 flex flex-col bg-[var(--background)]">
-          <PatternAssembler onBackToStudio={() => setAssemblerOpen(false)} />
+          <PatternAssembler
+            onBackToStudio={() => setAssemblerOpen(false)}
+            initialPayload={pendingAssemblyPayload}
+            onConsumeInitialPayload={() => setPendingAssemblyPayload(null)}
+          />
+        </div>
+      )}
+      {/* Archive, Calendar & Starter Catalog ("الأرشيف والمواعيد") */}
+      {workspaceOpen && (
+        <div className="fixed inset-0 z-40 flex flex-col bg-[var(--background)]">
+          <WorkspacePanel
+            onBackToStudio={() => setWorkspaceOpen(false)}
+            onOpenInAssembler={(payload) => {
+              setPendingAssemblyPayload(payload);
+              setWorkspaceOpen(false);
+              setAssemblerOpen(true);
+            }}
+          />
         </div>
       )}
     </>
