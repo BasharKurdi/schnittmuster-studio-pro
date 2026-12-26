@@ -487,11 +487,15 @@ async function createApp() {
       const items = (data.items || []).map((item: any) => {
         if (!item || typeof item !== 'object') return item;
         const fid = String(item.imageFileId || item.fileId || '').trim();
+        const afid = String(item.annotatedFileId || '').trim();
         return {
           ...item,
           imageFileId: item.imageFileId || fid || undefined,
           fileId: item.fileId || fid || undefined,
+          annotatedFileId: afid || undefined,
+          entryFolderId: item.entryFolderId || undefined,
           imageUrl: fid ? `/api/training/image/${encodeURIComponent(fid)}` : '',
+          annotatedImageUrl: afid ? `/api/training/image/${encodeURIComponent(afid)}` : '',
         };
       });
       res.json({ ...data, items });
@@ -508,11 +512,15 @@ async function createApp() {
     }
     try {
       const body = req.body || {};
-      const result = await callDriveBridge('save', {
+      const savePayload: Record<string, any> = {
         item: body.item,
         imageBase64: body.imageBase64,
         mimeType: body.mimeType || 'image/jpeg',
-      });
+      };
+      if (typeof body.annotatedImageBase64 === 'string' && body.annotatedImageBase64.trim()) {
+        savePayload.annotatedImageBase64 = body.annotatedImageBase64.trim().replace(/^data:[^;]+;base64,/i, '');
+      }
+      const result = await callDriveBridge('save', savePayload);
       if (result?.ok !== true) {
         res.status(502).json({ ok: false, error: result?.error || 'تعذر الحفظ في Google Drive' });
         return;

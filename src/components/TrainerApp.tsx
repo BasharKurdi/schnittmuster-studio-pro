@@ -48,9 +48,13 @@ interface DriveTrainingItem {
   fileId?: string;
   imageFileId?: string;
   imageUrl?: string;
+  annotatedFileId?: string;
+  annotatedImageUrl?: string;
+  entryFolderId?: string;
   fileName?: string;
   fileSize?: number;
   createdAt?: number;
+  updatedAt?: number;
   title: string;
   category: string;
   neckline?: string;
@@ -353,6 +357,254 @@ function getDriveItemImageUrl(item: DriveTrainingItem): string {
   if (item.imageUrl) return item.imageUrl;
   const fid = item.imageFileId || item.fileId || '';
   return fid ? `/api/training/image/${encodeURIComponent(fid)}` : '';
+}
+
+function getDriveCardImageUrl(item: DriveTrainingItem): string {
+  const base =
+    item.annotatedImageUrl ||
+    (item.annotatedFileId ? `/api/training/image/${encodeURIComponent(item.annotatedFileId)}` : '') ||
+    getDriveItemImageUrl(item);
+  if (!base) return '';
+  const ts = item.updatedAt || item.createdAt || '';
+  return ts ? `${base}${base.includes('?') ? '&' : '?'}t=${encodeURIComponent(String(ts))}` : base;
+}
+
+function buildAnnotatedInfoLines(item: {
+  category?: string;
+  fabricSpecific?: string;
+  stretchPercent?: number;
+  fit?: string;
+  skirtStyle?: string;
+  lengthPreset?: string;
+  neckline?: string;
+  collarType?: string;
+  sleeveType?: string;
+  closure?: string;
+  shapingType?: string;
+  slitPosition?: string;
+  hasPockets?: boolean;
+  hasBelt?: boolean;
+  hasCape?: boolean;
+  hasLining?: boolean;
+  isCorsetGown?: boolean;
+  corsetPanels?: number;
+  backClosureType?: string;
+  skirtLayers?: string[];
+}): string[] {
+  const line1 = [
+    `التصنيف: ${catLabel(item.category || 'dress')}`,
+    item.fabricSpecific
+      ? `القماش: ${FABRICS.find((f) => f.value === item.fabricSpecific)?.label || item.fabricSpecific} (${item.stretchPercent || 0}%)`
+      : '',
+    item.fit ? `القصة: ${FITS.find((f) => f.value === item.fit)?.label || item.fit}` : '',
+    item.skirtStyle ? `التنورة: ${SKIRT_STYLES.find((s) => s.value === item.skirtStyle)?.label || item.skirtStyle}` : '',
+    item.lengthPreset ? `الطول: ${LENGTH_PRESETS.find((l) => l.value === item.lengthPreset)?.label || item.lengthPreset}` : '',
+  ]
+    .filter(Boolean)
+    .join('  •  ');
+
+  const line2 = [
+    item.neckline ? `الرقبة: ${NECKLINES.find((n) => n.value === item.neckline)?.label || item.neckline}` : '',
+    item.collarType ? `الياقة: ${COLLARS.find((c) => c.value === item.collarType)?.label || item.collarType}` : '',
+    item.sleeveType ? `الكم: ${SLEEVES.find((s) => s.value === item.sleeveType)?.label || item.sleeveType}` : '',
+    item.closure ? `الإغلاق: ${CLOSURES.find((c) => c.value === item.closure)?.label || item.closure}` : '',
+  ]
+    .filter(Boolean)
+    .join('  •  ');
+
+  const extras: string[] = [];
+  if (item.shapingType && item.shapingType !== 'none') {
+    extras.push(`التشكيل: ${SHAPING_TYPES.find((s) => s.value === item.shapingType)?.label || item.shapingType}`);
+  }
+  if (item.slitPosition && item.slitPosition !== 'none') {
+    extras.push(`فتحة: ${SLIT_POSITIONS.find((s) => s.value === item.slitPosition)?.label || item.slitPosition}`);
+  }
+  if (item.hasPockets) extras.push('جيوب');
+  if (item.hasBelt) extras.push('حزام');
+  if (item.hasCape) extras.push('كاب');
+  if (item.hasLining) extras.push('بطانة');
+  if (item.isCorsetGown) {
+    extras.push(`كورسيه ${item.corsetPanels || 8} ألواح (${item.backClosureType || 'lacing'})`);
+  }
+  const line3 = extras.join('  •  ');
+
+  return [line1, line2, line3].filter(Boolean);
+}
+
+async function renderAnnotatedImageBase64(
+  imageSrc: string,
+  markings: PhotoMarking[],
+  info: { title: string; lines: string[]; notes?: string },
+): Promise<string> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Failed to load image for annotation render'));
+    el.src = imageSrc;
+  });
+
+  const maxW = 900;
+  const scale = Math.min(1, maxW / Math.max(1, img.naturalWidth || maxW));
+  const photoW = Math.max(320, Math.round((img.naturalWidth || 600) * scale));
+  const photoH = Math.max(240, Math.round((img.naturalHeight || 800) * scale));
+
+  // Measure wrapped RTL footer lines
+  const padX = 20;
+  const maxTextW = photoW - padX * 2;
+  const measureCanvas = document.createElement('canvas');
+  const mctx = measureCanvas.getContext('2d');
+  const wrapText = (text: string, font: string): string[] => {
+    if (!text.trim()) return [];
+    if (!mctx) return [text];
+    mctx.font = font;
+    const words = text.split(/\s+/);
+    const out: string[] = [];
+    let cur = '';
+    for (const w of words) {
+      const test = cur ? `${cur} ${w}` : w;
+      if (mctx.measureText(test).width > maxTextW && cur) {
+        out.push(cur);
+        cur = w;
+      } else {
+        cur = test;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+
+  const titleFont = 'bold 20px system-ui, -apple-system, sans-serif';
+  const bodyFont = '14px system-ui, -apple-system, sans-serif';
+  const titleLines = wrapText(info.title || 'مثال تدريبي', titleFont);
+  const detailLines = info.lines.flatMap((ln) => wrapText(ln, bodyFont));
+  const noteLines = info.notes?.trim() ? wrapText(`ملاحظات: ${info.notes.trim()}`, bodyFont) : [];
+
+  const footerH = 18 + titleLines.length * 26 + (detailLines.length + noteLines.length) * 21 + 18;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = photoW;
+  canvas.height = photoH + footerH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D unavailable');
+
+  // White background + photo
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, photoW, photoH);
+
+  // Draw markings on photo
+  const drawLabelPill = (text: string, x: number, y: number, color: string) => {
+    if (!text) return;
+    ctx.save();
+    ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'left';
+    const tw = ctx.measureText(text).width;
+    const pillW = tw + 14;
+    const pillH = 22;
+    const px = Math.max(4, Math.min(photoW - pillW - 4, x));
+    const py = Math.max(4, Math.min(photoH - pillH - 4, y));
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 5);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, px + 7, py + 15);
+    ctx.restore();
+  };
+
+  for (const mk of markings || []) {
+    const color = mk.color || '#6366f1';
+    const shape = mk.shape || 'rect';
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+
+    if (shape === 'polygon' && Array.isArray(mk.points) && mk.points.length >= 2) {
+      ctx.beginPath();
+      mk.points.forEach((pt, idx) => {
+        const px = (pt.xPct / 100) * photoW;
+        const py = (pt.yPct / 100) * photoH;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      if (mk.points.length >= 3) ctx.closePath();
+      ctx.fillStyle = `${color}28`;
+      ctx.fill();
+      ctx.stroke();
+      const first = mk.points[0];
+      drawLabelPill(mk.label, (first.xPct / 100) * photoW, (first.yPct / 100) * photoH - 26, color);
+    } else if (shape === 'point') {
+      const cx = (mk.xPct / 100) * photoW;
+      const cy = (mk.yPct / 100) * photoH;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 12, cy);
+      ctx.lineTo(cx + 12, cy);
+      ctx.moveTo(cx, cy - 12);
+      ctx.lineTo(cx, cy + 12);
+      ctx.stroke();
+      drawLabelPill(mk.label, cx - 20, cy - 32, color);
+    } else {
+      const rx = (mk.xPct / 100) * photoW;
+      const ry = (mk.yPct / 100) * photoH;
+      const rw = Math.max(8, (mk.wPct / 100) * photoW);
+      const rh = Math.max(8, (mk.hPct / 100) * photoH);
+      ctx.fillStyle = `${color}22`;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      drawLabelPill(mk.label, rx, ry - 24 > 4 ? ry - 24 : ry + 4, color);
+    }
+    ctx.restore();
+  }
+
+  // Draw clean white RTL info footer
+  ctx.save();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, photoH, photoW, footerH);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, photoH);
+  ctx.lineTo(photoW, photoH);
+  ctx.stroke();
+
+  ctx.direction = 'rtl';
+  ctx.textAlign = 'right';
+  let curY = photoH + 28;
+
+  ctx.font = titleFont;
+  ctx.fillStyle = '#0f172a';
+  for (const tl of titleLines) {
+    ctx.fillText(tl, photoW - padX, curY);
+    curY += 26;
+  }
+
+  ctx.font = bodyFont;
+  ctx.fillStyle = '#334155';
+  for (const dl of detailLines) {
+    ctx.fillText(dl, photoW - padX, curY);
+    curY += 21;
+  }
+  if (noteLines.length > 0) {
+    ctx.fillStyle = '#475569';
+    for (const nl of noteLines) {
+      ctx.fillText(nl, photoW - padX, curY);
+      curY += 21;
+    }
+  }
+  ctx.restore();
+
+  return canvas.toDataURL('image/jpeg', 0.85);
 }
 
 export const TrainerApp: React.FC = () => {
@@ -669,13 +921,31 @@ export const TrainerApp: React.FC = () => {
           markings: item.markings,
         };
 
+        let annotatedImageBase64: string | undefined;
+        try {
+          const annDataUrl = await renderAnnotatedImageBase64(item.imageDataUrl, item.markings, {
+            title: itemObj.title,
+            lines: buildAnnotatedInfoLines(itemObj),
+            notes: item.notes,
+          });
+          const annComma = annDataUrl.indexOf(',');
+          annotatedImageBase64 = annComma >= 0 ? annDataUrl.slice(annComma + 1) : annDataUrl;
+        } catch {
+          // Non-fatal if canvas render fails
+        }
+
         const payload = hasExistingImage
-          ? { item: itemObj, ...itemObj }
+          ? {
+              item: itemObj,
+              ...itemObj,
+              ...(annotatedImageBase64 ? { annotatedImageBase64 } : {}),
+            }
           : {
               item: itemObj,
               ...itemObj,
               imageBase64,
               mimeType: 'image/jpeg',
+              ...(annotatedImageBase64 ? { annotatedImageBase64 } : {}),
             };
 
         const controller = new AbortController();
@@ -701,16 +971,23 @@ export const TrainerApp: React.FC = () => {
           savedData?.item?.fileId ||
           savedData?.fileId ||
           item.imageFileId;
+        const savedAnnotatedFileId =
+          savedData?.item?.annotatedFileId || savedData?.annotatedFileId || itemObj.annotatedFileId;
 
         const savedItem: DriveTrainingItem = {
           ...itemObj,
           ...(savedData?.item || {}),
           id: savedData?.item?.id || savedData?.id || itemObj.id,
+          updatedAt: Date.now(),
           imageFileId: savedImageFileId,
           fileId: savedImageFileId,
+          annotatedFileId: savedAnnotatedFileId,
           imageUrl:
             savedData?.item?.imageUrl ||
             (savedImageFileId ? `/api/training/image/${encodeURIComponent(savedImageFileId)}` : ''),
+          annotatedImageUrl:
+            savedData?.item?.annotatedImageUrl ||
+            (savedAnnotatedFileId ? `/api/training/image/${encodeURIComponent(savedAnnotatedFileId)}` : ''),
         };
 
         setDriveItems((prev) => {
@@ -815,17 +1092,42 @@ export const TrainerApp: React.FC = () => {
   const handleUpdateDriveItem = async () => {
     if (!editingDriveItem) return;
     try {
+      const origImgSrc = getDriveItemImageUrl(editingDriveItem);
+      let annotatedImageBase64: string | undefined;
+      if (origImgSrc) {
+        try {
+          const annDataUrl = await renderAnnotatedImageBase64(origImgSrc, editingDriveItem.markings || [], {
+            title: editingDriveItem.title,
+            lines: buildAnnotatedInfoLines(editingDriveItem),
+            notes: editingDriveItem.notes,
+          });
+          const annComma = annDataUrl.indexOf(',');
+          annotatedImageBase64 = annComma >= 0 ? annDataUrl.slice(annComma + 1) : annDataUrl;
+        } catch {
+          // Non-fatal if canvas render fails
+        }
+      }
+
+      const updatedItem: DriveTrainingItem = {
+        ...editingDriveItem,
+        updatedAt: Date.now(),
+      };
       const res = await fetch('/api/training/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editingDriveItem),
+        body: JSON.stringify({
+          item: updatedItem,
+          ...updatedItem,
+          ...(annotatedImageBase64 ? { annotatedImageBase64 } : {}),
+        }),
       });
-      if (!res.ok) throw new Error('فشل التحديث');
-      showToast('تم تحديث بيانات المثال ✅');
+      const savedData = await res.json().catch(() => ({}));
+      if (!res.ok || savedData?.ok !== true) throw new Error(savedData?.error || 'فشل التحديث');
+      showToast('تم تحديث بيانات المثال والصورة المشروحة ✅');
       setEditingDriveItem(null);
       fetchDriveList();
-    } catch {
-      showToast('تعذر تحديث المثال');
+    } catch (err: any) {
+      showToast(err?.message || 'تعذر تحديث المثال');
     }
   };
 
@@ -1517,7 +1819,7 @@ export const TrainerApp: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
               {filteredDriveItems.map((item) => {
-                const imgSrc = getDriveItemImageUrl(item);
+                const imgSrc = getDriveCardImageUrl(item);
                 const showImg = Boolean(imgSrc) && !failedImgIds.has(item.id);
                 return (
                   <div
@@ -1576,13 +1878,12 @@ export const TrainerApp: React.FC = () => {
             </div>
           )}
 
-          {/* Quick Edit Modal for Drive Item */}
+          {/* Quick Edit Modal for Drive Item — loads clean ORIGINAL image into PhotoAnnotator */}
           {editingDriveItem && (() => {
-            const editImgSrc = getDriveItemImageUrl(editingDriveItem);
-            const showEditImg = Boolean(editImgSrc) && !failedImgIds.has(editingDriveItem.id);
+            const editOrigImgSrc = getDriveItemImageUrl(editingDriveItem);
             return (
             <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-              <div className="bg-white rounded-2xl max-w-md w-full p-4 flex flex-col gap-3 shadow-xl">
+              <div className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-4 flex flex-col gap-3 shadow-xl">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <h3 className="text-sm font-bold text-slate-800">تعديل المثال التدريبي</h3>
                   <button
@@ -1593,24 +1894,18 @@ export const TrainerApp: React.FC = () => {
                     ×
                   </button>
                 </div>
-                <div className="w-full h-40 rounded-xl bg-slate-100 overflow-hidden border border-slate-200 flex items-center justify-center">
-                  {showEditImg ? (
-                    <img
-                      src={editImgSrc}
-                      alt={editingDriveItem.title}
-                      onError={() =>
-                        setFailedImgIds((prev) => {
-                          const next = new Set(prev);
-                          next.add(editingDriveItem.id);
-                          return next;
-                        })
-                      }
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
-                    <span className="text-xs text-slate-400">بدون صورة</span>
-                  )}
-                </div>
+                {editOrigImgSrc ? (
+                  <PhotoAnnotator
+                    imageUrl={editOrigImgSrc}
+                    markings={editingDriveItem.markings || []}
+                    onChange={(next) => setEditingDriveItem({ ...editingDriveItem, markings: next })}
+                    compact
+                  />
+                ) : (
+                  <div className="w-full h-32 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-xs text-slate-400">
+                    بدون صورة
+                  </div>
+                )}
                 <label className="flex flex-col gap-1 text-xs">
                   <span className="font-semibold text-slate-600">العنوان</span>
                   <input
