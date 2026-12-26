@@ -1327,7 +1327,7 @@ export const TrainerApp: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col" dir="rtl">
+    <div className="h-[100dvh] w-full overflow-y-auto bg-slate-50 text-slate-900 flex flex-col pb-12" dir="rtl">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
         <div className="flex items-center gap-3 flex-wrap">
@@ -1473,7 +1473,7 @@ export const TrainerApp: React.FC = () => {
           {/* 3-Column Assembly-Line Layout */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-[540px]">
             {/* Column 1: Queue List / CAD Pattern Part Editor */}
-            <section className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-2 max-h-[78vh] overflow-y-auto overflow-x-hidden">
+            <section className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-2 self-start overflow-x-hidden pb-4">
               <div className="flex items-center gap-1 pb-1.5 border-b border-slate-100">
                 <button
                   type="button"
@@ -1758,7 +1758,7 @@ export const TrainerApp: React.FC = () => {
             </section>
 
             {/* Column 3: Right Compact Pre-filled Form + Live Technical Flat Sketch */}
-            <section className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col gap-3 max-h-[78vh] overflow-y-auto">
+            <section className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col gap-3 self-start pb-4">
               <div className="flex items-center justify-between pb-1 border-b border-slate-100">
                 <h2 className="text-xs font-bold text-slate-700">بيانات المثال التدريبي</h2>
                 <div className="flex items-center gap-2">

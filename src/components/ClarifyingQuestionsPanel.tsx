@@ -20,13 +20,20 @@ export const ClarifyingQuestionsPanel: React.FC<ClarifyingQuestionsPanelProps> =
   onApplyAnswer,
   compact = false,
 }) => {
-  const items = useMemo(
-    () =>
+  const items = useMemo(() => {
+    const raw =
       clarifyingItems && clarifyingItems.length > 0
         ? clarifyingItems
-        : buildClarifyingItemsFromQuestions(questionsAr, analysis),
-    [clarifyingItems, questionsAr, analysis],
-  );
+        : buildClarifyingItemsFromQuestions(questionsAr, analysis);
+    const seenTopics = new Set<string>();
+    return raw.filter((item) => {
+      if (item.topic === 'closure') {
+        if (seenTopics.has('closure')) return false;
+        seenTopics.add('closure');
+      }
+      return true;
+    });
+  }, [clarifyingItems, questionsAr, analysis]);
 
   const [selectedByQ, setSelectedByQ] = useState<Record<string, string>>({});
   const [customNotes, setCustomNotes] = useState<Record<string, string>>({});
@@ -37,8 +44,8 @@ export const ClarifyingQuestionsPanel: React.FC<ClarifyingQuestionsPanelProps> =
 
   return (
     <details
-      open
-      className={`rounded-lg border border-indigo-500/30 bg-indigo-500/10 ${compact ? 'p-2 text-[10px]' : 'p-2.5 text-[11px]'} text-indigo-950 dark:text-indigo-100`}
+      open={items.length <= 1}
+      className={`rounded-lg border border-indigo-500/30 bg-indigo-500/10 ${compact ? 'p-1.5 text-[10px]' : 'p-2 text-[11px]'} text-indigo-950 dark:text-indigo-100`}
       dir="rtl"
     >
       <summary className="font-bold cursor-pointer flex items-center justify-between gap-2">
