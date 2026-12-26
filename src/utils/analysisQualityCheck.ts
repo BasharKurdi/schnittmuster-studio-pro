@@ -265,3 +265,154 @@ export function validateAndNormalizeAnalysis(
     },
   };
 }
+
+export type ClarifyingTopic = 'closure' | 'lining' | 'sleeves' | 'fabric' | 'boning' | 'length' | 'other';
+
+export interface ClarifyingAnswerPatch {
+  suggestedClosure?: string;
+  includeLining?: boolean;
+  includeBoning?: boolean;
+  isSheerOrLace?: boolean;
+  stretchPercent?: number;
+  fabricNameAr?: string;
+}
+
+export interface ClarifyingOption {
+  labelAr: string;
+  patch: ClarifyingAnswerPatch;
+}
+
+export interface ClarifyingItem {
+  id: string;
+  questionAr: string;
+  topic: ClarifyingTopic;
+  options: ClarifyingOption[];
+}
+
+export function buildClarifyingItemsFromQuestions(
+  questionsAr: string[],
+  _analysis?: Record<string, any>,
+): ClarifyingItem[] {
+  if (!Array.isArray(questionsAr)) return [];
+  return questionsAr
+    .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+    .map((q, idx) => {
+      const lower = q.toLowerCase();
+      if (/(إغلاق|الظهر|سحاب|أربطة|أزرار|closure|zipper|lacing)/i.test(lower)) {
+        return {
+          id: `q_closure_${idx}`,
+          questionAr: q,
+          topic: 'closure' as const,
+          options: [
+            { labelAr: 'سحاب خلفي مخفي', patch: { suggestedClosure: 'zipper' } },
+            { labelAr: 'أربطة كورسيه', patch: { suggestedClosure: 'lacing' } },
+            { labelAr: 'أزرار', patch: { suggestedClosure: 'buttons' } },
+            { labelAr: 'مغلق (بدون سحاب)', patch: { suggestedClosure: 'pullover' } },
+          ],
+        };
+      }
+      if (/(أكمام|الأكمام|شفافة|بطانة|مبطّن|مبطن|lining|sheer|sleeve)/i.test(lower)) {
+        return {
+          id: `q_lining_${idx}`,
+          questionAr: q,
+          topic: /(أكمام|الأكمام|sleeve)/i.test(lower) ? ('sleeves' as const) : ('lining' as const),
+          options: [
+            { labelAr: 'مبطّن بالكامل', patch: { includeLining: true, isSheerOrLace: false } },
+            { labelAr: 'شفاف بدون بطانة', patch: { includeLining: false, isSheerOrLace: true } },
+            { labelAr: 'بدون بطانة (قماش غير شفاف)', patch: { includeLining: false, isSheerOrLace: false } },
+          ],
+        };
+      }
+      if (/(عظام|دعامات|كورسيه|boning|corset)/i.test(lower)) {
+        return {
+          id: `q_boning_${idx}`,
+          questionAr: q,
+          topic: 'boning' as const,
+          options: [
+            { labelAr: 'مع عظام كورسيه', patch: { includeBoning: true } },
+            { labelAr: 'بدون عظام', patch: { includeBoning: false } },
+          ],
+        };
+      }
+      if (/(مطاط|تمدد|مرن|stretch|elast)/i.test(lower)) {
+        return {
+          id: `q_stretch_${idx}`,
+          questionAr: q,
+          topic: 'fabric' as const,
+          options: [
+            { labelAr: 'غير مطاطي (0%)', patch: { stretchPercent: 0 } },
+            { labelAr: 'مطاطي خفيف (10%)', patch: { stretchPercent: 10 } },
+            { labelAr: 'مطاطي عالي (25%)', patch: { stretchPercent: 25 } },
+          ],
+        };
+      }
+      if (/(قماش|ساتان|دانتيل|كريب|قطن|جيرسي|fabric)/i.test(lower)) {
+        return {
+          id: `q_fabric_${idx}`,
+          questionAr: q,
+          topic: 'fabric' as const,
+          options: [
+            { labelAr: 'ساتان / ميكادو (0%)', patch: { fabricNameAr: 'ساتان', stretchPercent: 0, isSheerOrLace: false } },
+            { labelAr: 'دانتيل / تول (0%)', patch: { fabricNameAr: 'دانتيل', stretchPercent: 0, isSheerOrLace: true, includeLining: true } },
+            { labelAr: 'كريب (5%)', patch: { fabricNameAr: 'كريب', stretchPercent: 5, isSheerOrLace: false } },
+            { labelAr: 'جيرسي مطاطي (25%)', patch: { fabricNameAr: 'جيرسي', stretchPercent: 25, isSheerOrLace: false } },
+          ],
+        };
+      }
+      return {
+        id: `q_other_${idx}`,
+        questionAr: q,
+        topic: 'other' as const,
+        options: [
+          { labelAr: 'مع بطانة', patch: { includeLining: true } },
+          { labelAr: 'بدون بطانة', patch: { includeLining: false } },
+        ],
+      };
+    });
+}
+
+export function recheckAfterAnswers(
+  analysis: Record<string, any>,
+  answersPatch: ClarifyingAnswerPatch,
+  hasBackPhoto = false,
+): Record<string, any> {
+  const prevHints = analysis?.constructionHints && typeof analysis.constructionHints === 'object'
+    ? analysis.constructionHints
+    : {};
+  const nextHints = {
+    ...prevHints,
+    ...(answersPatch.suggestedClosure !== undefined ? { suggestedClosure: answersPatch.suggestedClosure } : {}),
+    ...(answersPatch.includeLining !== undefined ? { includeLining: answersPatch.includeLining } : {}),
+    ...(answersPatch.includeBoning !== undefined ? { includeBoning: answersPatch.includeBoning } : {}),
+    ...(answersPatch.isSheerOrLace !== undefined ? { isSheerOrLace: answersPatch.isSheerOrLace } : {}),
+    ...(answersPatch.fabricNameAr !== undefined ? { fabricNameAr: answersPatch.fabricNameAr } : {}),
+  };
+
+  const patched = {
+    ...analysis,
+    ...(answersPatch.suggestedClosure ? { closure: answersPatch.suggestedClosure } : {}),
+    ...(answersPatch.stretchPercent !== undefined ? { stretchPercent: answersPatch.stretchPercent } : {}),
+    ...(answersPatch.includeBoning !== undefined ? { hasBoningChannels: answersPatch.includeBoning } : {}),
+    constructionHints: nextHints,
+  };
+
+  const rechecked = validateAndNormalizeAnalysis(
+    patched,
+    hasBackPhoto || Boolean(answersPatch.suggestedClosure),
+    'photo',
+  );
+
+  return {
+    ...patched,
+    ...rechecked.planPatches,
+    confidence: rechecked.extras.confidence,
+    qualityWarningsAr: rechecked.extras.qualityWarningsAr,
+    constructionHints: {
+      ...rechecked.extras.constructionHints,
+      ...nextHints,
+    },
+    suggestedSlots: rechecked.extras.suggestedSlots,
+    recommendedMuslinTest: rechecked.extras.recommendedMuslinTest,
+  };
+}
+

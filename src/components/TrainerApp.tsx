@@ -3,6 +3,8 @@ import { PhotoAnnotator } from './PhotoAnnotator';
 import { TechnicalFlatSketch } from './TechnicalFlatSketch';
 import { CadPartPanel } from './CadPartPanel';
 import { ImageCheckBanner } from './ImageCheckBanner';
+import { ClarifyingQuestionsPanel } from './ClarifyingQuestionsPanel';
+import { recheckAfterAnswers } from '../utils/analysisQualityCheck';
 import { resizeImageDataUrl, type PhotoMarking } from '../studio/trainingStore';
 import type { ExtractedPatternPlan } from '../studio/photoPattern';
 
@@ -1782,16 +1784,26 @@ export const TrainerApp: React.FC = () => {
                       )}
 
                       {Array.isArray(selectedItem.rawPlan?.clarifyingQuestionsAr) && selectedItem.rawPlan.clarifyingQuestionsAr.length > 0 && (
-                        <details className="rounded-lg border border-indigo-200 bg-indigo-50/70 p-2 text-indigo-950 text-[10px]">
-                          <summary className="font-bold cursor-pointer">
-                            أسئلة سريعة للتأكيد ({selectedItem.rawPlan.clarifyingQuestionsAr.length})
-                          </summary>
-                          <div className="mt-1 space-y-0.5">
-                            {selectedItem.rawPlan.clarifyingQuestionsAr.map((q: string, i: number) => (
-                              <div key={i}>• {q}</div>
-                            ))}
-                          </div>
-                        </details>
+                        <ClarifyingQuestionsPanel
+                          compact
+                          questionsAr={selectedItem.rawPlan.clarifyingQuestionsAr}
+                          clarifyingItems={(selectedItem.rawPlan as any).clarifyingItems}
+                          analysis={selectedItem.rawPlan}
+                          onApplyAnswer={(patch, customNote) => {
+                            const updatedPlan = recheckAfterAnswers(selectedItem.rawPlan || {}, patch, Boolean(extraBackUrl));
+                            const nextNotes = customNote
+                              ? [selectedItem.notes, customNote].filter(Boolean).join(' · ')
+                              : selectedItem.notes;
+                            updateQueueItem(selectedItem.id, {
+                              rawPlan: updatedPlan as any,
+                              ...(patch.suggestedClosure ? { closure: patch.suggestedClosure } : {}),
+                              ...(patch.stretchPercent !== undefined ? { stretchPercent: patch.stretchPercent } : {}),
+                              ...(patch.includeLining !== undefined ? { hasLining: patch.includeLining } : {}),
+                              ...(patch.includeBoning !== undefined ? { hasBoningChannels: patch.includeBoning } : {}),
+                              ...(customNote ? { notes: nextNotes } : {}),
+                            });
+                          }}
+                        />
                       )}
 
                       {Array.isArray(selectedItem.rawPlan?.suggestedSlots) && selectedItem.rawPlan.suggestedSlots.length > 0 && (

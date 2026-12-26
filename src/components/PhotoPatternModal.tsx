@@ -3,6 +3,8 @@ import { ExtractedPatternPlan, summarizeExtractedPieces } from '../studio/photoP
 import { TechnicalFlatSketch } from './TechnicalFlatSketch';
 import { PhotoAnnotator } from './PhotoAnnotator';
 import { ImageCheckBanner } from './ImageCheckBanner';
+import { ClarifyingQuestionsPanel } from './ClarifyingQuestionsPanel';
+import { recheckAfterAnswers } from '../utils/analysisQualityCheck';
 import { TrainingLibraryModal } from './TrainingLibraryModal';
 import {
   PhotoMarking,
@@ -832,16 +834,18 @@ export function PhotoPatternModal({
                       )}
 
                       {Array.isArray((plan as any).clarifyingQuestionsAr) && (plan as any).clarifyingQuestionsAr.length > 0 && (
-                        <details className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 p-2.5 text-indigo-950 dark:text-indigo-200 text-[11px]">
-                          <summary className="font-semibold cursor-pointer">
-                            أسئلة سريعة للتأكيد ({(plan as any).clarifyingQuestionsAr.length})
-                          </summary>
-                          <div className="mt-1 space-y-0.5">
-                            {(plan as any).clarifyingQuestionsAr.map((q: string, i: number) => (
-                              <div key={i}>• {q}</div>
-                            ))}
-                          </div>
-                        </details>
+                        <ClarifyingQuestionsPanel
+                          questionsAr={(plan as any).clarifyingQuestionsAr}
+                          clarifyingItems={(plan as any).clarifyingItems}
+                          analysis={plan as any}
+                          onApplyAnswer={(patch, customNote) => {
+                            const updated = recheckAfterAnswers(plan as any, patch, Boolean(backImageB64));
+                            setPlan(updated as any);
+                            if (customNote) {
+                              setNotes((prev) => [prev.trim(), customNote].filter(Boolean).join(' · '));
+                            }
+                          }}
+                        />
                       )}
                     </div>
                   )}
