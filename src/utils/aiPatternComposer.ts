@@ -2,7 +2,7 @@ import {
   PATTERN_SLOT_META,
   getSlotLabelAr,
   type PatternSlot,
-} from '../types/patternPart';
+} from '../types/patternPart.ts';
 
 export type ComposePartSource = 'drive' | 'catalog' | 'generated_slot';
 
