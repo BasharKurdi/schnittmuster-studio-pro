@@ -31,6 +31,7 @@ import {
   type FabricLayMode,
   type PrintPaperFormat,
 } from '../utils/cutPlanAndPrint';
+import { CustomerManager } from './CustomerManager';
 
 const LOCAL_PARTS_KEY = 'alkurdi_pattern_parts_v1';
 
@@ -84,6 +85,11 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
   const [bufferPercent, setBufferPercent] = useState<number>(10);
   const [cutGapCm, setCutGapCm] = useState<number>(0.5);
   const [cutZoom, setCutZoom] = useState<number>(1);
+
+  // Customer Measurements Manager state (Step 4/4)
+  const [customersModalOpen, setCustomersModalOpen] = useState<boolean>(false);
+  const [activeCustomerName, setActiveCustomerName] = useState<string | null>(null);
+  const [activeCustomerModified, setActiveCustomerModified] = useState<boolean>(false);
 
   // Session cache for full part JSON fetched via GET /api/pattern-parts/:id
   const fullPartCacheRef = useRef<Map<string, SavedPatternPart>>(new Map());
@@ -530,16 +536,44 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
             </button>
           </div>
 
-          {/* Target Body Measurements */}
+          {/* Target Body Measurements + Customer Selector */}
           <div className="rounded-lg border border-[var(--border)] p-2 space-y-2">
-            <button
-              type="button"
-              onClick={() => setShowTargetMeas((v) => !v)}
-              className="w-full flex items-center justify-between text-xs font-bold cursor-pointer"
-            >
-              <span>المقاسات الأساسية المستهدفة (سم)</span>
-              <span>{showTargetMeas ? '▲' : '▼'}</span>
-            </button>
+            <div className="flex items-center justify-between gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowTargetMeas((v) => !v)}
+                className="flex-1 flex items-center justify-between text-xs font-bold cursor-pointer"
+              >
+                <span>المقاسات الأساسية المستهدفة (سم)</span>
+                <span>{showTargetMeas ? '▲' : '▼'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomersModalOpen(true)}
+                className="px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-semibold shrink-0 cursor-pointer"
+              >
+                الزبونات والمقاسات
+              </button>
+            </div>
+            {activeCustomerName && (
+              <div className="flex items-center justify-between gap-1.5 rounded-md bg-indigo-500/10 border border-indigo-500/30 px-2 py-1 text-[11px] text-indigo-900 dark:text-indigo-200">
+                <span className="truncate font-semibold">
+                  الزبونة: {activeCustomerName}
+                  {activeCustomerModified ? ' (معدّل)' : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCustomerName(null);
+                    setActiveCustomerModified(false);
+                  }}
+                  title="إلغاء ربط الزبونة"
+                  className="text-xs font-bold px-1 hover:text-rose-600 cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+            )}
             {showTargetMeas && (
               <>
                 <div className="grid grid-cols-2 gap-1.5 text-[11px]">
@@ -559,7 +593,10 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
                       <input
                         type="number"
                         value={targetMeas[k]}
-                        onChange={(e) => applyTargetMeasurements({ ...targetMeas, [k]: Number(e.target.value) })}
+                        onChange={(e) => {
+                          if (activeCustomerName) setActiveCustomerModified(true);
+                          applyTargetMeasurements({ ...targetMeas, [k]: Number(e.target.value) });
+                        }}
                         className="rounded border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-xs"
                       />
                     </label>
@@ -568,7 +605,11 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
                 <div className="flex items-center gap-1.5 pt-1">
                   <button
                     type="button"
-                    onClick={handleCopyMeasurementsFromFirstPrimary}
+                    onClick={() => {
+                      setActiveCustomerName(null);
+                      setActiveCustomerModified(false);
+                      handleCopyMeasurementsFromFirstPrimary();
+                    }}
                     disabled={placedParts.length === 0}
                     className="flex-1 py-1 px-2 rounded border border-[var(--border)] text-[10px] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
                   >
@@ -576,7 +617,11 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
                   </button>
                   <button
                     type="button"
-                    onClick={() => applyTargetMeasurements({ ...DEFAULT_BASE_MEASUREMENTS })}
+                    onClick={() => {
+                      setActiveCustomerName(null);
+                      setActiveCustomerModified(false);
+                      applyTargetMeasurements({ ...DEFAULT_BASE_MEASUREMENTS });
+                    }}
                     className="py-1 px-2 rounded border border-[var(--border)] text-[10px] hover:bg-[var(--secondary)] cursor-pointer"
                   >
                     افتراضي
@@ -1389,6 +1434,17 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
           )}
         </div>
       )}
+
+      <CustomerManager
+        open={customersModalOpen}
+        onClose={() => setCustomersModalOpen(false)}
+        initialMeasurements={targetMeas}
+        onApplyCustomer={(customer) => {
+          setActiveCustomerName(customer.name);
+          setActiveCustomerModified(false);
+          applyTargetMeasurements({ ...customer.measurements });
+        }}
+      />
     </div>
   );
 };

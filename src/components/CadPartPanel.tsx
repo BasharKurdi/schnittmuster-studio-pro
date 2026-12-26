@@ -25,6 +25,7 @@ import {
   recomputeGeometryFromPoints,
   type EntryFormContext,
 } from '../utils/cadPartGenerator';
+import { CustomerManager } from './CustomerManager';
 
 const LOCAL_PARTS_KEY = 'alkurdi_pattern_parts_v1';
 
@@ -100,6 +101,7 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
   const [showParams, setShowParams] = useState<boolean>(true);
   const [showSewingCut, setShowSewingCut] = useState<boolean>(false);
   const [showMeasurements, setShowMeasurements] = useState<boolean>(false);
+  const [customersModalOpen, setCustomersModalOpen] = useState<boolean>(false);
 
   const [savedParts, setSavedParts] = useState<SavedPatternPart[]>([]);
   const [saving, setSaving] = useState<boolean>(false);
@@ -838,28 +840,39 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
           <span>{showMeasurements ? '▲' : '▼'}</span>
         </button>
         {showMeasurements && (
-          <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-            {(
-              [
-                ['bustCm', 'الصدر'],
-                ['waistCm', 'الخصر'],
-                ['hipCm', 'الورك'],
-                ['shoulderCm', 'الكتف'],
-                ['neckCm', 'الرقبة'],
-                ['armLengthCm', 'طول الذراع'],
-                ['backLengthCm', 'طول الظهر'],
-              ] as Array<[keyof BaseMeasurements, string]>
-            ).map(([k, lbl]) => (
-              <label key={k} className="flex flex-col gap-0.5">
-                <span className="text-slate-500">{lbl}</span>
-                <input
-                  type="number"
-                  value={baseMeasurements[k]}
-                  onChange={(e) => handleMeasurementChange(k, Number(e.target.value))}
-                  className="rounded border border-slate-200 px-1.5 py-0.5 text-xs"
-                />
-              </label>
-            ))}
+          <div className="space-y-1.5">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setCustomersModalOpen(true)}
+                className="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-semibold cursor-pointer"
+              >
+                اختيار زبونة
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+              {(
+                [
+                  ['bustCm', 'الصدر'],
+                  ['waistCm', 'الخصر'],
+                  ['hipCm', 'الورك'],
+                  ['shoulderCm', 'الكتف'],
+                  ['neckCm', 'الرقبة'],
+                  ['armLengthCm', 'طول الذراع'],
+                  ['backLengthCm', 'طول الظهر'],
+                ] as Array<[keyof BaseMeasurements, string]>
+              ).map(([k, lbl]) => (
+                <label key={k} className="flex flex-col gap-0.5">
+                  <span className="text-slate-500">{lbl}</span>
+                  <input
+                    type="number"
+                    value={baseMeasurements[k]}
+                    onChange={(e) => handleMeasurementChange(k, Number(e.target.value))}
+                    className="rounded border border-slate-200 px-1.5 py-0.5 text-xs"
+                  />
+                </label>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -957,6 +970,16 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
           </div>
         </div>
       )}
+
+      <CustomerManager
+        open={customersModalOpen}
+        onClose={() => setCustomersModalOpen(false)}
+        initialMeasurements={baseMeasurements}
+        onApplyCustomer={(customer) => {
+          setBaseMeasurements({ ...customer.measurements });
+          rebuildFromFormula(slot, { ...customer.measurements }, params, true);
+        }}
+      />
     </div>
   );
 };
