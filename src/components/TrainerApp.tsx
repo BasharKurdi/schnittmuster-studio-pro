@@ -6,6 +6,7 @@ import { ImageCheckBanner } from './ImageCheckBanner';
 import { ClarifyingQuestionsPanel } from './ClarifyingQuestionsPanel';
 import { recheckAfterAnswers } from '../utils/analysisQualityCheck';
 import { consumeTrainerHandoff } from '../utils/trainerHandoff';
+import { getSlotLabelAr } from '../types/patternPart';
 import { resizeImageDataUrl, type PhotoMarking } from '../studio/trainingStore';
 import type { ExtractedPatternPlan } from '../studio/photoPattern';
 
@@ -36,6 +37,11 @@ interface QueueItem {
   slitPosition: string;
   hasCape: boolean;
   hasLining: boolean;
+  hasEmbroidery?: boolean;
+  hasLace?: boolean;
+  hasBeading?: boolean;
+  hasLacing?: boolean;
+  hasLayers?: boolean;
   isCorsetGown: boolean;
   corsetPanels: number;
   backClosureType: string;
@@ -78,6 +84,11 @@ interface DriveTrainingItem {
   slitPosition?: string;
   hasCape?: boolean;
   hasLining?: boolean;
+  hasEmbroidery?: boolean;
+  hasLace?: boolean;
+  hasBeading?: boolean;
+  hasLacing?: boolean;
+  hasLayers?: boolean;
   isCorsetGown?: boolean;
   corsetPanels?: number;
   backClosureType?: string;
@@ -91,6 +102,7 @@ interface DriveTrainingItem {
 
 const CATEGORIES: Array<{ value: string; label: string }> = [
   { value: 'dress', label: 'فستان' },
+  { value: 'set', label: 'طقم (قطعتين)' },
   { value: 'jacket', label: 'جاكيت' },
   { value: 'coat', label: 'معطف' },
   { value: 'abaya', label: 'عباية' },
@@ -128,6 +140,8 @@ const COLLARS = [
 
 const SLEEVES = [
   { value: 'setIn', label: 'كم طويل' },
+  { value: 'puff', label: 'كم منفوخ (باف)' },
+  { value: 'bell', label: 'كم جرس' },
   { value: 'twoPiece', label: 'كم جاكيت (قطعتين)' },
   { value: 'short', label: 'كم قصير' },
   { value: 'threequarter', label: 'ثلاث أرباع' },
@@ -136,22 +150,25 @@ const SLEEVES = [
 
 const CLOSURES = [
   { value: 'pullover', label: 'مغلق (بلوفر)' },
-  { value: 'buttons', label: 'أزرار' },
   { value: 'zipper', label: 'سحاب' },
+  { value: 'buttons', label: 'أزرار' },
+  { value: 'elastic', label: 'مطاط / كشكش' },
   { value: 'open', label: 'مفتوح' },
+  { value: 'uncertain', label: 'غير مؤكد (الظهر غير ظاهر)' },
 ];
 
 const FABRICS = [
   { value: 'cotton', label: 'قطن' },
+  { value: 'linen', label: 'كتان' },
   { value: 'lace', label: 'دانتيل' },
   { value: 'chiffon', label: 'شيفون' },
   { value: 'satin', label: 'ساتان' },
+  { value: 'tulle', label: 'تول' },
+  { value: 'velvet', label: 'مخمل / قطيفة' },
   { value: 'wool', label: 'صوف' },
   { value: 'denim', label: 'جينز (دنيم)' },
   { value: 'jersey', label: 'جيرسيه / مطاطي' },
-  { value: 'linen', label: 'كتان' },
   { value: 'leather', label: 'جلد' },
-  { value: 'tulle', label: 'تل' },
 ];
 
 const FITS = [
@@ -279,32 +296,80 @@ function buildSuggestedMarkings(plan: any): PhotoMarking[] {
   };
 
   if (plan.collarType && plan.collarType !== 'none') {
-    add('ياقة', '#0ea5e9', 36, 8, 28, 12);
+    add('ياقة', '#0284c7', 36, 8, 28, 12);
   } else if (plan.neckline) {
-    add('فتحة الرقبة', '#6366f1', 38, 10, 24, 10);
+    add('فتحة الرقبة', '#4f46e5', 38, 10, 24, 10);
   }
   if (plan.sleeveType && plan.sleeveType !== 'sleeveless') {
-    add('كم', '#10b981', 14, 18, 18, 30);
+    add('كم أيمن', '#16a34a', 14, 18, 18, 30);
   }
   if (plan.isCorsetGown || plan.bodiceStyle === 'corset') {
-    add('كورسيه', '#8b5cf6', 32, 22, 36, 26);
+    add('كورسيه', '#dc2626', 32, 22, 36, 26);
   }
   if (plan.hasChestPocket || plan.hasHipPocket || plan.hasWeltPocket || plan.hasKangarooPocket) {
-    add('جيب', '#f59e0b', 56, 46, 16, 14);
+    add('جيب', '#65a30d', 56, 46, 16, 14);
   }
   if (plan.hasBelt) {
-    add('حزام', '#ec4899', 30, 44, 40, 8);
+    add('خصر / حزام', '#db2777', 30, 44, 40, 8);
   }
   if (plan.closure === 'buttons' || plan.closure === 'zipper') {
-    add('أزرار / سحاب', '#f97316', 46, 20, 8, 36);
+    add('أزرار / سحاب', '#475569', 46, 20, 8, 36);
   }
   if (Array.isArray(plan.motifs) && plan.motifs.length > 0) {
-    add('وردة / زخرفة', '#a855f7', 38, 30, 22, 18);
+    add('وردة / زخرفة', '#c026d3', 38, 30, 22, 18);
   }
   if ((plan.slitLengthCm || 0) > 0) {
-    add('فتحة / شق', '#ef4444', 44, 68, 12, 24);
+    add('فتحة / شق', '#e11d48', 44, 68, 12, 24);
   }
   return out;
+}
+
+function reconcileTrainerFieldsFromPlan(plan: any, notesText = ''): Partial<QueueItem> {
+  if (!plan || typeof plan !== 'object') return {};
+  const combined = [
+    plan.garmentTitle || '',
+    Array.isArray(plan.detectedDetails) ? plan.detectedDetails.join(' ') : '',
+    Array.isArray(plan.constructionNotes) ? plan.constructionNotes.join(' ') : '',
+    notesText || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const patch: Partial<QueueItem> = {};
+  if (/(طقم|قطعتين|two[- ]?piece|set)/i.test(combined) || (/بلوزة|توب|قميص/.test(combined) && /تنورة/.test(combined))) {
+    patch.category = 'set';
+  }
+  if (/(كتان|linen)/i.test(combined)) patch.fabricSpecific = 'linen';
+  else if (/(مخمل|قطيفة|velvet)/i.test(combined)) patch.fabricSpecific = 'velvet';
+  else if (/(شيفون|chiffon)/i.test(combined)) patch.fabricSpecific = 'chiffon';
+  else if (/(تول|تل|tulle)/i.test(combined)) patch.fabricSpecific = 'tulle';
+
+  if (/(تنورة طويلة|ماكسي|طويل|أرضي|maxi|floor)/i.test(combined)) patch.lengthPreset = 'maxi';
+  if (/(حزام|belt|waistband)/i.test(combined)) patch.hasBelt = true;
+  if (/(تطريز|مطرز|مطرزة|embroid)/i.test(combined)) patch.hasEmbroidery = true;
+  if (/(دانتيل|lace)/i.test(combined)) patch.hasLace = true;
+  if (/(خرز|ترتر|لؤلؤ|bead|sequin)/i.test(combined)) patch.hasBeading = true;
+  if (/(رباط|أربطة|اربطة|lacing)/i.test(combined)) patch.hasLacing = true;
+  if (/(طبقات|كشكش|tier|layer|ruffle)/i.test(combined)) patch.hasLayers = true;
+  if (/(مطاط|كشكش|elastic|smocked)/i.test(combined) && !/(سحاب|zipper|أزرار|buttons)/i.test(combined)) {
+    patch.closure = 'elastic';
+  }
+  if (/(منتفخ|منفوخ|باف|puff)/i.test(combined)) patch.sleeveType = 'puff';
+  else if (/(جرس|bell)/i.test(combined)) patch.sleeveType = 'bell';
+
+  return patch;
+}
+
+function translateSlotLabelAr(rawSlot: unknown): string {
+  const s = String(rawSlot || '').trim().toLowerCase();
+  if (s === 'waistband') return 'خصر / حزام';
+  return getSlotLabelAr(s as any);
+}
+
+function formatUsedCorrectionsAr(count: number): string {
+  if (count === 1) return 'استُخدم تصحيح مشابه واحد من تدريبك';
+  if (count === 2) return 'استُخدم تصحيحان مشابهان من تدريبك';
+  return `استُخدمت ${count} تصحيحات مشابهة من تدريبك`;
 }
 
 function buildSummaryText(item: QueueItem): string {
@@ -797,6 +862,7 @@ export const TrainerApp: React.FC = () => {
           notes: String(payload.notes || (Array.isArray(p?.constructionNotes) ? p.constructionNotes.join(' · ') : '')),
           markings: Array.isArray(payload.markings) ? payload.markings : [],
           rawPlan: p as ExtractedPatternPlan | undefined,
+          ...reconcileTrainerFieldsFromPlan(p, payload.notes || ''),
         };
         if (payload.backImageDataUrl) setExtraBackUrl(payload.backImageDataUrl);
         if (payload.detailImageDataUrl) setExtraFabricUrl(payload.detailImageDataUrl);
@@ -1009,6 +1075,7 @@ export const TrainerApp: React.FC = () => {
           notes: autoNotes || nextPending.notes,
           markings: nextPending.markings.length > 0 ? nextPending.markings : buildSuggestedMarkings(plan),
           rawPlan: plan,
+          ...reconcileTrainerFieldsFromPlan(plan),
         });
       } catch (err: any) {
         updateQueueItem(nextPending.id, {
@@ -1649,6 +1716,24 @@ export const TrainerApp: React.FC = () => {
                       </p>
                     )}
                   </div>
+                  {selectedItem.markings.some((m) => m.id.startsWith('ai_')) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                      <span className="font-semibold">
+                        ⚠️ مربعات مقترحة — يرجى تعديلها أو حذفها قبل الحفظ
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateQueueItem(selectedItem.id, {
+                            markings: selectedItem.markings.filter((m) => !m.id.startsWith('ai_')),
+                          })
+                        }
+                        className="px-2 py-0.5 rounded-md border border-amber-400 bg-white hover:bg-amber-100 text-amber-900 font-semibold text-[10px] cursor-pointer"
+                      >
+                        حذف المربعات المقترحة
+                      </button>
+                    </div>
+                  )}
                   <PhotoAnnotator
                     imageUrl={selectedItem.imageDataUrl}
                     markings={selectedItem.markings}
@@ -1700,7 +1785,7 @@ export const TrainerApp: React.FC = () => {
                       )}
                       {lastUsedCorrections && lastUsedCorrections.count > 0 && (
                         <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                          استُخدمت {lastUsedCorrections.count} تصحيحات مشابهة من تدريبك
+                          {formatUsedCorrectionsAr(lastUsedCorrections.count)}
                           {lastUsedCorrections.topics.length > 0 ? ` (${lastUsedCorrections.topics.join(' / ')})` : ''}
                         </span>
                       )}
@@ -1911,7 +1996,7 @@ export const TrainerApp: React.FC = () => {
                               className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] text-slate-700"
                               title={s?.reasonAr || ''}
                             >
-                              {s?.slot}
+                              {translateSlotLabelAr(s?.slot)}
                             </span>
                           ))}
                         </div>
@@ -1920,7 +2005,15 @@ export const TrainerApp: React.FC = () => {
                   )}
 
                   {showSketch && (
-                    <TechnicalFlatSketch plan={buildPlanFromQueueItem(selectedItem)} lang="ar" />
+                    selectedItem.category === 'set' || selectedItem.category === 'other' ? (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                        {selectedItem.category === 'set'
+                          ? '👚 + 👗 طقم (قطعتين: بلوزة + تنورة منفصلة) — الرسم التقني القياسي يخص القطعة الواحدة فقط.'
+                          : '📐 تصنيف عام (أخرى) — اختر التصنيف الأدق (فستان / طقم / تنورة / قميص) لعرض الرسم التقني المطابق.'}
+                      </div>
+                    ) : (
+                      <TechnicalFlatSketch plan={buildPlanFromQueueItem(selectedItem)} lang="ar" />
+                    )
                   )}
 
                   <div className="grid grid-cols-2 gap-2 text-xs">
@@ -2109,9 +2202,14 @@ export const TrainerApp: React.FC = () => {
                             { key: 'hasBelt', label: 'حزام' },
                             { key: 'hasCape', label: 'كاب' },
                             { key: 'hasLining', label: 'بطانة' },
+                            { key: 'hasEmbroidery', label: 'تطريز' },
+                            { key: 'hasLace', label: 'دانتيل' },
+                            { key: 'hasBeading', label: 'خرز / ترتر' },
+                            { key: 'hasLacing', label: 'رباط' },
+                            { key: 'hasLayers', label: 'طبقات' },
                           ] as const
                         ).map((t) => {
-                          const active = selectedItem[t.key];
+                          const active = Boolean(selectedItem[t.key]);
                           return (
                             <button
                               key={t.key}
@@ -2211,16 +2309,16 @@ export const TrainerApp: React.FC = () => {
                     <label className="col-span-2 flex flex-col gap-1">
                       <span className="font-semibold text-slate-600">ملاحظات تفصيلية للذكاء الاصطناعي</span>
                       <textarea
-                        rows={2}
+                        rows={4}
                         value={selectedItem.notes}
                         onChange={(e) => updateQueueItem(selectedItem.id, { notes: e.target.value })}
                         placeholder="أضف أي ملاحظة مهمة حول القصة أو القماش..."
-                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs resize-none"
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs min-h-[96px] resize-y"
                       />
                     </label>
                   </div>
 
-                  <div className="sticky bottom-0 z-10 -mx-3.5 px-3.5 bg-white/95 backdrop-blur border-t border-slate-200 pt-2.5 pb-1 mt-auto flex flex-col gap-2">
+                  <div className="border-t border-slate-200 pt-3 pb-1 mt-1 flex flex-col gap-2">
                     {saveError && (
                       <div className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 flex items-center justify-between gap-2">
                         <span>❌ {saveError}</span>
