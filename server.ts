@@ -1517,6 +1517,81 @@ async function createApp() {
     }
   });
 
+  app.post('/api/sewing-assistant/ask', async (req, res) => {
+    try {
+      const ai = getAiClient();
+      if (!ai) {
+        res.status(503).json({ error: 'مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مُعد على الخادم حالياً.' });
+        return;
+      }
+
+      const body = req.body || {};
+      const question = typeof body.question === 'string' ? body.question.trim() : '';
+      if (!question || question.length > 1000) {
+        res.status(400).json({
+          error: !question
+            ? 'يرجى كتابة سؤالك أولاً.'
+            : 'السؤال طويل جداً (الحد الأقصى 1000 حرف). يرجى اختصاره.',
+        });
+        return;
+      }
+
+      const rawHistory = Array.isArray(body.history) ? body.history : [];
+      const history = rawHistory
+        .filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim())
+        .slice(-6)
+        .map((m: any) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          text: m.text.trim().slice(0, 800),
+        }));
+
+      const ctx = body.context && typeof body.context === 'object' ? body.context : {};
+      const safeContext = {
+        seamAllowanceCm: Number(ctx.seamAllowanceCm ?? 1.5),
+        parts: Array.isArray(ctx.parts) ? ctx.parts.slice(0, 20) : [],
+        warnings: Array.isArray(ctx.warnings) ? ctx.warnings.slice(0, 10) : [],
+        stepTitles: Array.isArray(ctx.stepTitles) ? ctx.stepTitles.slice(0, 20) : [],
+      };
+
+      const systemInstruction =
+        `أنت خبير خياطة وتفصيل ودود وصبور تشرح بالعربية البسيطة والواضحة. ` +
+        `أجب عن سؤال المستخدم حول خياطة هذا الموديل بشكل مختصر، عملي، ومرتّب بنقاط مرقّمة عند الحاجة، ` +
+        `بما يتناسب مع القطع والأقمشة وهامش الخياطة المذكورة في السياق فقط. ` +
+        `لا تخترع مقاسات جسم غير موجودة، وإذا كان التصميم ضيقاً (مثل الكورسيه) أو القماش حساساً (مثل الدانتيل أو التول) فاذكر بصدق أهمية عمل قطعة تجربة (بروفة أولية).`;
+
+      const historyBlock = history.length
+        ? `\nالمحادثة السابقة:\n${history.map((h: { role: string; text: string }) => `${h.role === 'user' ? 'المستخدم' : 'المساعد'}: ${h.text}`).join('\n')}\n`
+        : '';
+
+      const prompt =
+        `سياق الموديل المختار حالياً (بدون أي بيانات شخصية):\n${JSON.stringify(safeContext)}\n` +
+        historyBlock +
+        `\nسؤال المستخدم الآن:\n${question}`;
+
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const response = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: { systemInstruction, maxOutputTokens: 1024 },
+      });
+
+      const answer = String(response?.text || '').trim();
+      if (!answer) {
+        res.status(502).json({ error: 'لم يرسل المساعد إجابة واضحة. يرجى المحاولة مرة أخرى.' });
+        return;
+      }
+      res.json({ ok: true, answer });
+    } catch (err: any) {
+      const status = Number(err?.status || err?.statusCode) || 502;
+      console.error('[sewing-assistant/ask]', err);
+      if (status === 429 || String(err?.message || '').includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({ error: 'تم تجاوز حد الطلبات المؤقت للمساعد. يرجى الانتظار قليلاً والمحاولة مجدداً.' });
+        return;
+      }
+      res.status(502).json({ error: 'تعذر الاتصال بمساعد الخياطة حالياً. يرجى المحاولة مرة أخرى.' });
+    }
+  });
+
   if (IS_PROD) {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));

@@ -32,6 +32,7 @@ import {
   type PrintPaperFormat,
 } from '../utils/cutPlanAndPrint';
 import { CustomerManager } from './CustomerManager';
+import { SewingGuidePanel } from './SewingGuidePanel';
 
 const LOCAL_PARTS_KEY = 'alkurdi_pattern_parts_v1';
 
@@ -66,8 +67,8 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
   const [autoFitUndoStack, setAutoFitUndoStack] = useState<PlacedAssemblyPart[] | null>(null);
   const [autoFitLogs, setAutoFitLogs] = useState<string[]>([]);
 
-  // Sub-tab & Print Tiling state (Step 2/4 & 3/4)
-  const [activeTab, setActiveTab] = useState<'assemble' | 'cutplan' | 'print'>('assemble');
+  // Sub-tab & Print Tiling state (Step 2/4, 3/4 & Extension 1/3)
+  const [activeTab, setActiveTab] = useState<'assemble' | 'cutplan' | 'print' | 'guide'>('assemble');
   const [printFormat, setPrintFormat] = useState<PrintPaperFormat>('A4');
   const [printMarginMm, setPrintMarginMm] = useState<10 | 15>(10);
   const [skipEmptyPages, setSkipEmptyPages] = useState<boolean>(true);
@@ -485,6 +486,17 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
               }`}
             >
               3. طباعة A4 / PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('guide')}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                activeTab === 'guide'
+                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                  : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              4. دليل الخياطة والمساعد
             </button>
           </div>
         </div>
@@ -1244,6 +1256,16 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
               </>
             );
           })()}
+        </div>
+      ) : activeTab === 'guide' ? (
+        <div className="flex-1 flex flex-col p-3 min-h-0 overflow-y-auto overflow-x-hidden">
+          <SewingGuidePanel
+            parts={placedParts}
+            seamAllowanceCm={seamAllowanceCm}
+            splitCorsetPanels={splitCorsetPanels}
+            connectionRows={connectionRows}
+            onBackToAssemble={() => setActiveTab('assemble')}
+          />
         </div>
       ) : (
         /* TAB 3: 1:1 Tiled A4 / A3 / A0 Print & PDF */
