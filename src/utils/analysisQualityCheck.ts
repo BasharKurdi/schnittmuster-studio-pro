@@ -103,6 +103,7 @@ function pickConfidence(val: unknown, fallback: ConfidenceLevel = 'medium'): Con
 export function validateAndNormalizeAnalysis(
   raw: Record<string, any>,
   hasBackPhoto = false,
+  inputMode: 'photo' | 'sketch' = 'photo',
 ): {
   planPatches: Record<string, any>;
   extras: NormalizedAnalysisExtras;
@@ -110,6 +111,12 @@ export function validateAndNormalizeAnalysis(
   const qualityWarningsAr: string[] = [];
   const clarifyingQuestionsAr: string[] = [];
   const planPatches: Record<string, any> = {};
+
+  if (inputMode === 'sketch') {
+    qualityWarningsAr.push('تم التحليل في وضع الرسم اليدوي — القماش والمطاطية والبطانة تحتاج تأكيداً يدوياً.');
+    clarifyingQuestionsAr.push('ما نوع القماش المقصود لهذا التصميم (ساتان، كريب، دانتيل، قطن، جيرسي)؟');
+    clarifyingQuestionsAr.push('هل القماش مطاطي أم ثابت؟ وهل يحتاج إلى بطانة داخلية؟');
+  }
 
   const title = String(raw?.garmentTitle || '');
   const detailsText = Array.isArray(raw?.detectedDetails) ? raw.detectedDetails.join(' ') : '';
@@ -140,13 +147,13 @@ export function validateAndNormalizeAnalysis(
     }
   }
 
-  // 2. Fabric & sheer/lace contradiction check
-  const mentionsSheerOrLace = /دانتيل|تول|أورجانزا|شيفون|شبك|شفاف|lace|tulle|organza|chiffon|sheer|mesh/i.test(combinedText);
-  let isSheerOrLace = Boolean(raw?.constructionHints?.isSheerOrLace || mentionsSheerOrLace);
+  // 2. Fabric & sheer/lace contradiction check (only for real photos; pencil hatching in sketches is not lace)
+  const mentionsSheerOrLace = inputMode === 'photo' && /دانتيل|تول|أورجانزا|شيفون|شبك|شفاف|lace|tulle|organza|chiffon|sheer|mesh/i.test(combinedText);
+  let isSheerOrLace = inputMode === 'photo' ? Boolean(raw?.constructionHints?.isSheerOrLace || mentionsSheerOrLace) : false;
   let resolvedFabricSpecific = fabricSpecific || 'cotton';
   let resolvedFabricNameAr = fabricNameArRaw;
 
-  if (mentionsSheerOrLace && (resolvedFabricSpecific === 'cotton' || resolvedFabricSpecific === '')) {
+  if (inputMode === 'photo' && mentionsSheerOrLace && (resolvedFabricSpecific === 'cotton' || resolvedFabricSpecific === '')) {
     if (/دانتيل|lace/i.test(combinedText)) {
       resolvedFabricSpecific = 'lace';
       if (!resolvedFabricNameAr) resolvedFabricNameAr = 'دانتيل';

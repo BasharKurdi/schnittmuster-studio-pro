@@ -114,6 +114,7 @@ export function PhotoPatternModal({
   const backFileRef = useRef<HTMLInputElement>(null);
   const detailFileRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
+  const [inputMode, setInputMode] = useState<'photo' | 'sketch'>('photo');
   const [imageB64, setImageB64] = useState<string>('');
   const [mimeType, setMimeType] = useState<string>('image/jpeg');
   const [backPreviewUrl, setBackPreviewUrl] = useState<string>('');
@@ -244,6 +245,7 @@ export function PhotoPatternModal({
         body: JSON.stringify({
           imageBase64: imageB64,
           mimeType,
+          inputMode,
           ...(backImageB64 ? { backImageBase64: backImageB64, backMimeType } : {}),
           ...(detailImageB64 ? { detailImageBase64: detailImageB64, detailMimeType } : {}),
           lang,
@@ -461,6 +463,37 @@ export function PhotoPatternModal({
                       setPlan(null);
                     }}
                   />
+                  <div className="space-y-1">
+                    <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setInputMode('photo')}
+                        className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                          inputMode === 'photo'
+                            ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                            : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                        }`}
+                      >
+                        📷 صورة حقيقية
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInputMode('sketch')}
+                        className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                          inputMode === 'sketch'
+                            ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                            : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                        }`}
+                      >
+                        ✏️ رسم / اسكتش
+                      </button>
+                    </div>
+                    {inputMode === 'sketch' && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1">
+                        في وضع الرسم اليدوي تقرأ الأداة الخطوط والتفاصيل فقط — يُرجى تحديد نوع القماش والمطاطية يدوياً.
+                      </p>
+                    )}
+                  </div>
                   {annotateMode ? (
                     <PhotoAnnotator
                       imageUrl={previewUrl}

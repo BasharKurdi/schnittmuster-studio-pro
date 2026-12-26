@@ -890,6 +890,7 @@ async function createApp() {
     try {
       const body = req.body || {};
       const lang: 'ar' | 'de' = 'ar';
+      const inputMode: 'photo' | 'sketch' = body.inputMode === 'sketch' ? 'sketch' : 'photo';
       const mimeType = typeof body.mimeType === 'string' ? body.mimeType.toLowerCase().trim() : '';
       const rawB64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
       const userNotes = sanitizeString(body.notes, 300, '');
@@ -956,16 +957,26 @@ async function createApp() {
               ? 'You are given TWO photos of the SAME garment: Image 1 = FRONT and Image 2 = SIDE / DETAIL.'
               : '';
 
+      const SKETCH_RECOGNITION_RULES = [
+        'SKETCH / HAND-DRAWING RECOGNITION RULES (STRICT):',
+        '- The uploaded image is a HAND-DRAWN FASHION SKETCH or technical line drawing, NOT a real garment photograph.',
+        '- Focus exclusively on drawn lines: silhouette, princess/Vienna seam lines, waistlines, necklines, collars, sleeves, pleats/gathers arrows, slits, trains, pockets, button/zipper symbols, and any handwritten notes/arrows.',
+        '- NEVER invent fabric type, stretchPercent, sheer/lace texture, or lining from pencil hatching or shading lines.',
+        '- Honestly mark fabric/stretch/lining as uncertain (confidence: "low") and include clear Arabic clarifying questions in clarifyingQuestionsAr asking the tailor for the intended fabric, stretch, and lining.',
+        '- Use the exact same JSON schema and official 14 PatternSlot keys as photo mode.',
+      ].join('\n');
+
       const systemInstruction =
         `You are a master bespoke tailor and 2D sewing-pattern CAD drafter (Müller & Sohn / Burda standard). ` +
-        `The photo(s) may be a studio e-commerce image OR a casual phone photo (laid flat on a bed/floor, hanging on a hanger, slightly angled, wrinkled, dim indoor lighting, or busy background). ` +
-        `ALWAYS ignore background clutter, hangers, mannequins, hands, hair, and fabric wrinkles; mentally normalize perspective and inspect dark fabrics closely for real seams, darts, pleats, zippers, buttons, pockets, hoods, collars, trims, trains, capes, bows, and lacing. ` +
+        (inputMode === 'sketch'
+          ? `The input is a HAND-DRAWN SKETCH / technical fashion drawing. Read drawn silhouettes, seam lines, pleats, collars, sleeves, slits, trains, and drawn symbols carefully without guessing fabric sheen or texture. `
+          : `The photo(s) may be a studio e-commerce image OR a casual phone photo (laid flat on a bed/floor, hanging on a hanger, slightly angled, wrinkled, dim indoor lighting, or busy background). ALWAYS ignore background clutter, hangers, mannequins, hands, hair, and fabric wrinkles; mentally normalize perspective and inspect dark fabrics closely for real seams, darts, pleats, zippers, buttons, pockets, hoods, collars, trims, trains, capes, bows, and lacing. `) +
         (photoDesc ? `${photoDesc} ` : '') +
         `Return ONLY valid JSON matching the provided schema. ` +
         `Reference garment lengths: mini ~85 cm, knee ~100 cm, midi ~118 cm, floor ~145 cm. ` +
         `For customPieces (up to 12 bespoke curved pattern pieces in cm for any unusual/asymmetric/draped detail not covered by shapeIds), use 8 to 16 clockwise [x,y] points in cm for smooth organic curves, or 4 points for straight strips/bands. ` +
         `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية).\n\n` +
-        TAILORING_RECOGNITION_RULES;
+        (inputMode === 'sketch' ? SKETCH_RECOGNITION_RULES : TAILORING_RECOGNITION_RULES);
 
       const formatMarkingForPrompt = (mk: any): string => {
         const label = sanitizeString(mk?.label, 60);
@@ -1503,6 +1514,7 @@ async function createApp() {
           suggestedSlots: parsed?.suggestedSlots,
         },
         Boolean(cleanedBackB64),
+        inputMode,
       );
 
       const finalPlan = {

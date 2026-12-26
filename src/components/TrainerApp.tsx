@@ -670,6 +670,7 @@ export const TrainerApp: React.FC = () => {
   const [loadingDrive, setLoadingDrive] = useState(false);
   const [showSketch, setShowSketch] = useState(true);
   const [rightColTab, setRightColTab] = useState<'queue' | 'cad'>('queue');
+  const [inputMode, setInputMode] = useState<'photo' | 'sketch'>('photo');
   const [activeMarking, setActiveMarking] = useState<PhotoMarking | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [failedImgIds, setFailedImgIds] = useState<Set<string>>(() => new Set());
@@ -852,6 +853,7 @@ export const TrainerApp: React.FC = () => {
           body: JSON.stringify({
             imageBase64,
             mimeType: 'image/jpeg',
+            inputMode,
             measurements: {
               bust: 92,
               waist: 74,
@@ -1516,6 +1518,37 @@ export const TrainerApp: React.FC = () => {
                       });
                     }}
                   />
+                  <div className="space-y-1">
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setInputMode('photo')}
+                        className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                          inputMode === 'photo'
+                            ? 'bg-sky-600 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        📷 صورة حقيقية
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInputMode('sketch')}
+                        className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                          inputMode === 'sketch'
+                            ? 'bg-sky-600 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        ✏️ رسم / اسكتش
+                      </button>
+                    </div>
+                    {inputMode === 'sketch' && (
+                      <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                        في وضع الرسم اليدوي تقرأ الأداة الخطوط والتفاصيل فقط — يُرجى تحديد نوع القماش والمطاطية يدوياً.
+                      </p>
+                    )}
+                  </div>
                   <PhotoAnnotator
                     imageUrl={selectedItem.imageDataUrl}
                     markings={selectedItem.markings}
