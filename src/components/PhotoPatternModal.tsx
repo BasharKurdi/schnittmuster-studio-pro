@@ -496,8 +496,16 @@ export function PhotoPatternModal({
                       </p>
                     )}
                     {plan && (
-                      <div className="text-[11px] text-sky-700 dark:text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2.5 py-1">
-                        ✅ تم التحليل من: {['الأمام', backImageB64 ? 'الظهر' : '', detailImageB64 ? 'تفصيل القماش' : ''].filter(Boolean).join(' + ')}
+                      <div className="space-y-1">
+                        <div className="text-[11px] text-sky-700 dark:text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2.5 py-1">
+                          ✅ تم التحليل من: {['الأمام', backImageB64 ? 'الظهر' : '', detailImageB64 ? 'تفصيل القماش' : ''].filter(Boolean).join(' + ')}
+                        </div>
+                        {(plan as any).secondPassRan && (
+                          <div className="text-[11px] text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/30 rounded-lg px-2.5 py-1">
+                            🔍 تمت مراجعة ثانية تلقائية للتفاصيل غير الواضحة
+                            {(plan as any).secondPassSummaryAr ? ` — ${(plan as any).secondPassSummaryAr}` : ''}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

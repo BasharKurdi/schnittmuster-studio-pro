@@ -1578,7 +1578,7 @@ async function createApp() {
         inputMode,
       );
 
-      const finalPlan = {
+      let finalPlan: Record<string, any> = {
         ...plan,
         ...qualityCheck.planPatches,
         confidence: qualityCheck.extras.confidence,
@@ -1588,10 +1588,107 @@ async function createApp() {
         suggestedSlots: qualityCheck.extras.suggestedSlots,
         recommendedMuslinTest: qualityCheck.extras.recommendedMuslinTest,
       };
+
+      const skipSecondPass = Boolean(body.skipSecondPass);
+      const hasSevereContradiction = qualityCheck.extras.qualityWarningsAr.some((w) =>
+        /دانتيل|قطن|كورسيه|بلوفر|تعارض|مطاطية/.test(w),
+      );
+      const shouldRunSecondPass =
+        !skipSecondPass &&
+        (qualityCheck.extras.confidence.overall === 'low' || hasSevereContradiction);
+
+      let secondPassRan = false;
+      let secondPassSummaryAr = '';
+
+      if (shouldRunSecondPass) {
+        try {
+          const disputedPoints: string[] = [];
+          if (qualityCheck.extras.confidence.fabric === 'low' || hasSevereContradiction) {
+            disputedPoints.push('1) Verify exact fabricSpecific, stretchPercent (0-50), and whether sheer/lace (isSheerOrLace).');
+          }
+          if (qualityCheck.extras.confidence.closure === 'low' || finalPlan.isCorsetGown) {
+            disputedPoints.push('2) Verify closure (zipper/lacing/buttons/pullover) and whether it is a structured corset (isCorsetGown).');
+          }
+          if (disputedPoints.length === 0) {
+            disputedPoints.push('1) Re-check garment structure, fabricSpecific, and closure against the image(s).');
+          }
+
+          const secondPassPrompt =
+            `Targeted verification check (max 3 disputed fields only). Return ONLY valid JSON:\n` +
+            `{"fabricSpecific":"...","stretchPercent":0,"isSheerOrLace":false,"closure":"...","isCorsetGown":false,"summaryAr":"short Arabic summary of what was verified"}\n` +
+            `Disputed points:\n${disputedPoints.slice(0, 3).join('\n')}\n` +
+            `Previous draft values: fabricSpecific=${finalPlan.fabricSpecific}, stretchPercent=${finalPlan.stretchPercent}, closure=${finalPlan.closure}, isCorsetGown=${Boolean(finalPlan.isCorsetGown)}.`;
+
+          const timeoutMs = 11000;
+          const secondResp = await Promise.race([
+            ai.models.generateContent({
+              model,
+              contents: [...imageParts, secondPassPrompt],
+              config: { responseMimeType: 'application/json', maxOutputTokens: 512 },
+            }),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Second pass timeout')), timeoutMs),
+            ),
+          ]);
+
+          const secondParsed = safeParseJson(String(secondResp?.text || ''));
+          if (secondParsed && typeof secondParsed === 'object') {
+            const allowedClosures = new Set(['zipper', 'buttons', 'lacing', 'pullover', 'wrap', 'open']);
+            const patchedCandidate = {
+              ...finalPlan,
+              ...(typeof secondParsed.fabricSpecific === 'string' && secondParsed.fabricSpecific.trim()
+                ? { fabricSpecific: secondParsed.fabricSpecific.trim().slice(0, 32) }
+                : {}),
+              ...(Number.isFinite(Number(secondParsed.stretchPercent))
+                ? { stretchPercent: Math.max(0, Math.min(50, Math.round(Number(secondParsed.stretchPercent)))) }
+                : {}),
+              ...(typeof secondParsed.closure === 'string' && allowedClosures.has(secondParsed.closure.trim())
+                ? { closure: secondParsed.closure.trim() }
+                : {}),
+              ...(typeof secondParsed.isCorsetGown === 'boolean'
+                ? { isCorsetGown: secondParsed.isCorsetGown }
+                : {}),
+              constructionHints: {
+                ...(finalPlan.constructionHints || {}),
+                ...(typeof secondParsed.isSheerOrLace === 'boolean'
+                  ? { isSheerOrLace: secondParsed.isSheerOrLace }
+                  : {}),
+              },
+            };
+            const recheck = validateAndNormalizeAnalysis(patchedCandidate, Boolean(cleanedBackB64), inputMode);
+            finalPlan = {
+              ...patchedCandidate,
+              ...recheck.planPatches,
+              confidence: recheck.extras.confidence,
+              clarifyingQuestionsAr: recheck.extras.clarifyingQuestionsAr,
+              qualityWarningsAr: recheck.extras.qualityWarningsAr,
+              constructionHints: recheck.extras.constructionHints,
+              suggestedSlots: recheck.extras.suggestedSlots,
+              recommendedMuslinTest: recheck.extras.recommendedMuslinTest,
+            };
+            secondPassRan = true;
+            secondPassSummaryAr = sanitizeString(
+              secondParsed.summaryAr,
+              180,
+              'تم التحقق مجدداً من القماش والإغلاق والتفاصيل غير الواضحة.',
+            );
+          }
+        } catch (secondErr) {
+          console.warn('[extract-pattern] Second pass skipped/timed out, keeping pass 1:', secondErr);
+        }
+      }
+
+      if (secondPassRan) {
+        finalPlan.secondPassRan = true;
+        finalPlan.secondPassSummaryAr = secondPassSummaryAr;
+      }
+
       res.json({
         plan: finalPlan,
         usedCorrectionsCount,
         usedCorrectionTopicsAr,
+        secondPassRan,
+        ...(secondPassSummaryAr ? { secondPassSummaryAr } : {}),
       });
     } catch (err: any) {
       const status = Number(err?.status || err?.statusCode) || 500;

@@ -1625,6 +1625,14 @@ export const TrainerApp: React.FC = () => {
                           {lastUsedCorrections.topics.length > 0 ? ` (${lastUsedCorrections.topics.join(' / ')})` : ''}
                         </span>
                       )}
+                      {(selectedItem.rawPlan as any)?.secondPassRan && (
+                        <span className="text-[10px] text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+                          🔍 تمت مراجعة ثانية تلقائية للتفاصيل غير الواضحة
+                          {(selectedItem.rawPlan as any)?.secondPassSummaryAr
+                            ? ` — ${(selectedItem.rawPlan as any).secondPassSummaryAr}`
+                            : ''}
+                        </span>
+                      )}
                     </div>
                     {(extraBackUrl || extraFabricUrl) && (
                       <div className="flex flex-wrap items-center gap-2 pt-1">
