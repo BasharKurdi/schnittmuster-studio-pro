@@ -1218,7 +1218,8 @@ export default function App() {
                   id="btnRedo"
                   type="button"
                   className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--secondary)] hover:text-[var(--foreground)] disabled:opacity-35 transition-colors shrink-0 cursor-pointer"
-                  title="Redo (Ctrl+Y)"
+                  title="إعادة (Ctrl+Y)"
+                  aria-label="إعادة"
                 >
                   ↷
                 </button>

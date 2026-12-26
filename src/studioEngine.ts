@@ -2680,19 +2680,49 @@ export function initStudio(): () => void {
       const depth = Math.max(1, Math.min(15, parseFloat((document.getElementById('cadPleatCm') as HTMLInputElement | null)?.value || '4') || 4));
       const addW = depth * 2;
       const lx = sx - hit.x;
+      const srcPts: Pt[] = hit.sewPts || [];
+      if (srcPts.length < 3) return;
+      const hits: Array<{ edgeIdx: number; y: number }> = [];
+      for (let i = 0; i < srcPts.length; i++) {
+        const a = srcPts[i], b = srcPts[(i + 1) % srcPts.length];
+        if ((a[0] <= lx && b[0] > lx) || (b[0] <= lx && a[0] > lx)) {
+          const t = (lx - a[0]) / (b[0] - a[0]);
+          hits.push({ edgeIdx: i, y: a[1] + t * (b[1] - a[1]) });
+        }
+      }
+      if (hits.length < 2) {
+        showToast('اضغط داخل القطعة في مكان يقطع الحافتين العلوية والسفلية لإدراج الكسرة.');
+        return;
+      }
+      const ys = hits.map((h) => h.y).sort((a, b) => a - b);
+      const yTop = ys[0];
       pushUndoSnapshot();
       const ov = ensurePieceOverride(hit.id);
       if (ov && ov.sewPts.length >= 3) {
-        const minY = Math.min(...ov.sewPts.map((p: Pt) => p[1]));
-        ov.sewPts = ov.sewPts.map((pt: Pt) => (pt[0] > lx ? [pt[0] + addW, pt[1]] as Pt : pt));
+        const nextPts: Pt[] = [];
+        const pts: Pt[] = ov.sewPts;
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i], b = pts[(i + 1) % pts.length];
+          nextPts.push(a[0] > lx ? [a[0] + addW, a[1]] : [a[0], a[1]]);
+          if (a[0] <= lx && b[0] > lx) {
+            const t = (lx - a[0]) / (b[0] - a[0]);
+            const y = a[1] + t * (b[1] - a[1]);
+            nextPts.push([lx, y], [lx + addW, y]);
+          } else if (a[0] > lx && b[0] <= lx) {
+            const t = (lx - a[0]) / (b[0] - a[0]);
+            const y = a[1] + t * (b[1] - a[1]);
+            nextPts.push([lx + addW, y], [lx, y]);
+          }
+        }
+        ov.sewPts = nextPts;
         ov.notches = ov.notches || [];
         ov.notches.push(
-          { p: [lx, minY], dir: [0, 1], label: 'كسرة' },
-          { p: [lx + depth, minY], dir: [0, 1], label: '' },
-          { p: [lx + addW, minY], dir: [0, 1], label: 'كسرة' },
+          { p: [lx, yTop], dir: [0, 1], label: 'كسرة' },
+          { p: [lx + depth, yTop], dir: [0, 1], label: '' },
+          { p: [lx + addW, yTop], dir: [0, 1], label: 'كسرة' },
         );
         ov.annotations = ov.annotations || [];
-        ov.annotations.push({ p: [lx + depth, minY + 3], text: `كسرة ${depth} سم` });
+        ov.annotations.push({ p: [lx + depth, yTop + 3], text: `كسرة ${depth} سم` });
         normalizePieceLocal(ov);
         selectPiece(hit.id);
         recomputeAndRenderViews();
@@ -2713,54 +2743,99 @@ export function initStudio(): () => void {
       const p1 = currentLayout?.pieces.find((p: any) => p.id === firstId);
       const p2 = hit;
       (state.cad as any).joinFirstId = null;
-      if (!p1 || !p2) return;
+      if (!p1 || !p2 || p1.sewPts.length < 3 || p2.sewPts.length < 3) return;
+
+      const polyArea = (pts: Pt[]) => {
+        let a = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i], q = pts[(i + 1) % pts.length];
+          a += p[0] * q[1] - q[0] * p[1];
+        }
+        return a / 2;
+      };
+      const ptSegDist = (p: Pt, a: Pt, b: Pt) => {
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const l2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
+        return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+      };
+      const segSegDist = (a: Pt, b: Pt, c: Pt, d: Pt) =>
+        Math.min(ptSegDist(a, c, d), ptSegDist(b, c, d), ptSegDist(c, a, b), ptSegDist(d, a, b));
+
+      let poly1: Pt[] = p1.sewPts.map((pt: Pt) => [p1.x + pt[0], p1.y + pt[1]] as Pt);
+      let poly2: Pt[] = p2.sewPts.map((pt: Pt) => [p2.x + pt[0], p2.y + pt[1]] as Pt);
+      if (polyArea(poly1) < 0) poly1 = [...poly1].reverse();
+      if (polyArea(poly2) < 0) poly2 = [...poly2].reverse();
+
+      let bestI1 = -1, bestI2 = -1, bestScore = Infinity;
+      for (let i = 0; i < poly1.length; i++) {
+        const a1 = poly1[i], b1 = poly1[(i + 1) % poly1.length];
+        for (let j = 0; j < poly2.length; j++) {
+          const a2 = poly2[j], b2 = poly2[(j + 1) % poly2.length];
+          const d = segSegDist(a1, b1, a2, b2);
+          if (d <= 3.0) {
+            const bridge = Math.hypot(b1[0] - a2[0], b1[1] - a2[1]) + Math.hypot(b2[0] - a1[0], b2[1] - a1[1]);
+            const score = d * 4 + bridge;
+            if (score < bestScore) { bestScore = score; bestI1 = i; bestI2 = j; }
+          }
+        }
+      }
+      if (bestI1 < 0 || bestI2 < 0) {
+        showToast('ضع القطعتين متلامستين أو متداخلتين أولاً حتى يمكن دمجهما بدون تشويه المنحنيات.');
+        return;
+      }
+
+      // Splice poly1 and poly2 along the shared/closest seam while preserving all concave curves
+      const spliced: Pt[] = [];
+      for (let k = 1; k <= poly1.length; k++) {
+        spliced.push(poly1[(bestI1 + k) % poly1.length]);
+      }
+      for (let k = 1; k <= poly2.length; k++) {
+        spliced.push(poly2[(bestI2 + k) % poly2.length]);
+      }
+      // Remove near-duplicate consecutive points
+      const cleaned: Pt[] = [];
+      for (const pt of spliced) {
+        const prev = cleaned[cleaned.length - 1];
+        if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) > 0.15) cleaned.push(pt);
+      }
+      if (cleaned.length < 3) {
+        showToast('ضع القطعتين متلامستين أو متداخلتين أولاً حتى يمكن دمجهما بدون تشويه المنحنيات.');
+        return;
+      }
+
       pushUndoSnapshot();
       const ov1 = ensurePieceOverride(p1.id);
       if (ov1) {
-        const combined: Pt[] = [
-          ...p1.sewPts.map((pt: Pt) => [p1.x + pt[0], p1.y + pt[1]] as Pt),
-          ...p2.sewPts.map((pt: Pt) => [p2.x + pt[0], p2.y + pt[1]] as Pt),
-        ];
-        // Compute clean convex hull of combined pieces so joined piece is always a valid non-self-intersecting polygon
-        const sorted = [...combined].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]));
-        const cross = (o: Pt, a: Pt, b: Pt) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-        const lower: Pt[] = [];
-        for (const pt of sorted) {
-          while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], pt) <= 0) lower.pop();
-          lower.push(pt);
-        }
-        const upper: Pt[] = [];
-        for (let i = sorted.length - 1; i >= 0; i--) {
-          const pt = sorted[i];
-          while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], pt) <= 0) upper.pop();
-          upper.push(pt);
-        }
-        lower.pop();
-        upper.pop();
-        const hull = [...lower, ...upper];
-        if (hull.length >= 3) {
-          const minX = Math.min(...hull.map((pt) => pt[0]));
-          const minY = Math.min(...hull.map((pt) => pt[1]));
-          ov1.x = minX;
-          ov1.y = minY;
-          ov1.sewPts = hull.map((pt) => [pt[0] - minX, pt[1] - minY] as Pt);
-          ov1.name = `${p1.name} + ${p2.name}`;
-          ov1.pdfName = ov1.name;
-          normalizePieceLocal(ov1);
-          // Hide or remove second piece
-          const cIdx = state.cad.customPieces.findIndex((cp: any) => cp.id === p2.id);
-          if (cIdx >= 0) state.cad.customPieces.splice(cIdx, 1);
-          else state.cad.overrides[p2.id] = { ...(state.cad.overrides[p2.id] || {}), deleted: true };
-          selectPiece(p1.id);
-          recomputeAndRenderViews();
-          showToast('تم دمج القطعتين بنجاح');
-        }
+        const minX = Math.min(...cleaned.map((pt) => pt[0]));
+        const minY = Math.min(...cleaned.map((pt) => pt[1]));
+        ov1.x = minX;
+        ov1.y = minY;
+        ov1.sewPts = cleaned.map((pt) => [pt[0] - minX, pt[1] - minY] as Pt);
+        ov1.name = `${p1.name} + ${p2.name}`;
+        ov1.pdfName = ov1.name;
+        normalizePieceLocal(ov1);
+        const cIdx = state.cad.customPieces.findIndex((cp: any) => cp.id === p2.id);
+        if (cIdx >= 0) state.cad.customPieces.splice(cIdx, 1);
+        else state.cad.overrides[p2.id] = { ...(state.cad.overrides[p2.id] || {}), deleted: true };
+        selectPiece(p1.id);
+        recomputeAndRenderViews();
+        showToast('تم دمج القطعتين بنجاح مع الحفاظ على المنحنيات');
       }
       return;
     }
     if (tool === 'smooth') {
       const hit = findPieceAtSheetPos(rawX, rawY);
       if (!hit) return;
+      const ptCount = hit.sewPts?.length || 0;
+      if (ptCount < 4) {
+        showToast('القطعة تحتوي على أقل من 4 نقاط — لا يمكن تنعيمها.');
+        return;
+      }
+      if (ptCount > 96) {
+        showToast('القطعة تحتوي بالفعل على أكثر من 96 نقطة — لا حاجة لتنعيم إضافي.');
+        return;
+      }
       pushUndoSnapshot();
       const ov = ensurePieceOverride(hit.id);
       if (ov && ov.sewPts.length >= 4 && ov.sewPts.length <= 96) {
