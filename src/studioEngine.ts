@@ -1,4 +1,13 @@
 import {
+  CUSTOMERS_CHANGED_EVENT,
+  baseToStudioMeasurements,
+  deleteCustomer,
+  loadCustomers,
+  saveCustomers,
+  studioMeasurementsToBase,
+  type CustomerProfile,
+} from './utils/customerStorage';
+import {
   BODY_GUIDES,
   FABRIC_EASE,
   GARMENT_CONFIG,
@@ -906,11 +915,8 @@ export function initStudio(): () => void {
   // =========================================================================
   // MEASUREMENT ASSISTANT, PROFILES & PROJECTS
   // =========================================================================
-  function getSavedProfiles(): any[] {
-    try { return JSON.parse(safeStorageGet(STORAGE_PROFILES_KEY, '[]') || '[]'); } catch { return []; }
-  }
-  function setSavedProfiles(list: any[]) {
-    safeStorageSet(STORAGE_PROFILES_KEY, JSON.stringify(list));
+  function getSavedProfiles(): CustomerProfile[] {
+    return loadCustomers().customers;
   }
 
   function renderProfilesList() {
@@ -932,11 +938,11 @@ export function initStudio(): () => void {
         <div class="p-2 rounded border border-[var(--border)] bg-[var(--background)] flex items-center justify-between gap-2">
           <div class="min-w-0">
             <div class="font-medium truncate">${escHtml(pr.name)}</div>
-            <div class="text-[var(--muted-foreground)] font-mono" dir="ltr">B:${pr.m.bust} W:${pr.m.waist} H:${pr.m.hip}</div>
+            <div class="text-[var(--muted-foreground)] font-mono" dir="ltr">B:${pr.measurements.bustCm} W:${pr.measurements.waistCm} H:${pr.measurements.hipCm}</div>
           </div>
           <div class="flex items-center gap-1 shrink-0">
             <button data-load-prof="${idx}" class="px-2 py-1 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">${escHtml(t.loadBtn)}</button>
-            <button data-del-prof="${idx}" class="px-2 py-1 rounded border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--error)]">${escHtml(t.delBtn)}</button>
+            <button data-del-prof="${pr.id}" class="px-2 py-1 rounded border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--error)]">${escHtml(t.delBtn)}</button>
           </div>
         </div>
       `)
@@ -946,9 +952,9 @@ export function initStudio(): () => void {
     });
     listEl.querySelectorAll<HTMLElement>('[data-del-prof]').forEach((b) => {
       b.addEventListener('click', () => {
-        const list = getSavedProfiles();
-        list.splice(parseInt(b.dataset.delProf || '0', 10), 1);
-        setSavedProfiles(list);
+        const id = b.dataset.delProf || '';
+        if (!id) return;
+        deleteCustomer(getSavedProfiles(), id);
         renderProfilesList();
       });
     });
@@ -957,12 +963,18 @@ export function initStudio(): () => void {
   function loadProfile(idx: number) {
     const pr = getSavedProfiles()[idx];
     if (!pr) return;
-    state.m = { ...state.m, ...pr.m };
-    if (pr.posture) state.posture = { ...state.posture, ...pr.posture };
+    const baseMapped = baseToStudioMeasurements(pr.measurements);
+    state.m = { ...state.m, ...(pr.studioMeasurements || {}), ...baseMapped };
+    if (pr.studioPosture) state.posture = { ...state.posture, ...pr.studioPosture };
     state.activeSize = 'custom';
     renderAll();
     showToast(`${T().toastLoaded}: ${pr.name}`);
   }
+
+  window.addEventListener(CUSTOMERS_CHANGED_EVENT, renderProfilesList);
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'alkurdi_customers_v1') renderProfilesList();
+  });
 
   function renderMeasureAssistant() {
     const t = T(), c = getThemeColors();
@@ -2888,8 +2900,19 @@ export function initStudio(): () => void {
     const name = (inp?.value || '').trim();
     if (!name || !inp) return;
     const list = getSavedProfiles();
-    list.unshift({ name, m: { ...state.m }, posture: { ...state.posture } });
-    setSavedProfiles(list);
+    const nowIso = new Date().toISOString();
+    const baseM = studioMeasurementsToBase(state.m);
+    const newCust: CustomerProfile = {
+      id: `cust_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      measurements: baseM,
+      studioMeasurements: { ...state.m },
+      studioPosture: { ...state.posture },
+      history: [{ date: nowIso, measurements: baseM, note: 'حفظ من الاستوديو' }],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    saveCustomers([newCust, ...list]);
     inp.value = '';
     renderProfilesList();
     showToast(`${T().toastSaved}: ${name}`);

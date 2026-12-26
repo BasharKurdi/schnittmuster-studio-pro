@@ -205,13 +205,14 @@ export default function App() {
           <button type="button" data-view="guide" className="stage-tab whitespace-nowrap shrink-0" />
           <button type="button" data-view="measure" className="stage-tab whitespace-nowrap shrink-0" />
           <button type="button" data-view="business" className="stage-tab whitespace-nowrap shrink-0" />
+          <span className="h-4 w-px bg-[var(--border)] mx-1 shrink-0" aria-hidden="true" />
           <button
             type="button"
             onClick={() => {
               setWorkspaceOpen(false);
               setAssemblerOpen(true);
             }}
-            className="stage-tab whitespace-nowrap shrink-0 text-emerald-700 dark:text-emerald-300 font-semibold cursor-pointer"
+            className="h-8 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 text-[var(--primary)] bg-[var(--primary)]/10 hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] transition-colors cursor-pointer"
           >
             {lang === 'de' ? 'Baukasten' : 'مُجمّع الباترون'}
           </button>
@@ -221,10 +222,16 @@ export default function App() {
               setAssemblerOpen(false);
               setWorkspaceOpen(true);
             }}
-            className="stage-tab whitespace-nowrap shrink-0 text-indigo-700 dark:text-indigo-300 font-semibold cursor-pointer"
+            className="h-8 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 text-[var(--foreground)]/80 hover:bg-[var(--secondary)] hover:text-[var(--foreground)] transition-colors cursor-pointer"
           >
             {lang === 'de' ? 'Archiv & Termine' : 'الأرشيف والمواعيد'}
           </button>
+          <a
+            href="/trainer"
+            className="h-8 px-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 text-[var(--muted-foreground)] hover:bg-[var(--secondary)] hover:text-[var(--foreground)] inline-flex items-center transition-colors"
+          >
+            {lang === 'de' ? 'Trainer' : 'ورشة الأجزاء'}
+          </a>
         </nav>
 
         {/* Zone 3: 1 Primary CTA (Export) + 1 Quiet Studio Menu */}
@@ -235,7 +242,7 @@ export default function App() {
               setWorkspaceOpen(false);
               setAssemblerOpen(true);
             }}
-            className="lg:hidden h-9 px-2.5 rounded-lg text-xs font-semibold border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
+            className="lg:hidden h-9 px-2.5 rounded-lg text-xs font-semibold border border-[var(--primary)]/35 bg-[var(--primary)]/10 text-[var(--primary)] whitespace-nowrap shrink-0 cursor-pointer"
           >
             {lang === 'de' ? 'Baukasten' : 'مُجمّع الباترون'}
           </button>
@@ -245,9 +252,9 @@ export default function App() {
               setAssemblerOpen(false);
               setWorkspaceOpen(true);
             }}
-            className="lg:hidden h-9 px-2.5 rounded-lg text-xs font-semibold border border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 whitespace-nowrap shrink-0 cursor-pointer"
+            className="lg:hidden h-9 px-2.5 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--secondary)] text-[var(--foreground)] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {lang === 'de' ? 'Archiv' : 'الأرشيف والمواعيد'}
+            {lang === 'de' ? 'Archiv' : 'الأرشيف'}
           </button>
           {/* Export & Beamer Popover Trigger */}
           <div className="relative" ref={exportWrapRef}>
@@ -2005,6 +2012,10 @@ export default function App() {
         <div className="fixed inset-0 z-40 flex flex-col bg-[var(--background)]">
           <PatternAssembler
             onBackToStudio={() => setAssemblerOpen(false)}
+            onNavigateArea={(area) => {
+              setAssemblerOpen(area === 'assembler');
+              setWorkspaceOpen(area === 'workspace');
+            }}
             initialPayload={pendingAssemblyPayload}
             onConsumeInitialPayload={() => setPendingAssemblyPayload(null)}
           />
@@ -2015,6 +2026,10 @@ export default function App() {
         <div className="fixed inset-0 z-40 flex flex-col bg-[var(--background)]">
           <WorkspacePanel
             onBackToStudio={() => setWorkspaceOpen(false)}
+            onNavigateArea={(area) => {
+              setAssemblerOpen(area === 'assembler');
+              setWorkspaceOpen(area === 'workspace');
+            }}
             onOpenInAssembler={(payload) => {
               setPendingAssemblyPayload(payload);
               setWorkspaceOpen(false);

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getSlotLabelAr } from '../types/patternPart';
-import { loadCustomers } from '../utils/customerStorage';
+import { CUSTOMERS_CHANGED_EVENT, loadCustomers, type CustomerProfile } from '../utils/customerStorage';
 import { STARTER_CATALOG, type StarterTemplate } from '../utils/starterCatalog';
+import { AppHeader, type AppArea } from './AppHeader';
 import {
   EVENT_TYPE_META,
   PROJECT_STATUS_META,
@@ -21,6 +22,7 @@ import {
 
 export interface WorkspacePanelProps {
   onBackToStudio: () => void;
+  onNavigateArea?: (area: AppArea) => void;
   onOpenInAssembler: (payload: {
     sourceLabel: string;
     snapshot: AssemblySnapshot;
@@ -36,6 +38,7 @@ function todayIso(): string {
 
 export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
   onBackToStudio,
+  onNavigateArea,
   onOpenInAssembler,
 }) => {
   const [subTab, setSubTab] = useState<'archive' | 'calendar' | 'catalog'>('archive');
@@ -47,8 +50,20 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingImport, setPendingImport] = useState<{ projects: ArchiveProject[]; events: WorkshopEvent[] } | null>(null);
 
-  // Read-only customer list for optional dropdown linking
-  const customers = useMemo(() => loadCustomers().customers, []);
+  // Live-synced customer list for optional dropdown linking
+  const [customers, setCustomers] = useState<CustomerProfile[]>(() => loadCustomers().customers);
+  useEffect(() => {
+    const refresh = () => setCustomers(loadCustomers().customers);
+    window.addEventListener(CUSTOMERS_CHANGED_EVENT, refresh);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'alkurdi_customers_v1') refresh();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(CUSTOMERS_CHANGED_EVENT, refresh);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   // Archive filters & form
   const [projSearch, setProjSearch] = useState('');
@@ -294,64 +309,62 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
 
   return (
     <div className="flex-1 flex flex-col bg-[var(--background)] text-[var(--foreground)] overflow-x-hidden" dir="rtl">
-      {/* Top Bar */}
-      <div className="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-bold">الأرشيف والمواعيد</h2>
-          <div className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setSubTab('archive')}
-              className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
-                subTab === 'archive' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
-              }`}
-            >
-              أرشيف المشاريع ({projects.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('calendar')}
-              className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
-                subTab === 'calendar' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
-              }`}
-            >
-              تقويم المواعيد ({events.filter((e) => !e.done).length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('catalog')}
-              className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
-                subTab === 'catalog' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
-              }`}
-            >
-              كتالوج البداية (8 قوالب)
-            </button>
-          </div>
+      <AppHeader
+        activeArea="workspace"
+        onNavigate={(area) => {
+          if (onNavigateArea) onNavigateArea(area);
+          else if (area === 'studio') onBackToStudio();
+        }}
+      />
+
+      {/* Compact Sub-bar: 3 Workspace Tabs + JSON Backup */}
+      <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex flex-wrap items-center rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setSubTab('archive')}
+            className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+              subTab === 'archive' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
+            }`}
+          >
+            أرشيف المشاريع ({projects.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('calendar')}
+            className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+              subTab === 'calendar' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
+            }`}
+          >
+            تقويم المواعيد ({events.filter((e) => !e.done).length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('catalog')}
+            className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+              subTab === 'catalog' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
+            }`}
+          >
+            كتالوج البداية (8 قوالب)
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <button
             type="button"
             onClick={() => exportWorkspaceBackup(projects, events)}
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] cursor-pointer"
+            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] cursor-pointer"
           >
             ⬇ تصدير نسخة (JSON)
           </button>
           <button
             type="button"
             onClick={() => importInputRef.current?.click()}
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] cursor-pointer"
+            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] cursor-pointer"
           >
             ⬆ استيراد نسخة (JSON)
           </button>
           <input ref={importInputRef} type="file" accept="application/json,.json" onChange={handleImportFile} className="hidden" />
-          <button
-            type="button"
-            onClick={onBackToStudio}
-            className="px-2.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer"
-          >
-            العودة إلى الاستوديو
-          </button>
         </div>
       </div>
 

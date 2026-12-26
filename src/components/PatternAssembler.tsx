@@ -47,6 +47,7 @@ import {
   type AssemblySnapshot,
   type ProjectStatus,
 } from '../utils/workspaceStorage';
+import { AppHeader, type AppArea } from './AppHeader';
 
 const LOCAL_PARTS_KEY = 'alkurdi_pattern_parts_v1';
 
@@ -70,12 +71,14 @@ export interface AssemblerInitialPayload {
 
 export interface PatternAssemblerProps {
   onBackToStudio: () => void;
+  onNavigateArea?: (area: AppArea) => void;
   initialPayload?: AssemblerInitialPayload | null;
   onConsumeInitialPayload?: () => void;
 }
 
 export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
   onBackToStudio,
+  onNavigateArea,
   initialPayload,
   onConsumeInitialPayload,
 }) => {
@@ -597,83 +600,74 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
 
   return (
     <div className="flex-1 flex flex-col bg-[var(--background)] text-[var(--foreground)] overflow-x-hidden" dir="rtl">
-      {/* Compact top bar with 2 working sub-tabs */}
-      <div className="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-bold">مُجمّع الباترون المعياري</h2>
-          <div className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setActiveTab('assemble')}
-              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                activeTab === 'assemble'
-                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                  : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-              }`}
-            >
-              1. التجميع والقياس ({placedParts.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('cutplan')}
-              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                activeTab === 'cutplan'
-                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                  : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-              }`}
-            >
-              2. خطة القص والقماش
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('print')}
-              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                activeTab === 'print'
-                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                  : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-              }`}
-            >
-              3. طباعة A4 / PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('guide')}
-              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                activeTab === 'guide'
-                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                  : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-              }`}
-            >
-              4. دليل الخياطة والمساعد
-            </button>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
+      <AppHeader
+        activeArea="assembler"
+        onNavigate={(area) => {
+          if (onNavigateArea) onNavigateArea(area);
+          else if (area === 'studio') onBackToStudio();
+        }}
+      />
+
+      {/* Compact Sub-bar: 4 Working Tabs + Save to Archive */}
+      <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex flex-wrap items-center rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
           <button
             type="button"
-            disabled={placedParts.length === 0}
-            onClick={() => {
-              setArchiveTitle(activeCustomerName ? `تصميم ${activeCustomerName}` : 'تصميم جديد');
-              setSaveArchiveOpen((v) => !v);
-            }}
-            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
+            onClick={() => setActiveTab('assemble')}
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              activeTab === 'assemble'
+                ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+            }`}
           >
-            💾 حفظ في الأرشيف
+            1. التجميع والقياس ({placedParts.length})
           </button>
-          <a
-            href="/trainer"
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium"
-          >
-            ورشة الأجزاء (/trainer)
-          </a>
           <button
             type="button"
-            onClick={onBackToStudio}
-            className="px-2.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium cursor-pointer"
+            onClick={() => setActiveTab('cutplan')}
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              activeTab === 'cutplan'
+                ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+            }`}
           >
-            العودة إلى الاستوديو
+            2. خطة القص والقماش
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('print')}
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              activeTab === 'print'
+                ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+            }`}
+          >
+            3. طباعة A4 / PDF
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('guide')}
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              activeTab === 'guide'
+                ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+            }`}
+          >
+            4. دليل الخياطة والمساعد
           </button>
         </div>
+
+        <button
+          type="button"
+          disabled={placedParts.length === 0}
+          onClick={() => {
+            setArchiveTitle(activeCustomerName ? `تصميم ${activeCustomerName}` : 'تصميم جديد');
+            setSaveArchiveOpen((v) => !v);
+          }}
+          className="px-3 py-1.5 rounded-lg bg-[var(--primary)] hover:opacity-90 text-[var(--primary-foreground)] text-xs font-semibold disabled:opacity-40 cursor-pointer"
+        >
+          💾 حفظ في الأرشيف
+        </button>
       </div>
 
       {loadedBanner && (

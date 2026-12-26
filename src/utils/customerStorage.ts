@@ -1,6 +1,9 @@
 import { DEFAULT_BASE_MEASUREMENTS, type BaseMeasurements } from '../types/patternPart';
 
 export const CUSTOMERS_STORAGE_KEY = 'alkurdi_customers_v1';
+export const LEGACY_STUDIO_PROFILES_KEY = 'pattern_studio_profiles_v2';
+export const CUSTOMERS_MIGRATED_FLAG = 'alkurdi_customers_migrated_v1';
+export const CUSTOMERS_CHANGED_EVENT = 'alkurdi-customers-changed';
 
 export interface ExtraCustomerMeasurements {
   dressLengthCm?: number;
@@ -22,6 +25,8 @@ export interface CustomerProfile {
   notes?: string;
   measurements: BaseMeasurements;
   extraMeasurements?: ExtraCustomerMeasurements;
+  studioMeasurements?: Record<string, number>;
+  studioPosture?: Record<string, any>;
   history?: CustomerMeasurementHistoryEntry[];
   createdAt: string;
   updatedAt: string;
@@ -57,6 +62,91 @@ function normalizeMeasurements(raw: unknown): BaseMeasurements | null {
   return out as BaseMeasurements;
 }
 
+export function studioMeasurementsToBase(m: Record<string, any> | undefined): BaseMeasurements {
+  const num = (v: unknown, fb: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : fb;
+  };
+  return {
+    bustCm: num(m?.bust, DEFAULT_BASE_MEASUREMENTS.bustCm),
+    waistCm: num(m?.waist, DEFAULT_BASE_MEASUREMENTS.waistCm),
+    hipCm: num(m?.hip, DEFAULT_BASE_MEASUREMENTS.hipCm),
+    shoulderCm: num(m?.shoulder, DEFAULT_BASE_MEASUREMENTS.shoulderCm),
+    armLengthCm: num(m?.sleeveLength, DEFAULT_BASE_MEASUREMENTS.armLengthCm),
+    neckCm: num(m?.neck, DEFAULT_BASE_MEASUREMENTS.neckCm),
+    backLengthCm: num(m?.backLength, DEFAULT_BASE_MEASUREMENTS.backLengthCm),
+  };
+}
+
+export function baseToStudioMeasurements(b: BaseMeasurements): Record<string, number> {
+  return {
+    bust: b.bustCm,
+    waist: b.waistCm,
+    hip: b.hipCm,
+    shoulder: b.shoulderCm,
+    sleeveLength: b.armLengthCm,
+    neck: b.neckCm,
+    backLength: b.backLengthCm,
+  };
+}
+
+/**
+ * One-time, non-destructive migration of legacy studio profiles (`pattern_studio_profiles_v2`)
+ * into `alkurdi_customers_v1`. Never deletes the legacy key.
+ */
+export function migrateLegacyStudioProfiles(): void {
+  try {
+    if (localStorage.getItem(CUSTOMERS_MIGRATED_FLAG) === '1') return;
+    const legacyRaw = localStorage.getItem(LEGACY_STUDIO_PROFILES_KEY);
+    if (!legacyRaw) {
+      localStorage.setItem(CUSTOMERS_MIGRATED_FLAG, '1');
+      return;
+    }
+    const legacyList = JSON.parse(legacyRaw);
+    if (!Array.isArray(legacyList) || legacyList.length === 0) {
+      localStorage.setItem(CUSTOMERS_MIGRATED_FLAG, '1');
+      return;
+    }
+
+    const currentRaw = localStorage.getItem(CUSTOMERS_STORAGE_KEY);
+    let currentCustomers: CustomerProfile[] = [];
+    if (currentRaw) {
+      const parsed = JSON.parse(currentRaw);
+      if (parsed && Array.isArray(parsed.customers)) currentCustomers = parsed.customers;
+    }
+
+    const existingNames = new Set(currentCustomers.map((c) => c.name.trim().toLowerCase()));
+    const nowIso = new Date().toISOString();
+    const migrated: CustomerProfile[] = [];
+
+    for (let i = 0; i < legacyList.length; i++) {
+      const item = legacyList[i];
+      const name = typeof item?.name === 'string' ? item.name.trim() : '';
+      if (!name || existingNames.has(name.toLowerCase())) continue;
+      existingNames.add(name.toLowerCase());
+      const baseM = studioMeasurementsToBase(item?.m);
+      migrated.push({
+        id: `migrated_${Date.now()}_${i}`,
+        name,
+        measurements: baseM,
+        studioMeasurements: item?.m && typeof item.m === 'object' ? { ...item.m } : undefined,
+        studioPosture: item?.posture && typeof item.posture === 'object' ? { ...item.posture } : undefined,
+        history: [{ date: nowIso, measurements: baseM, note: 'تم الترحيل من ملفات الاستوديو' }],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+
+    if (migrated.length > 0) {
+      const next = [...currentCustomers, ...migrated];
+      localStorage.setItem(CUSTOMERS_STORAGE_KEY, JSON.stringify({ version: 1, customers: next }));
+    }
+    localStorage.setItem(CUSTOMERS_MIGRATED_FLAG, '1');
+  } catch (err) {
+    console.warn('[customerStorage] migrateLegacyStudioProfiles failed:', err);
+  }
+}
+
 export function checkMeasurementWarnings(m: BaseMeasurements): string[] {
   const warnings: string[] = [];
   const entries: Array<[keyof BaseMeasurements, string]> = [
@@ -87,6 +177,7 @@ export function checkMeasurementWarnings(m: BaseMeasurements): string[] {
 }
 
 export function loadCustomers(): { customers: CustomerProfile[]; error?: string } {
+  migrateLegacyStudioProfiles();
   try {
     const raw = localStorage.getItem(CUSTOMERS_STORAGE_KEY);
     if (!raw) return { customers: [] };
@@ -105,6 +196,9 @@ export function saveCustomers(customers: CustomerProfile[]): { ok: boolean; erro
   try {
     const payload: CustomersStorePayload = { version: 1, customers };
     localStorage.setItem(CUSTOMERS_STORAGE_KEY, JSON.stringify(payload));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(CUSTOMERS_CHANGED_EVENT));
+    }
     return { ok: true };
   } catch (err) {
     console.warn('[customerStorage] saveCustomers failed:', err);
