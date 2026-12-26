@@ -2069,9 +2069,34 @@ export function initStudio(): () => void {
   ['calcFabricPrice:fabricPrice', 'calcNotions:notions', 'calcHours:hours', 'calcHourly:hourly', 'calcOverhead:overhead', 'calcMargin:margin'].forEach((pair) => {
     const [id, key] = pair.split(':');
     on(id, 'input', (e) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
+      const raw = (e.target as HTMLInputElement).value.replace(',', '.');
+      const v = parseFloat(raw);
       if (!isNaN(v)) { state.calc[key] = v; renderBusinessView(state, currentNesting, currentLayout); }
     });
+  });
+  on('btnPrintGuide', 'click', () => {
+    const bomHtml = document.getElementById('bomList')?.innerHTML || '';
+    const stepsHtml = document.getElementById('sewingStepsList')?.innerHTML || '';
+    const bomTitle = document.getElementById('lblBomTitle')?.textContent || 'قائمة المواد واللوازم';
+    const stepsTitle = document.getElementById('lblStepsTitle')?.textContent || 'دليل الخياطة';
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc) { iframe.remove(); return; }
+    doc.open();
+    doc.write(`<!doctype html><html lang="${state.lang}" dir="${state.lang === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><title>${stepsTitle}</title><style>body{font-family:system-ui,-apple-system,sans-serif;padding:20px;color:#0f172a;font-size:13px;line-height:1.6}h2{font-size:16px;border-bottom:1px solid #cbd5e1;padding-bottom:6px;margin:16px 0 8px}ul,ol{padding-inline-start:18px;margin:0}li{margin:6px 0;list-style:none}input[type=checkbox]{margin-inline-end:6px}</style></head><body><h2>${bomTitle}</h2><ul>${bomHtml}</ul><h2>${stepsTitle}</h2><ol>${stepsHtml}</ol></body></html>`);
+    doc.close();
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => iframe.remove(), 1500);
+    }, 150);
   });
   on('calcCurrency', 'change', (e) => { state.calc.currency = (e.target as HTMLSelectElement).value; renderBusinessView(state, currentNesting, currentLayout); });
   on('brandNameInput', 'input', (e) => { state.brand.name = (e.target as HTMLInputElement).value; saveBrand(); renderPattern2D(); });

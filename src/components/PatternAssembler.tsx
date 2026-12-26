@@ -72,6 +72,7 @@ export interface AssemblerInitialPayload {
 export interface PatternAssemblerProps {
   onBackToStudio: () => void;
   onNavigateArea?: (area: AppArea) => void;
+  onOpenCatalog?: () => void;
   initialPayload?: AssemblerInitialPayload | null;
   onConsumeInitialPayload?: () => void;
 }
@@ -79,6 +80,7 @@ export interface PatternAssemblerProps {
 export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
   onBackToStudio,
   onNavigateArea,
+  onOpenCatalog,
   initialPayload,
   onConsumeInitialPayload,
 }) => {
@@ -863,7 +865,7 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
                 href="/trainer"
                 className="inline-block px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold"
               >
-                انتقل إلى /trainer لإنشاء أجزاء CAD
+                انتقل إلى <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>/trainer</span> لإنشاء أجزاء <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>CAD</span>
               </a>
             </div>
           ) : (
@@ -1104,7 +1106,7 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
                 disabled={placedParts.length === 0}
                 className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-40 cursor-pointer"
               >
-                طباعة A4 / PDF →
+                طباعة <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>A4 / PDF</span> →
               </button>
               <button
                 type="button"
@@ -1112,7 +1114,7 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
                 disabled={placedParts.length === 0}
                 className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
               >
-                تصدير خطة التجميع (JSON)
+                تصدير خطة التجميع (<span dir="ltr" style={{ unicodeBidi: 'isolate' }}>JSON</span>)
               </button>
             </div>
           </div>
@@ -1120,8 +1122,17 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
           {/* 2D Interactive SVG Sheet */}
           <div className="flex-1 rounded-xl border border-[var(--border)] bg-white overflow-auto p-2 min-h-[420px]">
             {placedParts.length === 0 ? (
-              <div className="h-full min-h-[380px] flex items-center justify-center text-xs text-slate-400">
-                اختر الأجزاء من القائمة اليمنى لتجميع الباترون وفحص التطابق
+              <div className="h-full min-h-[380px] flex flex-col items-center justify-center gap-3 text-xs text-slate-500">
+                <span>اختر الأجزاء من القائمة اليمنى لتجميع الباترون وفحص التطابق</span>
+                {onOpenCatalog && (
+                  <button
+                    type="button"
+                    onClick={onOpenCatalog}
+                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                  >
+                    تصفح كتالوج البداية (8 قوالب)
+                  </button>
+                )}
               </div>
             ) : (
               <div style={{ width: `${Math.round(zoom * 100)}%`, minWidth: '100%' }}>

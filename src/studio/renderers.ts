@@ -580,7 +580,9 @@ export function renderGuideAndBom(state: any, currentNesting: any, currentLayout
 
   bom.push({
     label: ar ? 'القماش الرئيسي' : 'Hauptstoff',
-    val: `${nest.lengthMeters} ${t.meterUnit} (${ar ? 'عرض' : 'Breite'} ${state.fabricRollWidth} cm — ${t.fabrics[state.fabric].name})`,
+    val: ar
+      ? `${nest.lengthMeters} م (عرض القماش: ${state.fabricRollWidth} سم — ${t.fabrics[state.fabric].name})`
+      : `${nest.lengthMeters} m (Stoffbreite: ${state.fabricRollWidth} cm — ${t.fabrics[state.fabric].name})`,
   });
   bom.push({
     label: ar ? 'إبرة الخياطة المناسبة' : 'Passende Nähnadel',
@@ -594,29 +596,41 @@ export function renderGuideAndBom(state: any, currentNesting: any, currentLayout
   });
 
   const needsInterfacing =
+    state.garment === 'shirt' ||
     state.opts.collar === 'shirtCollar' || state.opts.collar === 'standCollar' ||
     state.opts.placket === 'buttonPlacket' || state.opts.sleeveFinish === 'cuffs' ||
     (state.garment === 'skirt' && state.opts.waistband === 'classic') || state.garment === 'pants';
   if (needsInterfacing) {
     bom.push({
       label: ar ? 'فازلين لاصق (حشوة)' : 'Bügeleinlage (Vlieseline H180/G700)',
-      val: ar ? 'حوالي 40 × 90 سم (للياغة/الحزام/المرد)' : 'ca. 40 × 90 cm (Bund / Kragen / Leiste)',
+      val: ar ? 'حوالي 40 × 90 سم (للياغة / الحزام / المرد)' : 'ca. 40 × 90 cm (Bund / Kragen / Leiste)',
     });
   }
-  if ((state.garment === 'skirt' && state.opts.waistband === 'classic') || state.garment === 'dress') {
-    bom.push({ label: ar ? 'سحاب مخفي' : 'Nahtverdeckter Reißverschluss', val: `${state.garment === 'dress' ? 50 : 20} cm` });
+  if ((state.garment === 'skirt' && state.opts.waistband !== 'elastic') || state.garment === 'dress') {
+    bom.push({
+      label: ar ? 'سحاب مخفي' : 'Nahtverdeckter Reißverschluss',
+      val: ar ? `${state.garment === 'dress' ? 50 : 20} سم` : `${state.garment === 'dress' ? 50 : 20} cm`,
+    });
+  }
+  if (state.garment === 'dress' || state.garment === 'skirt') {
+    bom.push({
+      label: ar ? 'قماش بطانة (اختياري)' : 'Futterstoff (optional)',
+      val: ar
+        ? `${(Math.max(0.8, parseFloat(nest.lengthMeters) * 0.85)).toFixed(2)} م (عرض 140 سم)`
+        : `${(Math.max(0.8, parseFloat(nest.lengthMeters) * 0.85)).toFixed(2)} m (140 cm breit)`,
+    });
   }
   if (state.garment === 'pants') {
     bom.push({ label: ar ? 'سحاب بنطال + زر' : 'Hosenreißverschluss + Knopf', val: ar ? 'سحاب 18 سم + زر 15 مم' : '18 cm Reißverschluss + 1 Knopf (15 mm)' });
   }
   if (state.garment === 'skirt' && state.opts.waistband === 'elastic') {
-    bom.push({ label: ar ? 'شريط مطاطي للخصر' : 'Gummiband (3–4 cm breit)', val: `${Math.round(state.m.waist - 4)} cm` });
+    bom.push({ label: ar ? 'شريط مطاطي للخصر' : 'Gummiband (3–4 cm breit)', val: ar ? `${Math.round(state.m.waist - 4)} سم` : `${Math.round(state.m.waist - 4)} cm` });
   }
-  if (state.opts.placket === 'buttonPlacket') {
-    const count = state.garment === 'dress' ? 9 : 6;
+  if (state.opts.placket === 'buttonPlacket' || state.garment === 'shirt') {
+    const count = state.garment === 'dress' ? 9 : 7;
     bom.push({ label: ar ? 'أزرار للمرد الأمامي' : 'Knöpfe für Knopfleiste', val: ar ? `${count} أزرار (12–14 مم)` : `${count} Stück (12–14 mm)` });
   }
-  if (state.opts.sleeveFinish === 'cuffs' && (state.garment === 'tshirt' || (state.garment === 'dress' && state.opts.dressSleeve !== 'sleeveless'))) {
+  if (state.opts.sleeveFinish === 'cuffs' && (state.garment === 'tshirt' || state.garment === 'shirt' || (state.garment === 'dress' && state.opts.dressSleeve !== 'sleeveless'))) {
     bom.push({ label: ar ? 'أزرار الأساور' : 'Manschettenknöpfe', val: ar ? '2 زر (11 مم)' : '2 Stück (11 mm)' });
   }
 

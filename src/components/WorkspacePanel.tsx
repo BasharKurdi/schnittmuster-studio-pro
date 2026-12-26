@@ -23,6 +23,7 @@ import {
 export interface WorkspacePanelProps {
   onBackToStudio: () => void;
   onNavigateArea?: (area: AppArea) => void;
+  initialTab?: 'archive' | 'calendar' | 'catalog';
   onOpenInAssembler: (payload: {
     sourceLabel: string;
     snapshot: AssemblySnapshot;
@@ -39,9 +40,13 @@ function todayIso(): string {
 export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
   onBackToStudio,
   onNavigateArea,
+  initialTab,
   onOpenInAssembler,
 }) => {
-  const [subTab, setSubTab] = useState<'archive' | 'calendar' | 'catalog'>('archive');
+  const [subTab, setSubTab] = useState<'archive' | 'calendar' | 'catalog'>(initialTab || 'archive');
+  useEffect(() => {
+    if (initialTab) setSubTab(initialTab);
+  }, [initialTab]);
   const [projects, setProjects] = useState<ArchiveProject[]>([]);
   const [events, setEvents] = useState<WorkshopEvent[]>([]);
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -420,7 +425,7 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
               <select
                 value={projStatusFilter}
                 onChange={(e) => setProjStatusFilter(e.target.value as 'all' | ProjectStatus)}
-                className="rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5"
+                className="min-w-[130px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5"
               >
                 <option value="all">الكل</option>
                 {PROJECT_STATUS_META.map((s) => (
@@ -525,8 +530,35 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
 
             {/* Projects Grid */}
             {filteredProjects.length === 0 ? (
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-10 text-center text-xs text-[var(--muted-foreground)]">
-                لا توجد مشاريع محفوظة حالياً. يمكنك إنشاء مشروع جديد أو حفظ تصميم من «مُجمّع الباترون».
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-10 text-center space-y-3">
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  لا توجد مشاريع محفوظة حالياً. يمكنك إنشاء مشروع جديد أو البدء بأحد القوالب الجاهزة.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setProjForm({
+                        title: '',
+                        status: 'draft',
+                        notes: '',
+                        customerId: '',
+                        customerName: '',
+                        tagsText: '',
+                      })
+                    }
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    + مشروع جديد
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('catalog')}
+                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    كتالوج البداية (8 قوالب)
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">

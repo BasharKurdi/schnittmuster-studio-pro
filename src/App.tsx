@@ -70,6 +70,7 @@ export default function App() {
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [assemblerOpen, setAssemblerOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [workspaceInitialTab, setWorkspaceInitialTab] = useState<'archive' | 'calendar' | 'catalog'>('archive');
   const [pendingAssemblyPayload, setPendingAssemblyPayload] = useState<AssemblerInitialPayload | null>(null);
   const [liveMeasurements, setLiveMeasurements] = useState<Record<string, number>>(() => ({ ...SIZE_PRESETS.M }));
   const [liveSize, setLiveSize] = useState<string>('M');
@@ -1442,7 +1443,16 @@ export default function App() {
               <div className="lg:col-span-7 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 space-y-4">
                 <div className="flex items-center justify-between pb-2.5 border-b border-[var(--border)] gap-2">
                   <h3 id="lblStepsTitle" className="font-semibold text-sm" />
-                  <span id="stepsProgressLabel" className="font-mono text-xs text-[var(--primary)] font-semibold" />
+                  <div className="flex items-center gap-2">
+                    <span id="stepsProgressLabel" className="font-mono text-xs text-[var(--primary)] font-semibold" />
+                    <button
+                      id="btnPrintGuide"
+                      type="button"
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[11px] font-medium text-[var(--foreground)] cursor-pointer whitespace-nowrap"
+                    >
+                      🖨️ طباعة الدليل
+                    </button>
+                  </div>
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-[var(--secondary)] overflow-hidden">
                   <div id="stepsProgressBar" className="h-full bg-[var(--primary)] transition-all duration-300 w-0" />
@@ -1501,7 +1511,25 @@ export default function App() {
                     <span>📷 رفع صورة واستخراج المقاسات تلقائياً</span>
                     <input id="photoMeasureFile" type="file" accept="image/*" className="hidden" />
                   </label>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <p className="text-[11px] text-[var(--muted-foreground)]">
+                      القياسات من الصورة تقديرية — يُنصح بمراجعتها بشريط القياس.
+                    </p>
+                    <label className="text-[11px] font-medium text-[var(--primary)] hover:underline cursor-pointer shrink-0 whitespace-nowrap">
+                      <span id="lblPhotoUpload" />
+                      <input id="photoMeasInput" type="file" accept="image/*" className="hidden" />
+                    </label>
+                  </div>
                   <div id="photoMeasureStatus" className="hidden text-[11px] text-[var(--muted-foreground)] leading-relaxed" />
+                  <div id="photoPreviewWrap" className="hidden pt-3 border-t border-[var(--border)] space-y-2">
+                    <div className="flex items-center gap-3">
+                      <img id="photoPreviewImg" alt="Silhouette" className="w-20 h-28 object-cover rounded-lg border border-[var(--border)]" />
+                      <div className="flex-1 space-y-1.5">
+                        <div id="photoStatusText" className="text-[var(--foreground)] font-medium" />
+                        <p id="photoCalibNote" className="text-[var(--muted-foreground)]" />
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 space-y-3.5 text-xs">
@@ -1546,19 +1574,6 @@ export default function App() {
                       type="button"
                       className="h-9 px-4 rounded-lg font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-92 cursor-pointer"
                     />
-                    <label className="h-9 px-3.5 rounded-lg font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--foreground)] cursor-pointer inline-flex items-center">
-                      <span id="lblPhotoUpload" />
-                      <input id="photoMeasInput" type="file" accept="image/*" className="hidden" />
-                    </label>
-                  </div>
-                  <div id="photoPreviewWrap" className="hidden pt-3 border-t border-[var(--border)] space-y-2">
-                    <div className="flex items-center gap-3">
-                      <img id="photoPreviewImg" alt="Silhouette" className="w-20 h-28 object-cover rounded-lg border border-[var(--border)]" />
-                      <div className="flex-1 space-y-1.5">
-                        <div id="photoStatusText" className="text-[var(--foreground)] font-medium" />
-                        <p id="photoCalibNote" className="text-[var(--muted-foreground)]" />
-                      </div>
-                    </div>
                   </div>
                 </div>
 
@@ -1605,9 +1620,8 @@ export default function App() {
                     <span id="lblCalcFabricPrice" className="block text-[var(--muted-foreground)]" />
                     <input
                       id="calcFabricPrice"
-                      type="number"
-                      min="0"
-                      step="0.5"
+                      type="text"
+                      inputMode="decimal"
                       defaultValue="14"
                       className="w-full h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] font-mono"
                       dir="ltr"
@@ -1617,9 +1631,8 @@ export default function App() {
                     <span id="lblCalcNotions" className="block text-[var(--muted-foreground)]" />
                     <input
                       id="calcNotions"
-                      type="number"
-                      min="0"
-                      step="0.5"
+                      type="text"
+                      inputMode="decimal"
                       defaultValue="6"
                       className="w-full h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] font-mono"
                       dir="ltr"
@@ -1629,9 +1642,8 @@ export default function App() {
                     <span id="lblCalcHours" className="block text-[var(--muted-foreground)]" />
                     <input
                       id="calcHours"
-                      type="number"
-                      min="0.5"
-                      step="0.5"
+                      type="text"
+                      inputMode="decimal"
                       defaultValue="3.5"
                       className="w-full h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] font-mono"
                       dir="ltr"
@@ -2026,8 +2038,14 @@ export default function App() {
           <PatternAssembler
             onBackToStudio={() => setAssemblerOpen(false)}
             onNavigateArea={(area) => {
+              if (area === 'workspace') setWorkspaceInitialTab('archive');
               setAssemblerOpen(area === 'assembler');
               setWorkspaceOpen(area === 'workspace');
+            }}
+            onOpenCatalog={() => {
+              setWorkspaceInitialTab('catalog');
+              setAssemblerOpen(false);
+              setWorkspaceOpen(true);
             }}
             initialPayload={pendingAssemblyPayload}
             onConsumeInitialPayload={() => setPendingAssemblyPayload(null)}
@@ -2043,6 +2061,7 @@ export default function App() {
               setAssemblerOpen(area === 'assembler');
               setWorkspaceOpen(area === 'workspace');
             }}
+            initialTab={workspaceInitialTab}
             onOpenInAssembler={(payload) => {
               setPendingAssemblyPayload(payload);
               setWorkspaceOpen(false);
