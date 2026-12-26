@@ -6,7 +6,11 @@ import {
   type PatternSlot,
   type SavedPatternPart,
 } from '../types/patternPart';
-import { computeSeamAllowanceSvgPath } from '../utils/cadPartGenerator';
+import {
+  computeSeamAllowanceSvgPath,
+  formatCutSpecSummaryAr,
+  getInternalLineStyle,
+} from '../utils/cadPartGenerator';
 import {
   EXTRA_SLOTS,
   PRIMARY_SLOTS,
@@ -122,6 +126,8 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
       part: fullPart,
       geometry: scaled.geometry,
       anchors: scaled.anchors,
+      cutSpec: scaled.cutSpec,
+      fabricBadge: scaled.fabricBadge,
       scaledProportionally: scaled.scaledProportionally,
       xCm: 5,
       yCm: 5,
@@ -147,6 +153,8 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
           ...item,
           geometry: s.geometry,
           anchors: s.anchors,
+          cutSpec: s.cutSpec,
+          fabricBadge: s.fabricBadge,
           scaledProportionally: s.scaledProportionally,
         };
       });
@@ -698,6 +706,28 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
                             stroke={item.part.color || '#0284c7'}
                             strokeWidth={isSel ? '0.45' : '0.3'}
                           />
+                          {(item.geometry.internalLines || []).map((line) => {
+                            if (!line.points || line.points.length < 2) return null;
+                            const st = getInternalLineStyle(line.kind);
+                            const ptsStr = line.points.map((p) => `${p.x},${p.y}`).join(' ');
+                            const mid = line.points[Math.floor(line.points.length / 2)];
+                            return (
+                              <g key={line.id}>
+                                <polyline
+                                  points={ptsStr}
+                                  fill="none"
+                                  stroke={st.stroke}
+                                  strokeWidth={st.strokeWidth}
+                                  strokeDasharray={st.dash}
+                                />
+                                {line.kind === 'fold_line' && line.labelAr && (
+                                  <text x={mid.x + 1.1} y={mid.y} fontSize="1.25" fill={st.stroke}>
+                                    {line.labelAr}
+                                  </text>
+                                )}
+                              </g>
+                            );
+                          })}
                           {item.geometry.grainline && (
                             <line
                               x1={item.geometry.grainline.x1}
@@ -713,14 +743,26 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
                             <circle key={idx} cx={nt.x} cy={nt.y} r="0.4" fill="#dc2626" />
                           ))}
                         </g>
-                        <text x={tx} y={item.yCm + h + 2.2} textAnchor="middle" fontSize="1.6" fill="#0f172a">
-                          {item.part.nameAr} ({item.geometry.widthCm}×{item.geometry.heightCm} cm)
-                        </text>
-                        {item.scaledProportionally && (
-                          <text x={tx} y={item.yCm + h + 4.1} textAnchor="middle" fontSize="1.25" fill="#b45309">
-                            معدّل يدويًا — تم القياس نسبيًا
-                          </text>
-                        )}
+                        {(() => {
+                          const labelBaseY = Math.round((item.yCm + h + seamAllowanceCm + 2.6) * 10) / 10;
+                          const cutSummary = formatCutSpecSummaryAr(item.cutSpec);
+                          const fabLabel = `${item.fabricBadge.fabricNameAr} — ${item.fabricBadge.stretchPercent}%${item.fabricBadge.isSheerOrLace ? ' (شفاف/دانتيل)' : ''}`;
+                          return (
+                            <>
+                              <text x={tx} y={labelBaseY} textAnchor="middle" fontSize="1.55" fill="#0f172a">
+                                {item.part.nameAr} ({item.geometry.widthCm}×{item.geometry.heightCm} cm)
+                              </text>
+                              <text x={tx} y={labelBaseY + 1.9} textAnchor="middle" fontSize="1.2" fill="#475569">
+                                {fabLabel}{cutSummary ? ` · ${cutSummary}` : ''}
+                              </text>
+                              {item.scaledProportionally && (
+                                <text x={tx} y={labelBaseY + 3.7} textAnchor="middle" fontSize="1.2" fill="#b45309">
+                                  معدّل يدويًا — تم القياس نسبيًا
+                                </text>
+                              )}
+                            </>
+                          );
+                        })()}
                       </g>
                     );
                   })}
@@ -733,6 +775,17 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({ onBackToStud
                 </svg>
               </div>
             )}
+          </div>
+
+          {/* Compact Legend */}
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[var(--muted-foreground)]">
+            <span className="font-semibold text-[var(--foreground)]">دليل الخطوط:</span>
+            <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-slate-400 inline-block" />هامش خياطة</span>
+            <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-red-600 inline-block" />بنس / برنسيس</span>
+            <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-blue-600 inline-block" />عظام كورسيه</span>
+            <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-purple-600 inline-block" />قوس الصدر</span>
+            <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-green-600 inline-block" />حد البطانة</span>
+            <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-slate-900 inline-block" />خط الطي</span>
           </div>
         </section>
       </div>

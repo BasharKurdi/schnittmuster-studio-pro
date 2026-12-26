@@ -1,6 +1,8 @@
 import {
   DEFAULT_BASE_MEASUREMENTS,
   type BaseMeasurements,
+  type CutSpec,
+  type FabricBadge,
   type PatternAnchors,
   type PatternPartGeometry,
   type PatternSlot,
@@ -9,8 +11,12 @@ import {
 import {
   buildSvgPathFromPoints,
   computeAnchorsForSlot,
+  computeFabricBadge,
   computeSeamAllowanceSvgPath,
+  formatCutSpecSummaryAr,
   generateCadPart,
+  getDefaultCutSpecForSlot,
+  getInternalLineStyle,
   normalizePointsToOrigin,
 } from './cadPartGenerator';
 
@@ -39,6 +45,8 @@ export interface PlacedAssemblyPart {
   part: SavedPatternPart;
   geometry: PatternPartGeometry;
   anchors: PatternAnchors;
+  cutSpec: CutSpec;
+  fabricBadge: FabricBadge;
   scaledProportionally: boolean;
   xCm: number;
   yCm: number;
@@ -110,8 +118,17 @@ function getSlotScaleRatios(slot: PatternSlot, orig: BaseMeasurements, target: B
 export function scalePartToMeasurements(
   part: SavedPatternPart,
   target: BaseMeasurements,
-): { geometry: PatternPartGeometry; anchors: PatternAnchors; scaledProportionally: boolean } {
+): {
+  geometry: PatternPartGeometry;
+  anchors: PatternAnchors;
+  cutSpec: CutSpec;
+  fabricBadge: FabricBadge;
+  scaledProportionally: boolean;
+} {
   const orig: BaseMeasurements = { ...DEFAULT_BASE_MEASUREMENTS, ...(part.baseMeasurements || {}) };
+  const cutSpec: CutSpec = part.cutSpec || part.params?.cutSpec || getDefaultCutSpecForSlot(part.slot);
+  const fabricBadge: FabricBadge =
+    part.fabricBadge || computeFabricBadge(part.params?.fabricSpecific, part.params?.stretchPercent);
   const manuallyEdited = isPartManuallyEdited(part);
 
   if (!manuallyEdited) {
@@ -126,9 +143,15 @@ export function scalePartToMeasurements(
         skirtStyle: part.params?.skirtStyle,
       },
       target,
-      part.params,
+      { ...part.params, cutSpec },
     );
-    return { geometry: gen.geometry, anchors: gen.anchors, scaledProportionally: false };
+    return {
+      geometry: gen.geometry,
+      anchors: gen.anchors,
+      cutSpec,
+      fabricBadge,
+      scaledProportionally: false,
+    };
   }
 
   const { sx, sy } = getSlotScaleRatios(part.slot, orig, target);
@@ -138,6 +161,13 @@ export function scalePartToMeasurements(
     y: r1(p.y * sy),
   }));
   const norm = normalizePointsToOrigin(scaledPts);
+  const scaledInternalLines = (part.geometry.internalLines || []).map((line) => ({
+    ...line,
+    points: (line.points || []).map((pt) => ({
+      x: r1(pt.x * sx - norm.shiftX),
+      y: r1(pt.y * sy - norm.shiftY),
+    })),
+  }));
   const geometry: PatternPartGeometry = {
     points: norm.points,
     svgPath: buildSvgPathFromPoints(norm.points),
@@ -154,9 +184,10 @@ export function scalePartToMeasurements(
       x: r1(nt.x * sx - norm.shiftX),
       y: r1(nt.y * sy - norm.shiftY),
     })),
+    internalLines: scaledInternalLines,
   };
   const anchors = computeAnchorsForSlot(part.slot, norm.points);
-  return { geometry, anchors, scaledProportionally: true };
+  return { geometry, anchors, cutSpec, fabricBadge, scaledProportionally: true };
 }
 
 export function checkAssemblyConnections(placed: PlacedAssemblyPart[]): ConnectionCheckRow[] {
@@ -232,6 +263,13 @@ function scalePartX(item: PlacedAssemblyPart, factorX: number): PlacedAssemblyPa
       ...nt,
       x: r1(nt.x * clamped - norm.shiftX),
     })),
+    internalLines: (item.geometry.internalLines || []).map((line) => ({
+      ...line,
+      points: (line.points || []).map((pt) => ({
+        x: r1(pt.x * clamped - norm.shiftX),
+        y: pt.y,
+      })),
+    })),
   };
   return {
     ...item,
@@ -288,7 +326,7 @@ export function getRotatedDims(item: PlacedAssemblyPart): { w: number; h: number
   };
 }
 
-export function autoLayoutParts(placed: PlacedAssemblyPart[], maxRowWidthCm = 120, gapCm = 5): PlacedAssemblyPart[] {
+export function autoLayoutParts(placed: PlacedAssemblyPart[], maxRowWidthCm = 120, gapCm = 9): PlacedAssemblyPart[] {
   let cursorX = gapCm;
   let cursorY = gapCm;
   let rowH = 0;
@@ -297,7 +335,7 @@ export function autoLayoutParts(placed: PlacedAssemblyPart[], maxRowWidthCm = 12
     const { w, h } = getRotatedDims(item);
     if (cursorX > gapCm && cursorX + w + gapCm > maxRowWidthCm) {
       cursorX = gapCm;
-      cursorY = r1(cursorY + rowH + gapCm);
+      cursorY = r1(cursorY + rowH + gapCm + 6);
       rowH = 0;
     }
     const out: PlacedAssemblyPart = {
@@ -320,8 +358,8 @@ export function buildAssemblySheetSvg(placed: PlacedAssemblyPart[], seamAllowanc
   let maxY = 40;
   for (const item of placed) {
     const { w, h } = getRotatedDims(item);
-    maxX = Math.max(maxX, item.xCm + w + 8);
-    maxY = Math.max(maxY, item.yCm + h + 8);
+    maxX = Math.max(maxX, item.xCm + w + seamAllowanceCm + 8);
+    maxY = Math.max(maxY, item.yCm + h + seamAllowanceCm + 14);
   }
   const sheetWidthCm = r1(Math.max(40, maxX));
   const sheetHeightCm = r1(Math.max(40, maxY + 14));
@@ -339,19 +377,32 @@ export function buildAssemblySheetSvg(placed: PlacedAssemblyPart[], seamAllowanc
       const notches = (item.geometry.notches || [])
         .map((nt) => `<circle cx="${nt.x}" cy="${nt.y}" r="0.38" fill="#dc2626"/>`)
         .join('');
+      const internalSvg = (item.geometry.internalLines || [])
+        .map((line) => {
+          if (!line.points || line.points.length < 2) return '';
+          const st = getInternalLineStyle(line.kind);
+          const ptsStr = line.points.map((p) => `${r1(p.x)},${r1(p.y)}`).join(' ');
+          return `<polyline points="${ptsStr}" fill="none" stroke="${st.stroke}" stroke-width="${st.strokeWidth}"${st.dash ? ` stroke-dasharray="${st.dash}"` : ''}/>`;
+        })
+        .join('');
       const safeName = (item.part.nameAr || '').replace(/[<>&"]/g, '');
+      const labelBaseY = r1(item.yCm + h + seamAllowanceCm + 2.6);
+      const cutSummary = formatCutSpecSummaryAr(item.cutSpec).replace(/[<>&"]/g, '');
+      const fabText = `${item.fabricBadge.fabricNameAr} — ${item.fabricBadge.stretchPercent}%`.replace(/[<>&"]/g, '');
       return [
         `<g transform="translate(${tx}, ${ty}) rotate(${item.rotationDeg}) scale(${scaleX}, 1) translate(${-cx}, ${-cy})">`,
         saPath
           ? `<path d="${saPath}" fill="none" stroke="#94a3b8" stroke-width="0.2" stroke-dasharray="0.7 0.45"/>`
           : '',
         `<path d="${item.geometry.svgPath}" fill="${item.part.color || '#0284c7'}16" stroke="${item.part.color || '#0284c7'}" stroke-width="0.3"/>`,
+        internalSvg,
         gl
           ? `<line x1="${gl.x1}" y1="${gl.y1}" x2="${gl.x2}" y2="${gl.y2}" stroke="#334155" stroke-width="0.18" stroke-dasharray="0.6 0.35"/>`
           : '',
         notches,
         `</g>`,
-        `<text x="${tx}" y="${r1(item.yCm + h + 2.2)}" text-anchor="middle" font-size="1.5" fill="#0f172a">${safeName} (${item.geometry.widthCm}×${item.geometry.heightCm} cm)</text>`,
+        `<text x="${tx}" y="${labelBaseY}" text-anchor="middle" font-size="1.5" fill="#0f172a">${safeName} (${item.geometry.widthCm}×${item.geometry.heightCm} cm)</text>`,
+        `<text x="${tx}" y="${r1(labelBaseY + 1.9)}" text-anchor="middle" font-size="1.2" fill="#475569">${fabText}${cutSummary ? ` · ${cutSummary}` : ''}</text>`,
       ].join('');
     })
     .join('\n');

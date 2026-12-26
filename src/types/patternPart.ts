@@ -98,6 +98,38 @@ export interface PatternPoint {
   label?: string;
 }
 
+export type InternalPatternLineKind =
+  | 'dart'
+  | 'boning'
+  | 'panel_seam'
+  | 'princess_line'
+  | 'bust_cup'
+  | 'lining_line'
+  | 'fold_line'
+  | 'zone_note';
+
+export interface InternalPatternLine {
+  id: string;
+  kind: InternalPatternLineKind;
+  labelAr?: string;
+  points: Array<{ x: number; y: number }>;
+}
+
+export interface CutSpec {
+  cutMain: number;
+  cutLining: number;
+  cutInterfacing: number;
+  onFold: boolean;
+  mirrorPair: boolean;
+  noteAr?: string;
+}
+
+export interface FabricBadge {
+  fabricNameAr: string;
+  stretchPercent: number;
+  isSheerOrLace?: boolean;
+}
+
 export interface PatternPartParams {
   fabricSpecific: string;
   stretchPercent: number;
@@ -111,6 +143,11 @@ export interface PatternPartParams {
   lengthCm?: number;
   seamAllowanceCm: number;
   easeCm: number;
+  includeDarts?: boolean;
+  includeBoning?: boolean;
+  corsetPanels?: 2 | 3 | 4;
+  includeLining?: boolean;
+  cutSpec?: CutSpec;
 }
 
 export interface PatternPartGeometry {
@@ -120,6 +157,7 @@ export interface PatternPartGeometry {
   heightCm: number;
   grainline?: { x1: number; y1: number; x2: number; y2: number };
   notches?: Array<{ x: number; y: number; label?: string }>;
+  internalLines?: InternalPatternLine[];
 }
 
 export interface SavedPatternPart {
@@ -136,6 +174,8 @@ export interface SavedPatternPart {
   params: PatternPartParams;
   geometry: PatternPartGeometry;
   notesAr: string;
+  cutSpec?: CutSpec;
+  fabricBadge?: FabricBadge;
   partFileId?: string;
   svgFileId?: string;
   createdAt: string;

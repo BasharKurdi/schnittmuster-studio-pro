@@ -6,6 +6,8 @@ import {
   getSlotLabelAr,
   mapLabelToPatternSlot,
   type BaseMeasurements,
+  type CutSpec,
+  type FabricBadge,
   type PatternAnchors,
   type PatternPartGeometry,
   type PatternPartParams,
@@ -15,8 +17,11 @@ import {
 } from '../types/patternPart';
 import {
   buildStandalonePartSvg,
+  computeFabricBadge,
   computeSeamAllowanceSvgPath,
   generateCadPart,
+  getDefaultCutSpecForSlot,
+  getInternalLineStyle,
   recomputeGeometryFromPoints,
   type EntryFormContext,
 } from '../utils/cadPartGenerator';
@@ -85,10 +90,15 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
   const [initialParams, setInitialParams] = useState<PatternPartParams>(() => generateCadPart(initialSlot, entryContext).params);
   const [geometry, setGeometry] = useState<PatternPartGeometry>(() => generateCadPart(initialSlot, entryContext).geometry);
   const [anchors, setAnchors] = useState<PatternAnchors>(() => generateCadPart(initialSlot, entryContext).anchors);
+  const [cutSpec, setCutSpec] = useState<CutSpec>(() => getDefaultCutSpecForSlot(initialSlot));
+  const [fabricBadge, setFabricBadge] = useState<FabricBadge>(() =>
+    computeFabricBadge(entryContext.fabricSpecific, entryContext.stretchPercent),
+  );
 
   const [history, setHistory] = useState<PatternPoint[][]>([]);
   const [hasManualEdits, setHasManualEdits] = useState<boolean>(false);
   const [showParams, setShowParams] = useState<boolean>(true);
+  const [showSewingCut, setShowSewingCut] = useState<boolean>(false);
   const [showMeasurements, setShowMeasurements] = useState<boolean>(false);
 
   const [savedParts, setSavedParts] = useState<SavedPatternPart[]>([]);
@@ -113,6 +123,8 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
     setInitialParams(gen.params);
     setGeometry(gen.geometry);
     setAnchors(gen.anchors);
+    setCutSpec(gen.cutSpec);
+    setFabricBadge(gen.fabricBadge);
     setHistory([]);
     setHasManualEdits(false);
     setSendAsAiCorrection(false);
@@ -172,8 +184,18 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
     setInitialParams(gen.params);
     setGeometry(gen.geometry);
     setAnchors(gen.anchors);
+    setCutSpec(gen.cutSpec);
+    setFabricBadge(gen.fabricBadge);
     setHistory([]);
     setHasManualEdits(false);
+  };
+
+  const handleCutSpecChange = (patch: Partial<CutSpec>) => {
+    const nextCut: CutSpec = { ...cutSpec, ...patch };
+    setCutSpec(nextCut);
+    const nextParams: PatternPartParams = { ...params, cutSpec: nextCut };
+    setParams(nextParams);
+    rebuildFromFormula(slot, baseMeasurements, nextParams, true);
   };
 
   const handleParamChange = <K extends keyof PatternPartParams>(key: K, val: PatternPartParams[K]) => {
@@ -292,9 +314,11 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
       verified,
       baseMeasurements,
       anchors,
-      params,
+      params: { ...params, cutSpec },
       geometry,
       notesAr: notesAr.trim(),
+      cutSpec,
+      fabricBadge: { ...fabricBadge, stretchPercent: params.stretchPercent },
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -389,6 +413,10 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
       setParams(fullPart.params);
       setInitialParams(fullPart.params);
     }
+    setCutSpec(fullPart.cutSpec || fullPart.params?.cutSpec || getDefaultCutSpecForSlot(fullPart.slot));
+    setFabricBadge(
+      fullPart.fabricBadge || computeFabricBadge(fullPart.params?.fabricSpecific, fullPart.params?.stretchPercent),
+    );
     if (fullPart.geometry && Array.isArray(fullPart.geometry.points) && fullPart.geometry.points.length >= 3) {
       setGeometry(fullPart.geometry);
       setAnchors(fullPart.anchors || {});
@@ -485,6 +513,28 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
               />
             )}
             <path d={geometry.svgPath} fill={`${color}20`} stroke={color} strokeWidth="0.32" />
+            {(geometry.internalLines || []).map((line) => {
+              if (!line.points || line.points.length < 2) return null;
+              const st = getInternalLineStyle(line.kind);
+              const ptsStr = line.points.map((p) => `${p.x},${p.y}`).join(' ');
+              const mid = line.points[Math.floor(line.points.length / 2)];
+              return (
+                <g key={line.id}>
+                  <polyline
+                    points={ptsStr}
+                    fill="none"
+                    stroke={st.stroke}
+                    strokeWidth={st.strokeWidth}
+                    strokeDasharray={st.dash}
+                  />
+                  {line.kind === 'fold_line' && line.labelAr && (
+                    <text x={mid.x + 1.1} y={mid.y} fontSize="1.3" fill={st.stroke}>
+                      {line.labelAr}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
             {geometry.grainline && (
               <line
                 x1={geometry.grainline.x1}
@@ -516,6 +566,17 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
             ))}
           </g>
         </svg>
+
+        {/* Compact Legend for internal lines */}
+        {(geometry.internalLines || []).length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[9px] text-slate-600 px-0.5">
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-0.5 bg-red-600 inline-block" />بنس/برنسيس</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-0.5 bg-blue-600 inline-block" />عظام</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-0.5 bg-purple-600 inline-block" />قوس الصدر</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-0.5 bg-green-600 inline-block" />بطانة</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-0.5 bg-slate-900 inline-block" />خط الطي</span>
+          </div>
+        )}
 
         {/* Action bar */}
         <div className="flex flex-wrap items-center gap-1 pt-0.5">
@@ -556,6 +617,129 @@ export const CadPartPanel: React.FC<CadPartPanelProps> = ({
         {hasManualEdits && (
           <div className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
             تنبيه: تعديل الأرقام أدناه سيعيد بناء القطعة من المعادلة.
+          </div>
+        )}
+      </div>
+
+      {/* 2.5 Collapsible Sewing, Cut Counts & Fabric Badge */}
+      <div className="rounded-lg border border-slate-200 p-2 space-y-2">
+        <button
+          type="button"
+          onClick={() => setShowSewingCut((v) => !v)}
+          className="w-full flex items-center justify-between text-[11px] font-bold text-slate-700 cursor-pointer"
+        >
+          <span>تفاصيل الخياطة والقص</span>
+          <span>{showSewingCut ? '▲' : '▼'}</span>
+        </button>
+        {showSewingCut && (
+          <div className="space-y-2 text-[10px]">
+            <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={params.includeDarts !== false}
+                  onChange={(e) => handleParamChange('includeDarts', e.target.checked)}
+                />
+                <span>بنس</span>
+              </label>
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(params.includeBoning)}
+                  onChange={(e) => handleParamChange('includeBoning', e.target.checked)}
+                />
+                <span>عظام كورسيه</span>
+              </label>
+              {slot === 'corset' && (
+                <select
+                  value={params.corsetPanels || 3}
+                  onChange={(e) => handleParamChange('corsetPanels', Number(e.target.value) as 2 | 3 | 4)}
+                  className="rounded border border-slate-200 px-1 py-0.5 text-[10px] bg-white"
+                >
+                  <option value={2}>2 ألواح / نصف</option>
+                  <option value={3}>3 ألواح / نصف</option>
+                  <option value={4}>4 ألواح / نصف</option>
+                </select>
+              )}
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(params.includeLining)}
+                  onChange={(e) => handleParamChange('includeLining', e.target.checked)}
+                />
+                <span>بطانة</span>
+              </label>
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cutSpec.onFold}
+                  onChange={(e) => handleCutSpecChange({ onFold: e.target.checked })}
+                />
+                <span>على طيّة القماش</span>
+              </label>
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cutSpec.mirrorPair}
+                  onChange={(e) => handleCutSpecChange({ mirrorPair: e.target.checked })}
+                />
+                <span>زوج متناظر</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              <label className="flex flex-col gap-0.5">
+                <span className="text-slate-500">أساسي</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={20}
+                  value={cutSpec.cutMain}
+                  onChange={(e) => handleCutSpecChange({ cutMain: Math.max(0, Number(e.target.value)) })}
+                  className="rounded border border-slate-200 px-1.5 py-0.5 text-xs"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5">
+                <span className="text-slate-500">بطانة</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={20}
+                  value={cutSpec.cutLining}
+                  onChange={(e) => handleCutSpecChange({ cutLining: Math.max(0, Number(e.target.value)) })}
+                  className="rounded border border-slate-200 px-1.5 py-0.5 text-xs"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5">
+                <span className="text-slate-500">فازلين</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={20}
+                  value={cutSpec.cutInterfacing}
+                  onChange={(e) => handleCutSpecChange({ cutInterfacing: Math.max(0, Number(e.target.value)) })}
+                  className="rounded border border-slate-200 px-1.5 py-0.5 text-xs"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
+              <input
+                type="text"
+                value={fabricBadge.fabricNameAr}
+                onChange={(e) => setFabricBadge((fb) => ({ ...fb, fabricNameAr: e.target.value }))}
+                placeholder="اسم القماش (مثلاً: دانتيل)"
+                className="flex-1 min-w-0 rounded border border-slate-200 px-1.5 py-1 text-[11px]"
+              />
+              <label className="inline-flex items-center gap-1 shrink-0 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(fabricBadge.isSheerOrLace)}
+                  onChange={(e) => setFabricBadge((fb) => ({ ...fb, isSheerOrLace: e.target.checked }))}
+                />
+                <span>شفاف / دانتيل</span>
+              </label>
+            </div>
           </div>
         )}
       </div>

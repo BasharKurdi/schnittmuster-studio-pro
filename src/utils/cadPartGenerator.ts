@@ -2,11 +2,16 @@ import { offsetPolygon, polylineLength, type Pt } from '../studio/geometry';
 import {
   DEFAULT_BASE_MEASUREMENTS,
   type BaseMeasurements,
+  type CutSpec,
+  type FabricBadge,
+  type InternalPatternLine,
+  type InternalPatternLineKind,
   type PatternAnchors,
   type PatternPartGeometry,
   type PatternPartParams,
   type PatternPoint,
   type PatternSlot,
+  type SavedPatternPart,
 } from '../types/patternPart';
 
 export interface EntryFormContext {
@@ -179,6 +184,100 @@ export function computeAnchorsForSlot(slot: PatternSlot, points: PatternPoint[])
   }
 }
 
+const FABRIC_NAME_AR_MAP: Record<string, string> = {
+  cotton: 'قطن',
+  linen: 'كتان',
+  satin: 'ساتان',
+  silk: 'حرير',
+  chiffon: 'شيفون',
+  tulle: 'تول',
+  lace: 'دانتيل',
+  organza: 'أورجانزا',
+  wool: 'صوف',
+  denim: 'جينز',
+  leather: 'جلد',
+  jersey: 'جيرسي',
+  velvet: 'مخمل',
+  crepe: 'كريب',
+  scuba: 'سكوبا',
+};
+
+export function computeFabricBadge(fabricSpecific?: string, stretchPercent?: number): FabricBadge {
+  const key = String(fabricSpecific || 'cotton').trim().toLowerCase();
+  const stretch = Math.round(clamp(Number(stretchPercent ?? 0), 0, 50));
+  const fabricNameAr = FABRIC_NAME_AR_MAP[key] || (fabricSpecific && fabricSpecific.trim() ? fabricSpecific.trim() : 'قطن');
+  const isSheerOrLace = /lace|tulle|organza|chiffon|sheer|mesh|دانتيل|تول|شيفون|أورجانزا|شفاف/i.test(
+    `${key} ${fabricNameAr}`,
+  );
+  return { fabricNameAr, stretchPercent: stretch, isSheerOrLace };
+}
+
+export function getDefaultCutSpecForSlot(slot: PatternSlot): CutSpec {
+  switch (slot) {
+    case 'collar':
+      return { cutMain: 2, cutLining: 0, cutInterfacing: 1, onFold: true, mirrorPair: false };
+    case 'neckline':
+      return { cutMain: 1, cutLining: 0, cutInterfacing: 1, onFold: true, mirrorPair: false };
+    case 'bodice':
+      return { cutMain: 1, cutLining: 1, cutInterfacing: 0, onFold: true, mirrorPair: false };
+    case 'corset':
+      return { cutMain: 2, cutLining: 2, cutInterfacing: 2, onFold: false, mirrorPair: true };
+    case 'sleeve_right':
+    case 'sleeve_left':
+      return { cutMain: 1, cutLining: 0, cutInterfacing: 0, onFold: false, mirrorPair: false };
+    case 'skirt':
+      return { cutMain: 1, cutLining: 1, cutInterfacing: 0, onFold: true, mirrorPair: false };
+    case 'waistband':
+      return { cutMain: 1, cutLining: 0, cutInterfacing: 1, onFold: true, mirrorPair: false };
+    case 'train':
+      return { cutMain: 1, cutLining: 1, cutInterfacing: 0, onFold: true, mirrorPair: false };
+    case 'pocket':
+      return { cutMain: 2, cutLining: 0, cutInterfacing: 0, onFold: false, mirrorPair: true };
+    case 'closure_strip':
+      return { cutMain: 2, cutLining: 0, cutInterfacing: 2, onFold: false, mirrorPair: false };
+    default:
+      return { cutMain: 1, cutLining: 0, cutInterfacing: 0, onFold: false, mirrorPair: false };
+  }
+}
+
+export function formatCutSpecSummaryAr(cutSpec?: CutSpec): string {
+  if (!cutSpec) return '';
+  const parts: string[] = [];
+  if (cutSpec.cutMain > 0) parts.push(`${cutSpec.cutMain}× أساسي`);
+  if (cutSpec.cutLining > 0) parts.push(`${cutSpec.cutLining}× بطانة`);
+  if (cutSpec.cutInterfacing > 0) parts.push(`${cutSpec.cutInterfacing}× فازلين`);
+  if (cutSpec.onFold) parts.push('على الطي');
+  if (cutSpec.mirrorPair) parts.push('زوج متناظر');
+  return parts.join(' | ');
+}
+
+export function getInternalLineStyle(kind: InternalPatternLineKind): {
+  stroke: string;
+  dash?: string;
+  strokeWidth: number;
+  legendAr: string;
+} {
+  switch (kind) {
+    case 'dart':
+      return { stroke: '#dc2626', strokeWidth: 0.22, legendAr: 'بنس' };
+    case 'princess_line':
+      return { stroke: '#ef4444', dash: '1.2 0.5', strokeWidth: 0.24, legendAr: 'قصة برنسيس' };
+    case 'panel_seam':
+      return { stroke: '#b91c1c', dash: '0.9 0.45', strokeWidth: 0.24, legendAr: 'خياطة ألواح' };
+    case 'boning':
+      return { stroke: '#2563eb', dash: '1.4 0.4 0.3 0.4', strokeWidth: 0.24, legendAr: 'عظام كورسيه' };
+    case 'bust_cup':
+      return { stroke: '#9333ea', dash: '0.7 0.45', strokeWidth: 0.24, legendAr: 'قوس الصدر' };
+    case 'lining_line':
+      return { stroke: '#16a34a', dash: '0.9 0.45', strokeWidth: 0.24, legendAr: 'حد البطانة' };
+    case 'fold_line':
+      return { stroke: '#0f172a', dash: '1.6 0.4 0.3 0.4', strokeWidth: 0.28, legendAr: 'خط الطي' };
+    case 'zone_note':
+    default:
+      return { stroke: '#64748b', dash: '0.6 0.4', strokeWidth: 0.18, legendAr: 'خط إرشادي' };
+  }
+}
+
 export function getDefaultParamsForSlot(slot: PatternSlot, ctx: EntryFormContext): PatternPartParams {
   const stretch = clamp(Number(ctx.stretchPercent ?? 0), 0, 50);
   const fit = ctx.fit || 'regular';
@@ -186,6 +285,9 @@ export function getDefaultParamsForSlot(slot: PatternSlot, ctx: EntryFormContext
   const easeCm = r1(stretch >= 20 ? Math.max(-2, baseEase - 4) : baseEase);
   const lengthMap: Record<string, number> = { mini: 50, midi: 75, maxi: 105, floor: 118 };
   const skirtLen = lengthMap[ctx.lengthPreset || 'midi'] || 75;
+  const cutSpec = getDefaultCutSpecForSlot(slot);
+  const rawPanels = Number(ctx.corsetPanels ?? 6);
+  const panelsPerHalf: 2 | 3 | 4 = rawPanels >= 8 ? 4 : rawPanels <= 4 ? 2 : 3;
 
   return {
     fabricSpecific: ctx.fabricSpecific || 'cotton',
@@ -200,6 +302,11 @@ export function getDefaultParamsForSlot(slot: PatternSlot, ctx: EntryFormContext
     lengthCm: slot === 'skirt' ? skirtLen : slot === 'train' ? 95 : 42,
     seamAllowanceCm: 1.5,
     easeCm,
+    includeDarts: slot === 'bodice' || slot === 'skirt',
+    includeBoning: slot === 'corset',
+    corsetPanels: panelsPerHalf,
+    includeLining: cutSpec.cutLining > 0,
+    cutSpec,
   };
 }
 
@@ -464,6 +571,142 @@ export function generateCadPart(
     y2: r1(Math.min(norm.heightCm - 1, norm.heightCm * 0.82)),
   };
 
+  const cutSpec: CutSpec = params.cutSpec || getDefaultCutSpecForSlot(slot);
+  const fabricBadge: FabricBadge = computeFabricBadge(params.fabricSpecific, params.stretchPercent);
+  const internalLines: InternalPatternLine[] = [];
+
+  if (cutSpec.onFold) {
+    internalLines.push({
+      id: `${slot}_fold`,
+      kind: 'fold_line',
+      labelAr: 'خط الطي',
+      points: [
+        { x: 0.2, y: r1(Math.min(4, norm.heightCm * 0.12)) },
+        { x: 0.2, y: r1(Math.max(norm.heightCm - 2, norm.heightCm * 0.88)) },
+      ],
+    });
+  }
+
+  if (slot === 'bodice') {
+    const bustApexX = r1(norm.widthCm * 0.44);
+    const bustApexY = r1(norm.heightCm * 0.56);
+    if (params.includeDarts !== false) {
+      internalLines.push({
+        id: 'bodice_waist_dart',
+        kind: 'dart',
+        labelAr: 'بنس الخصر',
+        points: [
+          { x: r1(bustApexX - 1.4), y: norm.heightCm },
+          { x: bustApexX, y: bustApexY },
+          { x: r1(bustApexX + 1.4), y: norm.heightCm },
+        ],
+      });
+      internalLines.push({
+        id: 'bodice_bust_dart',
+        kind: 'dart',
+        labelAr: 'بنس الصدر',
+        points: [
+          { x: norm.widthCm, y: r1(bustApexY - 1.5) },
+          { x: r1(bustApexX + 1.8), y: bustApexY },
+          { x: norm.widthCm, y: r1(bustApexY + 1.5) },
+        ],
+      });
+      internalLines.push({
+        id: 'bodice_princess',
+        kind: 'princess_line',
+        labelAr: 'قصة برنسيس',
+        points: [
+          { x: r1(norm.widthCm * 0.48), y: 2.0 },
+          { x: bustApexX, y: bustApexY },
+          { x: bustApexX, y: norm.heightCm },
+        ],
+      });
+    }
+  } else if (slot === 'corset') {
+    const panels = params.corsetPanels || 3;
+    const waistY = r1(norm.heightCm * 0.68);
+    const bustY = r1(norm.heightCm * 0.34);
+    internalLines.push({
+      id: 'corset_waist_line',
+      kind: 'zone_note',
+      labelAr: 'خط الخصر',
+      points: [
+        { x: 0.4, y: waistY },
+        { x: r1(norm.widthCm - 0.4), y: waistY },
+      ],
+    });
+    for (let i = 1; i < panels; i++) {
+      const xPos = r1((norm.widthCm * i) / panels);
+      internalLines.push({
+        id: `corset_panel_seam_${i}`,
+        kind: 'panel_seam',
+        labelAr: `فاصل ${i}`,
+        points: [
+          { x: xPos, y: 0.8 },
+          { x: xPos, y: norm.heightCm - 0.4 },
+        ],
+      });
+      if (params.includeBoning !== false) {
+        internalLines.push({
+          id: `corset_boning_${i}`,
+          kind: 'boning',
+          labelAr: 'عظم',
+          points: [
+            { x: r1(xPos + 0.45), y: 1.4 },
+            { x: r1(xPos + 0.45), y: r1(norm.heightCm - 1.2) },
+          ],
+        });
+      }
+    }
+    if (params.includeBoning !== false) {
+      internalLines.push({
+        id: 'corset_boning_center',
+        kind: 'boning',
+        labelAr: 'عظم',
+        points: [
+          { x: r1(norm.widthCm * 0.5), y: 1.4 },
+          { x: r1(norm.widthCm * 0.5), y: r1(norm.heightCm - 1.2) },
+        ],
+      });
+    }
+    internalLines.push({
+      id: 'corset_bust_cup',
+      kind: 'bust_cup',
+      labelAr: 'قوس الصدر',
+      points: [
+        { x: r1(norm.widthCm * 0.18), y: bustY },
+        { x: r1(norm.widthCm * 0.5), y: r1(bustY + 3.2) },
+        { x: r1(norm.widthCm * 0.82), y: bustY },
+      ],
+    });
+  } else if (slot === 'skirt') {
+    if (params.includeDarts !== false) {
+      const dartX = r1(norm.widthCm * 0.28);
+      internalLines.push({
+        id: 'skirt_waist_dart',
+        kind: 'dart',
+        labelAr: 'بنس الخصر',
+        points: [
+          { x: r1(dartX - 1.2), y: 0.6 },
+          { x: dartX, y: r1(Math.min(13, norm.heightCm * 0.22)) },
+          { x: r1(dartX + 1.2), y: 0.6 },
+        ],
+      });
+    }
+    if (params.includeLining !== false) {
+      const liningY = r1(Math.max(10, norm.heightCm - 3));
+      internalLines.push({
+        id: 'skirt_lining_line',
+        kind: 'lining_line',
+        labelAr: 'حد البطانة (-3 سم)',
+        points: [
+          { x: 0.5, y: liningY },
+          { x: r1(norm.widthCm - 0.5), y: liningY },
+        ],
+      });
+    }
+  }
+
   const geometry: PatternPartGeometry = {
     points: norm.points,
     svgPath: buildSvgPathFromPoints(norm.points),
@@ -471,10 +714,11 @@ export function generateCadPart(
     heightCm: norm.heightCm,
     grainline,
     notches: shiftedNotches,
+    internalLines,
   };
 
   const anchors = computeAnchorsForSlot(slot, norm.points);
-  return { baseMeasurements: m, params, geometry, anchors };
+  return { baseMeasurements: m, params: { ...params, cutSpec }, geometry, anchors, cutSpec, fabricBadge };
 }
 
 export function recomputeGeometryFromPoints(
@@ -495,9 +739,82 @@ export function recomputeGeometryFromPoints(
       x2: r1(norm.widthCm * 0.5),
       y2: r1(Math.min(norm.heightCm - 1, norm.heightCm * 0.82)),
     },
+    internalLines: prevGeometry.internalLines,
   };
   const anchors = computeAnchorsForSlot(slot, norm.points);
   return { geometry, anchors };
+}
+
+/**
+ * Splits a corset pattern part into numbered individual panels (e.g. for printing and cutting layouts).
+ */
+export function splitCorsetIntoPanels(part: SavedPatternPart): SavedPatternPart[] {
+  const panels = part.params?.corsetPanels || 3;
+  const totalW = Math.max(8, part.geometry?.widthCm || 24);
+  const totalH = Math.max(18, part.geometry?.heightCm || 34);
+  const panelW = r1(totalW / panels);
+  const panelNames = ['أمام وسط', 'أمام جانب', 'جانب', 'خلف جانب'];
+
+  return Array.from({ length: panels }, (_, idx) => {
+    const labelSuffix = panelNames[idx] || `لوحة ${idx + 1}`;
+    const inset = r1(Math.min(1.2, panelW * 0.1));
+    const pts: PatternPoint[] = [
+      { x: 0, y: 0.6 },
+      { x: r1(panelW * 0.5), y: 0, curve: true },
+      { x: panelW, y: 0.6 },
+      { x: r1(panelW - inset), y: r1(totalH * 0.68), curve: true },
+      { x: panelW, y: totalH },
+      { x: 0, y: totalH },
+      { x: inset, y: r1(totalH * 0.68), curve: true },
+    ];
+    const norm = normalizePointsToOrigin(pts);
+    const panelCutSpec: CutSpec = {
+      cutMain: idx === 0 && part.cutSpec?.onFold ? 1 : 2,
+      cutLining: idx === 0 && part.cutSpec?.onFold ? 1 : 2,
+      cutInterfacing: idx === 0 && part.cutSpec?.onFold ? 1 : 2,
+      onFold: idx === 0 && Boolean(part.cutSpec?.onFold),
+      mirrorPair: !(idx === 0 && Boolean(part.cutSpec?.onFold)),
+      noteAr: `لوحة ${idx + 1} من ${panels}`,
+    };
+    const panelInternal: InternalPatternLine[] =
+      part.params?.includeBoning !== false
+        ? [
+            {
+              id: `${part.id}_p${idx + 1}_boning`,
+              kind: 'boning',
+              labelAr: 'عظم',
+              points: [
+                { x: r1(norm.widthCm * 0.5), y: 1.5 },
+                { x: r1(norm.widthCm * 0.5), y: r1(norm.heightCm - 1.5) },
+              ],
+            },
+          ]
+        : [];
+    return {
+      ...part,
+      id: `${part.id}_panel_${idx + 1}`,
+      nameAr: `لوحة الكورسيه ${idx + 1} (${labelSuffix})`,
+      cutSpec: panelCutSpec,
+      geometry: {
+        points: norm.points,
+        svgPath: buildSvgPathFromPoints(norm.points),
+        widthCm: norm.widthCm,
+        heightCm: norm.heightCm,
+        grainline: {
+          x1: r1(norm.widthCm * 0.5),
+          y1: r1(norm.heightCm * 0.18),
+          x2: r1(norm.widthCm * 0.5),
+          y2: r1(norm.heightCm * 0.82),
+        },
+        notches: [
+          { x: inset, y: r1(totalH * 0.68), label: 'خصر' },
+          { x: r1(panelW - inset), y: r1(totalH * 0.68), label: 'خصر' },
+        ],
+        internalLines: panelInternal,
+      },
+      anchors: computeAnchorsForSlot('corset', norm.points),
+    };
+  });
 }
 
 export function buildStandalonePartSvg(
@@ -508,7 +825,7 @@ export function buildStandalonePartSvg(
 ): string {
   const pad = Math.max(3, seamAllowanceCm + 2);
   const vbW = r1(geometry.widthCm + pad * 2);
-  const vbH = r1(geometry.heightCm + pad * 2);
+  const vbH = r1(geometry.heightCm + pad * 2 + 2);
   const saPath = computeSeamAllowanceSvgPath(geometry.points, seamAllowanceCm);
   const gl = geometry.grainline;
   const notchesSvg = (geometry.notches || [])
@@ -516,6 +833,14 @@ export function buildStandalonePartSvg(
       (n) =>
         `<circle cx="${r1(n.x + pad)}" cy="${r1(n.y + pad)}" r="0.35" fill="#dc2626" />`,
     )
+    .join('');
+  const internalSvg = (geometry.internalLines || [])
+    .map((line) => {
+      if (!line.points || line.points.length < 2) return '';
+      const st = getInternalLineStyle(line.kind);
+      const ptsStr = line.points.map((p) => `${r1(p.x)},${r1(p.y)}`).join(' ');
+      return `<polyline points="${ptsStr}" fill="none" stroke="${st.stroke}" stroke-width="${st.strokeWidth}"${st.dash ? ` stroke-dasharray="${st.dash}"` : ''}/>`;
+    })
     .join('');
 
   return [
@@ -526,6 +851,7 @@ export function buildStandalonePartSvg(
       ? `<path d="${saPath}" fill="none" stroke="#94a3b8" stroke-width="0.18" stroke-dasharray="0.6 0.4"/>`
       : '',
     `<path d="${geometry.svgPath}" fill="${color}18" stroke="${color}" stroke-width="0.28"/>`,
+    internalSvg,
     gl
       ? `<line x1="${gl.x1}" y1="${gl.y1}" x2="${gl.x2}" y2="${gl.y2}" stroke="#334155" stroke-width="0.16" stroke-dasharray="0.5 0.3"/>`
       : '',
