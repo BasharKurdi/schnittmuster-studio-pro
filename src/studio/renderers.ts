@@ -122,11 +122,14 @@ export function buildSvgContent(
       }
       const lx = p.w * 0.5, cy = p.h * 0.5;
       const lbl = formatPieceCenterLabels(p, state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
-      const small = p.h < 10;
-      const step = small ? 1.5 : 2.1;
-      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy - step).toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${small ? 1.25 : 1.75}" font-weight="700">${escHtml(lbl.name)}</text>`);
-      parts.push(`<text x="${lx.toFixed(2)}" y="${cy.toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${small ? 1.05 : 1.35}" font-weight="600">${escHtml(lbl.size)}</text>`);
-      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy + step).toFixed(2)}" text-anchor="middle" fill="${c.muted}" font-size="${small ? 1.0 : 1.2}">${escHtml(lbl.cut)}</text>`);
+      const fitScale = Math.max(0.55, Math.min(1.0, Math.min((p.w || 10) / 16, (p.h || 10) / 12)));
+      const nameFs = (forExport ? 2.5 : 2.1) * fitScale;
+      const sizeFs = (forExport ? 1.95 : 1.65) * fitScale;
+      const cutFs = (forExport ? 1.7 : 1.45) * fitScale;
+      const step = Math.max(1.5, nameFs * 1.15);
+      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy - step).toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${nameFs.toFixed(2)}" font-weight="700">${escHtml(lbl.name)}</text>`);
+      parts.push(`<text x="${lx.toFixed(2)}" y="${cy.toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${sizeFs.toFixed(2)}" font-weight="600">${escHtml(lbl.size)}</text>`);
+      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy + step).toFixed(2)}" text-anchor="middle" fill="${c.muted}" font-size="${cutFs.toFixed(2)}">${escHtml(lbl.cut)}</text>`);
       parts.push('</g>');
     }
   } else {
@@ -272,11 +275,14 @@ export function buildSvgContent(
       }
       const lx = p.w * 0.5, cy = p.h * 0.5;
       const lbl = formatPieceCenterLabels(p, state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
-      const small = p.h < 10;
-      const step = small ? 1.55 : 2.15;
-      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy - step).toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${small ? 1.25 : 1.75}" font-weight="700">${escHtml(lbl.name)}</text>`);
-      parts.push(`<text x="${lx.toFixed(2)}" y="${cy.toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${small ? 1.05 : 1.35}" font-weight="600">${escHtml(lbl.size)}</text>`);
-      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy + step).toFixed(2)}" text-anchor="middle" fill="${c.muted}" font-size="${small ? 1.0 : 1.2}">${escHtml(lbl.cut)}</text>`);
+      const fitScale = Math.max(0.55, Math.min(1.0, Math.min((p.w || 10) / 16, (p.h || 10) / 12)));
+      const nameFs = (forExport ? 2.5 : 2.1) * fitScale;
+      const sizeFs = (forExport ? 1.95 : 1.65) * fitScale;
+      const cutFs = (forExport ? 1.7 : 1.45) * fitScale;
+      const step = Math.max(1.5, nameFs * 1.15);
+      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy - step).toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${nameFs.toFixed(2)}" font-weight="700">${escHtml(lbl.name)}</text>`);
+      parts.push(`<text x="${lx.toFixed(2)}" y="${cy.toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${sizeFs.toFixed(2)}" font-weight="600">${escHtml(lbl.size)}</text>`);
+      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy + step).toFixed(2)}" text-anchor="middle" fill="${c.muted}" font-size="${cutFs.toFixed(2)}">${escHtml(lbl.cut)}</text>`);
       parts.push('</g>');
     }
   }

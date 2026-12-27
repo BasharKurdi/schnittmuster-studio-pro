@@ -486,3 +486,129 @@ export function formatPieceCenterLabels(piece: any, activeSize: string, lang: 'a
 
   return { name, size, cut, pdfName, pdfSize, pdfCut };
 }
+
+/**
+ * Resolves the real garment type slug for export filenames & PDF headers
+ * (e.g. "jacket" instead of fallback "shirt" when a jacket was detected from a photo).
+ */
+export function resolveExportGarmentSlug(state: any): string {
+  const planCat = String(state?.photoPlan?.category || '').trim().toLowerCase();
+  const validPlanCats = new Set([
+    'jacket',
+    'coat',
+    'blazer',
+    'vest',
+    'hoodie',
+    'dress',
+    'skirt',
+    'pants',
+    'abaya',
+    'kaftan',
+    'shirt',
+    'tshirt',
+    'blouse',
+    'jumpsuit',
+    'top',
+  ]);
+  if (planCat && validPlanCats.has(planCat)) {
+    return planCat;
+  }
+  const base = String(state?.garment || 'pattern')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_');
+  return base || 'pattern';
+}
+
+/**
+ * Packs pattern pieces side-by-side across the full target sheet width (shelf packing)
+ * so pieces are not stacked in a single column on the left and fewer pieces cross page borders.
+ * Returns a new layout object without mutating the interactive canvas layout.
+ */
+export function packLayoutForExport(
+  layout: { pieces: any[]; width: number; height: number },
+  targetWidthCm: number,
+  options?: { pageHeightCm?: number; headerReserveCm?: number; gapCm?: number; marginXCm?: number },
+): { pieces: any[]; width: number; height: number } {
+  const rawPieces = Array.isArray(layout?.pieces) ? layout.pieces : [];
+  if (rawPieces.length === 0) return layout;
+
+  const marginX = options?.marginXCm ?? 1.2;
+  const headerReserve = options?.headerReserveCm ?? 13.5; // Space for 10x10cm calibration box & title
+  const gap = options?.gapCm ?? 1.8;
+  const pageH = options?.pageHeightCm || 0;
+  const maxContentW = Math.max(40, targetWidthCm - marginX * 2);
+
+  // Clone pieces so we never mutate interactive canvas positions; sort tallest first for compact rows
+  const items = rawPieces
+    .map((p, origIdx) => ({
+      origIdx,
+      piece: { ...p },
+      w: Math.max(1, Number(p?.w) || 10),
+      h: Math.max(1, Number(p?.h) || 10),
+    }))
+    .sort((a, b) => (b.h - a.h) || (b.w - a.w) || (a.origIdx - b.origIdx));
+
+  interface Shelf {
+    y: number;
+    height: number;
+    cursorX: number;
+  }
+
+  const shelves: Shelf[] = [];
+
+  for (const item of items) {
+    // Try placing into an existing shelf with enough horizontal room & compatible height
+    let placed = false;
+    for (const shelf of shelves) {
+      if (shelf.cursorX + item.w <= marginX + maxContentW && item.h <= shelf.height + 1.5) {
+        item.piece.x = shelf.cursorX;
+        item.piece.y = shelf.y;
+        shelf.cursorX += item.w + gap;
+        if (item.h > shelf.height) shelf.height = item.h;
+        placed = true;
+        break;
+      }
+    }
+
+    if (!placed) {
+      let nextY = shelves.length === 0
+        ? headerReserve
+        : shelves[shelves.length - 1].y + shelves[shelves.length - 1].height + gap;
+
+      // Page-edge awareness: if a piece fits on a single page height, avoid slicing it across a horizontal page break
+      if (pageH > 0 && item.h <= pageH - 2.0) {
+        const pageIdx = Math.floor(nextY / pageH);
+        const pageBottom = (pageIdx + 1) * pageH;
+        if (nextY + item.h > pageBottom && nextY > pageIdx * pageH + 1.0) {
+          nextY = pageBottom + 1.5;
+        }
+      }
+
+      const newShelf: Shelf = {
+        y: nextY,
+        height: item.h,
+        cursorX: marginX + item.w + gap,
+      };
+      item.piece.x = marginX;
+      item.piece.y = nextY;
+      shelves.push(newShelf);
+    }
+  }
+
+  let maxRight = 25;
+  let maxBottom = headerReserve + 5;
+  for (const item of items) {
+    const r = (Number(item.piece.x) || 0) + item.w;
+    const b = (Number(item.piece.y) || 0) + item.h;
+    if (r > maxRight) maxRight = r;
+    if (b > maxBottom) maxBottom = b;
+  }
+
+  return {
+    pieces: items.map((i) => i.piece),
+    width: Math.max(maxRight + marginX, 30),
+    height: Math.max(maxBottom + 3.0, 25),
+  };
+}
+

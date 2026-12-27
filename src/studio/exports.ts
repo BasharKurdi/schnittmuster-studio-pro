@@ -1,7 +1,7 @@
 import { I18N } from './i18n';
 import { escHtml, type Pt } from './geometry';
 import { buildSvgContent, hexToRgb } from './renderers';
-import { formatPieceCenterLabels } from './patternValidation';
+import { formatPieceCenterLabels, packLayoutForExport, resolveExportGarmentSlug } from './patternValidation';
 
 export const isFramedEnv = (() => {
   try {
@@ -423,11 +423,22 @@ export function createExportManager(
   function exportLayeredPDF(mode: 'a4' | 'a0' | 'beamer') {
     const multi = getMultiLayouts();
     const isMulti = state.multiSizeEnabled && multi.length >= 2;
-    const layout = isMulti ? multi[multi.length - 1] : getLayout();
+    const rawLayout = isMulti ? multi[multi.length - 1] : getLayout();
     const CM = 72 / 2.54;
     const isBeamer = mode === 'beamer';
     const isA0 = mode === 'a0';
     const darkBg = isBeamer && state.beamerDark;
+    const garmentSlug = resolveExportGarmentSlug(state);
+    const garmentUpper = garmentSlug.toUpperCase();
+
+    // Pack single-size pieces side-by-side across full printable page width to save paper & reduce page-edge cuts
+    const layout = isMulti
+      ? rawLayout
+      : isA0
+        ? packLayoutForExport(rawLayout, 84.1 - 3.0, { pageHeightCm: 118.9 - 3.0, headerReserveCm: 13.5, gapCm: 1.8, marginXCm: 1.0 })
+        : isBeamer
+          ? packLayoutForExport(rawLayout, 82.0, { headerReserveCm: 13.5, gapCm: 2.0, marginXCm: 1.5 })
+          : packLayoutForExport(rawLayout, 72.0, { pageHeightCm: 26.7, headerReserveCm: 13.5, gapCm: 1.8, marginXCm: 1.2 });
 
     let pageWcm: number, pageHcm: number, marginCm: number, tileW: number, tileH: number, cols: number, rows: number;
     if (isBeamer) {
@@ -463,11 +474,57 @@ export function createExportManager(
     const cutW = isBeamer ? 2.0 : 0.85;
     const brandTxt = state.brand.name ? ` | ${state.brand.name}` : '';
 
-    const pageStreams: string[] = [];
+    // Filter out completely blank tiles so no empty pages are wasted in PDF
+    const allPiecesForBounds = isMulti ? multi.flatMap((ml) => ml.pieces || []) : (layout.pieces || []);
+    const activeTiles: Array<{ row: number; col: number }> = [];
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < cols; col++) {
+        if (isBeamer || (row === 0 && col === 0)) {
+          activeTiles.push({ row, col });
+          continue;
+        }
         const ox = col * stepW, oy = row * stepH;
-        const pageNum = row * cols + col + 1;
+        const pad = Math.max(state.seamAllowance || 0, state.hemAllowance || 0, 1.5);
+        const hasPieceOnTile = allPiecesForBounds.some((p: any) => {
+          const px1 = (p.x || 0) - pad;
+          const py1 = (p.y || 0) - pad;
+          const px2 = (p.x || 0) + (p.w || 0) + pad;
+          const py2 = (p.y || 0) + (p.h || 0) + pad;
+          return px2 >= ox && px1 <= ox + tileW && py2 >= oy && py1 <= oy + tileH;
+        });
+        if (hasPieceOnTile) {
+          activeTiles.push({ row, col });
+        }
+      }
+    }
+
+    const pushCenteredPieceLabels = (ops: string[], p: any, tx: (x: number) => string, ty: (y: number) => string) => {
+      const lbl = formatPieceCenterLabels(p, state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
+      const baseNamePt = isBeamer || isA0 ? 22 : 16;
+      const baseSizePt = isBeamer || isA0 ? 17 : 13;
+      const baseCutPt = isBeamer || isA0 ? 15 : 11.5;
+      // Scale down smoothly only on small/narrow pieces (e.g. waistband or pocket)
+      const pw = Math.max(4, Number(p.w) || 10);
+      const ph = Math.max(4, Number(p.h) || 10);
+      const fitScale = Math.max(0.55, Math.min(1.0, Math.min(pw / 16, ph / 12)));
+      const nameFontPt = Math.round(baseNamePt * fitScale * 10) / 10;
+      const sizeFontPt = Math.round(baseSizePt * fitScale * 10) / 10;
+      const cutFontPt = Math.round(baseCutPt * fitScale * 10) / 10;
+      const centerX = p.x + pw * 0.5;
+      const centerY = p.y + ph * 0.5;
+      const lineStep = Math.max(1.2, (nameFontPt * 1.35) / CM);
+      const estStartX = (text: string, fontPt: number) =>
+        Math.max(p.x + 0.5, centerX - ((text.length * fontPt * 0.27) / CM));
+      ops.push(`BT /F1 ${nameFontPt} Tf ${textFill} ${tx(estStartX(lbl.pdfName, nameFontPt))} ${ty(centerY - lineStep)} Td (${pdfEscape(lbl.pdfName)}) Tj ET`);
+      ops.push(`BT /F1 ${sizeFontPt} Tf ${textFill} ${tx(estStartX(lbl.pdfSize, sizeFontPt))} ${ty(centerY)} Td (${pdfEscape(lbl.pdfSize)}) Tj ET`);
+      ops.push(`BT /F1 ${cutFontPt} Tf ${subFill} ${tx(estStartX(lbl.pdfCut, cutFontPt))} ${ty(centerY + lineStep)} Td (${pdfEscape(lbl.pdfCut)}) Tj ET`);
+    };
+
+    const pageStreams: string[] = [];
+    const totalPages = Math.max(1, activeTiles.length);
+    activeTiles.forEach(({ row, col }, tileIdx) => {
+        const ox = col * stepW, oy = row * stepH;
+        const pageNum = tileIdx + 1;
         const ops: string[] = [];
         const tx = (x: number) => (MARGIN + (x - ox) * CM).toFixed(2);
         const ty = (y: number) => (PAGE_H - MARGIN - (y - oy) * CM).toFixed(2);
@@ -487,8 +544,8 @@ export function createExportManager(
             ops.push(`${(cx - 6).toFixed(2)} ${cy.toFixed(2)} m ${(cx + 6).toFixed(2)} ${cy.toFixed(2)} l S`);
             ops.push(`${cx.toFixed(2)} ${(cy - 6).toFixed(2)} m ${cx.toFixed(2)} ${(cy + 6).toFixed(2)} l S`);
           }
-          const hdr = `${state.brand.name || 'Pattern Studio Pro'} | ${mode.toUpperCase()} | ${state.garment.toUpperCase()} | Page ${pageNum}/${cols * rows} [R${row + 1}-C${col + 1}]`;
-          ops.push(`BT /F1 8 Tf ${subFill} ${(MARGIN + 4).toFixed(2)} ${(PAGE_H - MARGIN + 8).toFixed(2)} Td (${pdfEscape(hdr)}) Tj ET`);
+          const hdr = `${state.brand.name || 'Pattern Studio Pro'} | ${mode.toUpperCase()} | ${garmentUpper} | Page ${pageNum}/${totalPages} [R${row + 1}-C${col + 1}]`;
+          ops.push(`BT /F1 ${isA0 ? 11 : 8.5} Tf ${subFill} ${(MARGIN + 4).toFixed(2)} ${(PAGE_H - MARGIN + 8).toFixed(2)} Td (${pdfEscape(hdr)}) Tj ET`);
         }
         ops.push('Q EMC');
 
@@ -499,10 +556,10 @@ export function createExportManager(
         const calX = 3, calY = 2;
         ops.push(`${sewStroke} ${isBeamer ? 2.0 : 0.9} w`);
         ops.push(`${tx(calX)} ${ty(calY + 10)} ${(10 * CM).toFixed(2)} ${(10 * CM).toFixed(2)} re S`);
-        ops.push(`BT /F1 ${isBeamer ? 14 : 10} Tf ${textFill} ${tx(calX + 0.8)} ${ty(calY + 5)} Td (10 x 10 cm) Tj ET`);
+        ops.push(`BT /F1 ${isBeamer || isA0 ? 14 : 10} Tf ${textFill} ${tx(calX + 0.8)} ${ty(calY + 5)} Td (10 x 10 cm) Tj ET`);
         const sizeLbl = isMulti ? multi.map((x) => x.size).join(',') : state.activeSize;
-        ops.push(`BT /F1 ${isBeamer ? 18 : 12} Tf ${textFill} ${tx(calX + 12)} ${ty(calY + 3.5)} Td (${pdfEscape(`${state.garment.toUpperCase()} | Sizes: ${sizeLbl}${brandTxt}`)}) Tj ET`);
-        ops.push(`BT /F1 ${isBeamer ? 12 : 9} Tf ${subFill} ${tx(calX + 12)} ${ty(calY + 6.0)} Td (${pdfEscape(`Seam: ${state.seamAllowance.toFixed(1)} cm | Hem: ${state.hemAllowance.toFixed(1)} cm | 100% Scale | ${state.brand.tag || 'Layered PDF'}`)}) Tj ET`);
+        ops.push(`BT /F1 ${isBeamer || isA0 ? 18 : 12} Tf ${textFill} ${tx(calX + 12)} ${ty(calY + 3.5)} Td (${pdfEscape(`${garmentUpper} | Sizes: ${sizeLbl}${brandTxt}`)}) Tj ET`);
+        ops.push(`BT /F1 ${isBeamer || isA0 ? 12 : 9} Tf ${subFill} ${tx(calX + 12)} ${ty(calY + 6.0)} Td (${pdfEscape(`Seam: ${state.seamAllowance.toFixed(1)} cm | Hem: ${state.hemAllowance.toFixed(1)} cm | 100% Scale | ${state.brand.tag || 'Layered PDF'}`)}) Tj ET`);
         ops.push('EMC');
 
         if (isMulti) {
@@ -531,9 +588,7 @@ export function createExportManager(
               const [g1, g2] = p.grainline;
               ops.push(`${markStroke} ${isBeamer ? 1.4 : 0.7} w ${tx(p.x + g1[0])} ${ty(p.y + g1[1])} m ${tx(p.x + g2[0])} ${ty(p.y + g2[1])} l S`);
             }
-            const lx = p.x + p.w * 0.28, ly = p.y + Math.min(p.h * 0.42, Math.max(5.5, p.h * 0.36));
-            ops.push(`BT /F1 ${isBeamer ? 18 : 11} Tf ${textFill} ${tx(lx)} ${ty(ly)} Td (${pdfEscape(p.pdfName)}) Tj ET`);
-            ops.push(`BT /F1 ${isBeamer ? 13 : 8.5} Tf ${subFill} ${tx(lx)} ${ty(ly + (isBeamer ? 2.5 : 1.8))} Td (${pdfEscape(p.pdfCutLabel)}) Tj ET`);
+            pushCenteredPieceLabels(ops, p, tx, ty);
           }
           ops.push('EMC');
         } else {
@@ -580,26 +635,14 @@ export function createExportManager(
               ops.push(`q 0.58 0.20 0.92 RG ${isBeamer ? 1.4 : 0.75} w [4 3] 0 d ${tx(mx)} ${ty(my + mh)} ${(mw * CM).toFixed(2)} ${(mh * CM).toFixed(2)} re S Q`);
               ops.push(`BT /F1 ${isBeamer ? 11 : 8} Tf 0.58 0.20 0.92 rg ${tx(mx + 0.4)} ${ty(my + mh * 0.5)} Td (${pdfEscape('MOTIF: ' + (mm.label || ''))}) Tj ET`);
             }
-            const lbl = formatPieceCenterLabels(p, state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
-            const nameFontPt = isBeamer ? 16 : 10.5;
-            const subFontPt = isBeamer ? 12 : 8.5;
-            const centerX = p.x + p.w * 0.5;
-            const centerY = p.y + p.h * 0.5;
-            const lineStep = isBeamer ? 2.4 : 1.7;
-            // Approximate centered X offset in cm for Helvetica Type1 text
-            const estStartX = (text: string, fontPt: number) =>
-              Math.max(p.x + 0.6, centerX - ((text.length * fontPt * 0.26) / CM));
-            ops.push(`BT /F1 ${nameFontPt} Tf ${textFill} ${tx(estStartX(lbl.pdfName, nameFontPt))} ${ty(centerY - lineStep)} Td (${pdfEscape(lbl.pdfName)}) Tj ET`);
-            ops.push(`BT /F1 ${subFontPt} Tf ${textFill} ${tx(estStartX(lbl.pdfSize, subFontPt))} ${ty(centerY)} Td (${pdfEscape(lbl.pdfSize)}) Tj ET`);
-            ops.push(`BT /F1 ${subFontPt} Tf ${subFill} ${tx(estStartX(lbl.pdfCut, subFontPt))} ${ty(centerY + lineStep)} Td (${pdfEscape(lbl.pdfCut)}) Tj ET`);
+            pushCenteredPieceLabels(ops, p, tx, ty);
             ops.push('EMC');
           }
         }
 
         ops.push('Q');
         pageStreams.push(ops.join('\n'));
-      }
-    }
+    });
 
     const objects: string[] = [];
     const addObj = (body: string) => { objects.push(body); return objects.length; };
@@ -652,7 +695,7 @@ export function createExportManager(
     pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
 
     const sizeTag = isMulti ? 'MULTISIZE' : state.activeSize;
-    const fname = `pattern_${state.garment}_${sizeTag}_${mode.toUpperCase()}_layers.pdf`;
+    const fname = `pattern_${garmentSlug}_${sizeTag}_${mode.toUpperCase()}_layers.pdf`;
     const metaText = `${mode.toUpperCase()} PDF 1.5 · ${pageIds.length} ${pageIds.length === 1 ? 'page' : 'pages'} (${pageWcm.toFixed(1)}×${pageHcm.toFixed(1)} cm) · ${ocgEntries.length} Layers`;
     deliverExport({
       blob: new Blob([pdf], { type: 'application/pdf' }),
@@ -674,11 +717,13 @@ export function createExportManager(
   function exportSVG() {
     const multi = getMultiLayouts();
     const isMulti = state.multiSizeEnabled && multi.length >= 2;
-    const layout = isMulti ? multi[multi.length - 1] : getLayout();
+    const rawLayout = isMulti ? multi[multi.length - 1] : getLayout();
+    const layout = isMulti ? rawLayout : packLayoutForExport(rawLayout, 82.0, { headerReserveCm: 14.0, gapCm: 2.5, marginXCm: 2.5 });
+    const garmentSlug = resolveExportGarmentSlug(state);
     const svgInner = buildSvgContent(state, layout, multi, true);
     const svgStr = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${(layout.width * 10).toFixed(1)}mm" height="${(layout.height * 10).toFixed(1)}mm" viewBox="0 0 ${layout.width.toFixed(2)} ${layout.height.toFixed(2)}">\n${svgInner}\n</svg>`;
     const previewSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.max(layout.width, 20).toFixed(2)} ${Math.max(layout.height, 20).toFixed(2)}" style="width:100%;height:auto;max-height:330px;display:block;background:#ffffff;border-radius:6px;">${svgInner}</svg>`;
-    const fname = `pattern_${state.garment}_${isMulti ? 'MULTISIZE' : state.activeSize}_1to1.svg`;
+    const fname = `pattern_${garmentSlug}_${isMulti ? 'MULTISIZE' : state.activeSize}_1to1.svg`;
     deliverExport({
       blob: new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }),
       filename: fname,
@@ -691,7 +736,8 @@ export function createExportManager(
   }
 
   function exportDXF() {
-    const layout = getLayout();
+    const layout = packLayoutForExport(getLayout(), 82.0, { headerReserveCm: 14.0, gapCm: 2.5, marginXCm: 2.5 });
+    const garmentSlug = resolveExportGarmentSlug(state);
     const H = layout.height * 10;
     const mmX = (cm: number) => (cm * 10).toFixed(3);
     const mmY = (cm: number) => (H - cm * 10).toFixed(3);
@@ -722,7 +768,7 @@ export function createExportManager(
     };
 
     addPoly('SEAM', [[0, 0], [10, 0], [10, 10], [0, 10]], 3, 2, true);
-    addText('TEXT', 4, 7, '100x100mm', 10);
+    addText('TEXT', 4, 7, '100x100mm', 12);
 
     for (const p of layout.pieces) {
       addPoly('SEAM', p.sewPts, p.x, p.y, true);
@@ -741,16 +787,20 @@ export function createExportManager(
       }
       for (const ann of (p.annotations || [])) addText('TEXT', p.x + ann.p[0], p.y + ann.p[1], ann.text, 10);
       const lbl = formatPieceCenterLabels(p, state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
-      const cx = p.x + (p.w || 10) * 0.5;
-      const cy = p.y + (p.h || 10) * 0.5;
-      addText('TEXT', cx, cy - 2.0, lbl.pdfName, 12);
-      addText('TEXT', cx, cy, lbl.pdfSize, 10);
-      addText('TEXT', cx, cy + 2.0, lbl.pdfCut, 10);
+      const pw = Math.max(4, Number(p.w) || 10);
+      const ph = Math.max(4, Number(p.h) || 10);
+      const fitScale = Math.max(0.6, Math.min(1.0, Math.min(pw / 16, ph / 12)));
+      const cx = p.x + pw * 0.5;
+      const cy = p.y + ph * 0.5;
+      const stepCm = Math.max(1.5, 2.5 * fitScale);
+      addText('TEXT', cx, cy - stepCm, lbl.pdfName, Math.round(18 * fitScale));
+      addText('TEXT', cx, cy, lbl.pdfSize, Math.round(14 * fitScale));
+      addText('TEXT', cx, cy + stepCm, lbl.pdfCut, Math.round(13 * fitScale));
     }
 
     dxf.push('0', 'ENDSEC', '0', 'EOF', '');
     const dxfText = dxf.join('\r\n');
-    const fname = `pattern_${state.garment}_${state.activeSize}_CAD.dxf`;
+    const fname = `pattern_${garmentSlug}_${state.activeSize}_CAD.dxf`;
     const previewSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.max(layout.width, 20).toFixed(2)} ${Math.max(layout.height, 20).toFixed(2)}" style="width:100%;height:auto;max-height:280px;display:block;background:#ffffff;border-radius:6px;">${buildSvgContent(state, layout, getMultiLayouts(), true)}</svg>`;
     deliverExport({
       blob: new Blob([dxfText], { type: 'application/dxf' }),
@@ -764,9 +814,11 @@ export function createExportManager(
   }
 
   function exportAamaDXF() {
-    const layout = getLayout();
+    const garmentSlug = resolveExportGarmentSlug(state);
     const multiLayouts = getMultiLayouts();
-    const allLayouts = state.multiSizeEnabled && multiLayouts.length > 0 ? multiLayouts : [{ size: state.activeSize, layout }];
+    const isMulti = state.multiSizeEnabled && multiLayouts.length > 0;
+    const layout = isMulti ? getLayout() : packLayoutForExport(getLayout(), 82.0, { headerReserveCm: 14.0, gapCm: 2.5, marginXCm: 2.5 });
+    const allLayouts = isMulti ? multiLayouts : [{ size: state.activeSize, layout }];
     const dxf: string[] = [];
     const w = (c: number, v: string | number) => { dxf.push(String(c)); dxf.push(String(v)); };
     w(0, 'SECTION'); w(2, 'HEADER');
@@ -824,18 +876,22 @@ export function createExportManager(
           addPoly([[mx, my], [mx + mw, my], [mx + mw, my + mh], [mx, my + mh]], p.x, p.y, sh, '8', true);
           addText(p.x + mx + mw * 0.5, p.y + my + mh * 0.5, sh, `MOTIF: ${mm.label || ''}`, '15', 5);
         }
-        // AAMA Layer 15: Piece Name, Size & Cut Quantity (centered)
+        // AAMA Layer 15: Piece Name, Size & Cut Quantity (centered, enlarged)
         const lbl = formatPieceCenterLabels(p, entry.size || state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
-        const cx = p.x + (p.w || 10) * 0.5;
-        const cy = p.y + (p.h || 10) * 0.5;
-        addText(cx, cy - 1.8, sh, lbl.pdfName, '15', 8);
-        addText(cx, cy, sh, lbl.pdfSize, '15', 7);
-        addText(cx, cy + 1.8, sh, lbl.pdfCut, '15', 7);
+        const pw = Math.max(4, Number(p.w) || 10);
+        const ph = Math.max(4, Number(p.h) || 10);
+        const fitScale = Math.max(0.6, Math.min(1.0, Math.min(pw / 16, ph / 12)));
+        const cx = p.x + pw * 0.5;
+        const cy = p.y + ph * 0.5;
+        const stepCm = Math.max(1.4, 2.3 * fitScale);
+        addText(cx, cy - stepCm, sh, lbl.pdfName, '15', Math.round(16 * fitScale));
+        addText(cx, cy, sh, lbl.pdfSize, '15', Math.round(13 * fitScale));
+        addText(cx, cy + stepCm, sh, lbl.pdfCut, '15', Math.round(12 * fitScale));
       }
     }
     w(0, 'ENDSEC'); w(0, 'EOF');
     const dxfText = dxf.join('\r\n') + '\r\n';
-    const fname = `pattern_${state.garment}_${state.activeSize}_AAMA_ASTM.dxf`;
+    const fname = `pattern_${garmentSlug}_${state.activeSize}_AAMA_ASTM.dxf`;
     const previewSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.max(layout.width, 20).toFixed(2)} ${Math.max(layout.height, 20).toFixed(2)}" style="width:100%;height:auto;max-height:280px;display:block;background:#ffffff;border-radius:6px;">${buildSvgContent(state, layout, getMultiLayouts(), true)}</svg>`;
     deliverExport({
       blob: new Blob([dxfText], { type: 'application/dxf' }),
