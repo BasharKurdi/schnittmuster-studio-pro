@@ -1309,7 +1309,7 @@ async function createApp() {
         return;
       }
 
-      const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+      const model = (process.env.GEMINI_MODEL || 'gemini-helium').trim();
       const analyzedViews: string[] = ['الأمام'];
       if (cleanedSketchB64) analyzedViews.push('الرسم التقني');
       if (cleanedBackB64) analyzedViews.push('الظهر');
@@ -2102,7 +2102,7 @@ async function createApp() {
       }
 
       const ai = new GoogleGenAI({ apiKey });
-      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const model = process.env.GEMINI_MODEL || 'gemini-helium';
       const prompt =
         mode === 'flatlay'
           ? `Analyze this flat-lay garment photo. Look for an A4 paper sheet (21.0 × 29.7 cm) or credit card (8.56 × 5.4 cm) or ruler as a scale reference if visible, and estimate the full body/garment tailoring measurements in cm. Return ONLY valid JSON with keys: bust, waist, hip, shoulder, backLength, topLength, sleeveLength, dressLength, skirtLength, inseam (all numbers in cm), confidence (0-100), noteAr (short Arabic note explaining the scale reference used).`
@@ -2203,7 +2203,7 @@ async function createApp() {
         historyBlock +
         `\nسؤال المستخدم الآن:\n${question}`;
 
-      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const model = process.env.GEMINI_MODEL || 'gemini-helium';
       const response = await ai.models.generateContent({
         model,
         contents: prompt,
@@ -2285,7 +2285,7 @@ async function createApp() {
         `- {"type":"set_fabric_layout_prefs","fabricWidthCm":60..300,"fabricLayout":"folded"|"open"}\n` +
         `If the user asks for something not supported by these actions (e.g. a 3D view, a brand-new garment type, or a missing slot), explain honestly in Arabic inside "unsupportedAr" instead of inventing actions.`;
 
-      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const model = process.env.GEMINI_MODEL || 'gemini-helium';
       const response = await ai.models.generateContent({
         model,
         contents: `Current anonymized pattern state:\n${JSON.stringify(safeContext)}\n\nUser instruction:\n${instruction}`,
@@ -2396,7 +2396,7 @@ async function createApp() {
         `Return ONLY valid JSON matching:\n` +
         `{"mode":"replace_all"|"add_or_replace_parts","selectedTemplateId":"optional","partsToUse":[{"source":"drive"|"catalog"|"generated_slot","id":"exact_id","slot":"PatternSlot","titleAr":"...","reasonAr":"...","replaceExistingSlot":false}],"options":{"seamAllowanceCm":1.5,"splitCorsetPanels":false,"includeDarts":true,"includeBoning":false,"corsetPanels":3,"includeLining":false,"fabricNameAr":"","isSheerOrLace":false,"stretchPercent":0},"summaryAr":"...","missingOrUnsupportedAr":"...","warningsAr":[]}`;
 
-      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const model = process.env.GEMINI_MODEL || 'gemini-helium';
       const response = await ai.models.generateContent({
         model,
         contents: JSON.stringify({
