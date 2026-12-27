@@ -1977,7 +1977,7 @@ async function createApp() {
         return;
       }
 
-      const imageModel = (process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image').trim();
+      const imageModel = (process.env.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-lite-image').trim();
       const usedBackPhoto = Boolean(cleanedBackB64);
 
       const sketchPrompt = [
