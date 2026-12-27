@@ -24,7 +24,7 @@ const UI_CHROME = {
     photoBtn: 'من صورة',
     photoMenuAction: 'استخراج من صورة (جاكيت / أي قطعة)',
     tabsShort: {
-      pattern: 'الباترون',
+      pattern: 'الاستوديو',
       nesting: 'القص',
       guide: 'الخياطة',
       measure: 'المقاسات',

@@ -36,7 +36,7 @@ export const I18N: Record<string, any> = {
     meterUnit: 'متر',
     cmUnit: 'سم',
     stageTabs: {
-      pattern: 'لوحة الباترون 2D',
+      pattern: 'الاستوديو',
       nesting: 'مخطط القص',
       guide: 'الدليل والمواد',
       measure: 'القياس والملفات',
