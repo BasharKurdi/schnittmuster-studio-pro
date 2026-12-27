@@ -1383,12 +1383,66 @@ export function computeSeamChecks(state: any, pieces: any[]) {
   const neckband = byId('tshirt_neckband');
   if (collarStand) {
     const f = pieces[0], b = pieces[1];
-    const neck = (f?.seams.neck || f?.segLengths[0] || 0) + (b?.seams.neck || b?.segLengths[0] || 0);
-    addCheck(ar ? 'الرقبة ↔ الياقة (نصف)' : 'Ausschnitt ↔ Kragen (½)', neck, collarStand.segLengths[0] || 0, -2.5, 2.5);
+    const neck = (f?.seams?.neck || f?.segLengths?.[0] || 0) + (b?.seams?.neck || b?.segLengths?.[0] || 0);
+    addCheck(ar ? 'الرقبة ↔ الياقة (نصف)' : 'Ausschnitt ↔ Kragen (½)', neck, collarStand.seams?.neck || collarStand.segLengths?.[0] || 0, -2.5, 2.5);
   } else if (neckband) {
     const f = pieces[0], b = pieces[1];
-    const neck = (f?.segLengths[0] || 0) + (b?.segLengths[0] || 0);
-    addCheck(ar ? 'الرقبة ↔ الشريط (شد 85%)' : 'Ausschnitt ↔ Bündchen (85%)', neck * 0.85, neckband.segLengths[0] || 0, -2.5, 2.5);
+    const neck = (f?.seams?.neck || f?.segLengths?.[0] || 0) + (b?.seams?.neck || b?.segLengths?.[0] || 0);
+    addCheck(ar ? 'الرقبة ↔ الشريط (شد 85%)' : 'Ausschnitt ↔ Bündchen (85%)', neck * 0.85, neckband.segLengths?.[0] || 0, -2.5, 2.5);
+  }
+
+  // Fallback for photo-extracted tailored jackets, coats, and bridal corsets with explicit p.seams
+  if (checks.length === 0 && Array.isArray(pieces) && pieces.length > 0) {
+    const textOf = (p: any) => `${p?.id || ''} ${p?.name || ''} ${p?.pdfName || ''}`.toLowerCase();
+    const isAccessory = (t: string) => /(lining|بطانة|futter|facing|سجاف|beleg|pocket|جيب|tasche|cuff|أسورة|manschette|placket|مرد|belt|حزام|flap|غطاء)/.test(t);
+    const front = pieces.find((p) => {
+      const t = textOf(p);
+      return !isAccessory(t) && !/(sleeve|كم|ärmel|collar|ياقة|kragen|skirt|تنورة|rock)/.test(t) && /(front|أمام|vorder|center_front|corset_p1)/.test(t);
+    });
+    const backYoke = pieces.find((p) => /(back_yoke|yoke|سفرة|passe)/.test(textOf(p)));
+    const back = pieces.find((p) => {
+      const t = textOf(p);
+      return !isAccessory(t) && !/(sleeve|كم|ärmel|collar|ياقة|kragen|skirt|تنورة|rock|yoke|سفرة|passe)/.test(t) && /(back|خلف|rück|rueck)/.test(t);
+    });
+    const sideFront = pieces.find((p) => /side_front|أمام جانبي|seitenteil/.test(textOf(p)));
+    const sleeve = pieces.find((p) => {
+      const t = textOf(p);
+      return !isAccessory(t) && /(top_sleeve|sleeve|كم|ärmel|aermel)/.test(t) && !/(under_sleeve|سفلي|unterärmel)/.test(t);
+    });
+    const underSleeve = pieces.find((p) => /(under_sleeve|سفلي|unterärmel)/.test(textOf(p)));
+    const collar = pieces.find((p) => {
+      const t = textOf(p);
+      return !isAccessory(t) && /(collar|lapel|ياقة|kragen)/.test(t) && !/(leaf|علوية|oberkragen)/.test(t);
+    });
+
+    const fSh = Number(front?.seams?.shoulder) || 0;
+    const bSh = Number((backYoke || back)?.seams?.shoulder) || 0;
+    if (fSh > 0 && bSh > 0) {
+      addCheck(ar ? 'الكتف (أمام ↔ خلف)' : 'Schulter (Vorne ↔ Hinten)', fSh, bSh, -0.5, 0.5);
+    }
+
+    const armTotal =
+      (Number(front?.seams?.armhole) || 0) +
+      (Number(sideFront?.seams?.armhole) || 0) +
+      (Number(backYoke?.seams?.armhole) || 0) +
+      (Number(back?.seams?.armhole) || 0);
+    const capTotal = (Number(sleeve?.seams?.cap) || 0) + (Number(underSleeve?.seams?.cap) || 0);
+    if (armTotal > 0 && capTotal > 0) {
+      const isPuff = /puff|منفوخ|باف/.test(String(state?.photoPlan?.sleeveStyleDetail || '').toLowerCase());
+      addCheck(ar ? 'حردة الإبط ↔ رأس الكم' : 'Armloch ↔ Armkugel', armTotal, capTotal, isPuff ? 4 : -1.5, isPuff ? 24 : 7.5, true);
+    }
+
+    const fSide = Number((sideFront || front)?.seams?.side) || 0;
+    const bSide = Number(back?.seams?.side) || 0;
+    if (fSide > 0 && bSide > 0) {
+      addCheck(ar ? 'خط الجنب (أمام ↔ خلف)' : 'Seitennaht (Vorne ↔ Hinten)', fSide, bSide, -1.8, 1.8);
+    }
+
+    const neckTotal = (Number(front?.seams?.neck) || 0) + (Number((backYoke || back)?.seams?.neck) || 0);
+    const collarNeck = Number(collar?.seams?.neck) || 0;
+    if (neckTotal > 0 && collarNeck > 0) {
+      addCheck(ar ? 'الرقبة ↔ الياقة (نصف)' : 'Ausschnitt ↔ Kragen (½)', neckTotal, collarNeck, -2.5, 2.5);
+    }
   }
 
   return checks;

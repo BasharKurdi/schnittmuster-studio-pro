@@ -396,7 +396,15 @@ export function checkAndAutoFixPatternFit(state: any, pieces: any[]): FitAutoFix
           pts[i] = [pts[i][0] * ratio, pts[i][1]];
         }
       }
-      if (backShoulderOwner.seams) backShoulderOwner.seams.shoulder = fSh;
+      if (Array.isArray(backShoulderOwner.notches)) {
+        for (const n of backShoulderOwner.notches) {
+          if (Array.isArray(n?.p) && n.p.length >= 2 && n.p[1] <= shoulderBandY && n.p[0] > 4) {
+            n.p = [n.p[0] * ratio, n.p[1]];
+          }
+        }
+      }
+      if (!backShoulderOwner.seams) backShoulderOwner.seams = {};
+      backShoulderOwner.seams.shoulder = fSh;
       recomputePieceDerivedGeometry(backShoulderOwner, state);
       result.fixedCount++;
       const sign = diff > 0 ? '+' : '';
@@ -442,7 +450,16 @@ export function checkAndAutoFixPatternFit(state: any, pieces: any[]): FitAutoFix
           const factor = pts[i][1] <= capBandY ? scaleX : 1 + (scaleX - 1) * 0.35;
           pts[i] = [midX + (pts[i][0] - midX) * factor, pts[i][1]];
         }
-        if (sl.seams) sl.seams.cap = targetCap;
+        if (Array.isArray(sl.notches)) {
+          for (const n of sl.notches) {
+            if (Array.isArray(n?.p) && n.p.length >= 2) {
+              const factor = n.p[1] <= capBandY ? scaleX : 1 + (scaleX - 1) * 0.35;
+              n.p = [midX + (n.p[0] - midX) * factor, n.p[1]];
+            }
+          }
+        }
+        if (!sl.seams) sl.seams = {};
+        sl.seams.cap = targetCap;
         recomputePieceDerivedGeometry(sl, state);
         result.fixedCount++;
         result.notesAr.push(

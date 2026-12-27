@@ -1,5 +1,5 @@
-import { polylineLength, Pt, sampleCubic, sampleQuad } from './geometry';
-import { SHAPE_LIBRARY } from './shapeLibrary';
+import { polylineLength, type Pt, sampleCubic, sampleQuad } from './geometry.ts';
+import { SHAPE_LIBRARY } from './shapeLibrary.ts';
 
 export interface CustomPhotoPieceSpec {
   name: string;
@@ -129,6 +129,14 @@ function normalizeDraftPiece(p: any) {
     { a: [0, h - 1.5] as Pt, b: [w, h - 1.5] as Pt, label: `${w.toFixed(1)} cm` },
     { a: [1.5, 0] as Pt, b: [1.5, h] as Pt, label: `${h.toFixed(1)} cm` },
   ];
+  const cleanSeams: Record<string, number> = {};
+  if (p.seams && typeof p.seams === 'object') {
+    for (const [k, v] of Object.entries(p.seams)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) cleanSeams[k] = Math.round(n * 100) / 100;
+    }
+  }
+  const segLengths = Array.isArray(p.segLengths) ? p.segLengths.map((v: any) => Number(v) || 0) : [];
   return {
     ...p,
     sewPts,
@@ -146,9 +154,97 @@ function normalizeDraftPiece(p: any) {
     w,
     h,
     isCustom: true,
-    segLengths: [],
-    seams: {},
+    segLengths,
+    seams: cleanSeams,
   };
+}
+
+function mirrorPtsX(pts: Pt[]): Pt[] {
+  return pts.map(([x, y]) => [-x, y] as Pt).reverse();
+}
+
+/**
+ * Calibrates the attachment edge (armhole cap for sleeves, neckline edge for collars)
+ * directly to the target arc length via iterative polylineLength refinement.
+ */
+export function calibrateShapeAttachmentEdge(
+  pts: Pt[],
+  kind: 'sleeve' | 'collar',
+  targetArcCm: number,
+  options?: { isPuff?: boolean; isGathered?: boolean },
+): { pts: Pt[]; measuredArc: number } {
+  if (!Array.isArray(pts) || pts.length < 3 || !Number.isFinite(targetArcCm) || targetArcCm <= 4) {
+    return { pts, measuredArc: 0 };
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const pt of pts) {
+    if (pt[0] < minX) minX = pt[0];
+    if (pt[0] > maxX) maxX = pt[0];
+    if (pt[1] < minY) minY = pt[1];
+    if (pt[1] > maxY) maxY = pt[1];
+  }
+  const height = Math.max(1, maxY - minY);
+  const midX = (minX + maxX) / 2;
+
+  if (kind === 'sleeve') {
+    const capBandY = minY + Math.min(height * 0.75, Math.max(18.5, height * 0.44));
+    const capIndices: number[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      if (pts[i][1] <= capBandY) capIndices.push(i);
+    }
+    if (capIndices.length < 3) {
+      return { pts, measuredArc: 0 };
+    }
+    const desiredCap = options?.isPuff ? targetArcCm * 1.25 : targetArcCm + 2.0;
+    const measureCapForScale = (sx: number): number => {
+      const scaledCap = capIndices.map((idx) => [midX + (pts[idx][0] - midX) * sx, pts[idx][1]] as Pt);
+      scaledCap.sort((a, b) => a[0] - b[0]);
+      return polylineLength(scaledCap);
+    };
+    const baseCap = measureCapForScale(1);
+    if (baseCap < 8) return { pts, measuredArc: baseCap };
+
+    let sx = Math.max(0.62, Math.min(1.85, desiredCap / baseCap));
+    for (let iter = 0; iter < 5; iter++) {
+      const cur = measureCapForScale(sx);
+      if (cur <= 0.1 || Math.abs(cur - desiredCap) < 0.06) break;
+      sx = Math.max(0.62, Math.min(1.85, sx * (desiredCap / cur)));
+    }
+    const scaled: Pt[] = pts.map(([x, y]) => {
+      const factor = y <= capBandY ? sx : 1 + (sx - 1) * 0.45;
+      return [Math.round((midX + (x - midX) * factor) * 100) / 100, y] as Pt;
+    });
+    return { pts: scaled, measuredArc: Math.round(measureCapForScale(sx) * 100) / 100 };
+  }
+
+  // Collar / neckline attachment calibration (top edge of collar, anchored at minX so onFold x=0 stays intact)
+  const neckBandY = minY + height * 0.48;
+  const neckIndices: number[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    if (pts[i][1] <= neckBandY) neckIndices.push(i);
+  }
+  if (neckIndices.length < 2) return { pts, measuredArc: 0 };
+
+  const desiredNeck = options?.isGathered ? targetArcCm * 1.85 : targetArcCm;
+  const measureNeckForScale = (sx: number): number => {
+    const scaledEdge = neckIndices.map((idx) => [minX + (pts[idx][0] - minX) * sx, pts[idx][1]] as Pt);
+    scaledEdge.sort((a, b) => a[0] - b[0]);
+    return polylineLength(scaledEdge);
+  };
+  const baseNeck = measureNeckForScale(1);
+  if (baseNeck < 4) return { pts, measuredArc: baseNeck };
+
+  let sx = Math.max(0.62, Math.min(1.6, desiredNeck / baseNeck));
+  for (let iter = 0; iter < 4; iter++) {
+    const cur = measureNeckForScale(sx);
+    if (cur <= 0.1 || Math.abs(cur - desiredNeck) < 0.08) break;
+    sx = Math.max(0.62, Math.min(1.6, sx * (desiredNeck / cur)));
+  }
+  const scaled: Pt[] = pts.map(([x, y]) => [
+    Math.round((minX + (x - minX) * sx) * 100) / 100,
+    y,
+  ] as Pt);
+  return { pts: scaled, measuredArc: Math.round(measureNeckForScale(sx) * 100) / 100 };
 }
 
 function layoutPiecesOnSheet(pieces: any[]) {
@@ -191,9 +287,18 @@ export function summarizeExtractedPieces(plan: ExtractedPatternPlan, lang: 'ar' 
   }
 
   const list: string[] = [];
+  const isAsymmetricFront = plan.closure !== 'pullover' && (plan.isDoubleBreasted || plan.hasChestPocket);
   if (plan.hasPrincessSeam) {
-    list.push(ar ? 'أمام منتصف (2×)' : 'Vorderes Mittelteil (2×)');
+    if (isAsymmetricFront) {
+      list.push(ar ? 'أمام منتصف أيسر (1×)' : 'Vorderes Mittelteil links (1×)');
+      list.push(ar ? 'أمام منتصف أيمن (1×)' : 'Vorderes Mittelteil rechts (1×)');
+    } else {
+      list.push(ar ? 'أمام منتصف (2×)' : 'Vorderes Mittelteil (2×)');
+    }
     list.push(ar ? 'أمام جانبي (2×)' : 'Vorderes Seitenteil (2×)');
+  } else if (isAsymmetricFront) {
+    list.push(ar ? 'أمام أيسر (1×)' : 'Vorderteil links (1×)');
+    list.push(ar ? 'أمام أيمن (1×)' : 'Vorderteil rechts (1×)');
   } else {
     list.push(ar ? (plan.closure === 'pullover' ? 'الأمام (1× طية)' : 'الأمام (2× متقابلان)') : (plan.closure === 'pullover' ? 'Vorderteil (1× Bruch)' : 'Vorderteil (2× gegengleich)'));
   }
@@ -330,6 +435,7 @@ export function buildTailoredPiecesFromPlan(
   const pieces: any[] = [];
 
   // Shared front armhole curve (from shoulder tip down to underarm)
+  const shoulderLen = Math.hypot(halfSh - neckW, shDrop);
   const fArmPts = sampleCubic(
     [halfSh, shDrop],
     [halfSh - 0.5, armDepth * 0.48],
@@ -369,7 +475,9 @@ export function buildTailoredPiecesFromPlan(
     frontAnnotations.push({ p: [neckW * 0.35, frontNeckD * 0.58], text: ar ? 'خط طي الريفير' : 'Bruchlinie Revers' });
   }
 
-  // 1. FRONT PIECE (or Princess-split Center Front + Side Front)
+  const splitFrontLR = isOpen && (plan.isDoubleBreasted || plan.hasChestPocket);
+
+  // 1. FRONT PIECE (or Princess-split Center Front + Side Front; split Left & Right when asymmetric)
   if (plan.hasPrincessSeam) {
     const prinX = Math.max(8.5, frontW * 0.46);
     const midArmIdx = Math.floor(fArmPts.length * 0.52);
@@ -396,21 +504,73 @@ export function buildTailoredPiecesFromPlan(
       ...cfSideCurve.slice(1),
       [-overlap, bodyLen],
     ];
-    pieces.push(normalizeDraftPiece({
-      id: nextId('center_front'),
-      name: ar ? 'أمام منتصف' : 'Vorderes Mittelteil',
-      pdfName: 'Center Front',
-      cutLabel: isOpen ? (ar ? '2× متقابلان' : '2× gegengleich') : (ar ? '1× على طية القماش' : '1× im Stoffbruch'),
-      pdfCutLabel: isOpen ? '2x mirrored' : '1x on fold',
-      cutQty: isOpen ? 2 : 1,
-      onFold: !isOpen,
-      foldEdge: !isOpen ? [[0, frontNeckD], [0, bodyLen]] : null,
-      buttons: frontButtons,
-      annotations: frontAnnotations,
-      notches: [{ p: cfSideCurve[Math.floor(cfSideCurve.length * 0.55)], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
-      note: `${plan.garmentTitle} — ${ar ? 'جزء أمامي أوسط بقصة برنسيس' : 'Vorderes Mittelteil mit Teilungsnaht'}`,
-      sewPts: cfPts,
-    }));
+    const cfSeams = {
+      neck: frontNeckArc,
+      shoulder: shoulderLen,
+      armhole: polylineLength(fArmPts.slice(0, midArmIdx + 1)),
+      side: polylineLength(cfSideCurve),
+    };
+    const cfWaistNotch = { p: cfSideCurve[Math.floor(cfSideCurve.length * 0.55)], dir: [1, 0], label: ar ? 'خصر' : 'Taille' };
+
+    if (splitFrontLR) {
+      const leftAnn = [
+        ...frontAnnotations,
+        ...(plan.hasChestPocket ? [{ p: [prinX * 0.48, armDepth * 0.84] as Pt, text: ar ? 'موضع جيب الصدر (يسار)' : 'Brusttasche (links)' }] : []),
+        ...(plan.closure === 'buttons' ? [{ p: [-overlap * 0.35, Math.max(frontNeckD + 4, 15)] as Pt, text: ar ? 'عراوي الأزرار' : 'Knopflöcher' }] : []),
+      ];
+      pieces.push(normalizeDraftPiece({
+        id: nextId('center_front_left'),
+        name: ar ? 'أمام منتصف أيسر' : 'Vorderteil links (Mitte)',
+        pdfName: 'Front Left (Center)',
+        cutLabel: ar ? '1× من القماش (يسار)' : '1× Stoff (links)',
+        pdfCutLabel: '1x fabric (left)',
+        cutQty: 1,
+        onFold: false,
+        buttons: frontButtons,
+        annotations: leftAnn,
+        notches: [cfWaistNotch],
+        seams: cfSeams,
+        note: `${plan.garmentTitle} — ${ar ? 'الأمام الأيسر (موضع الجيب والعراوي)' : 'Linkes Vorderteil (Brusttasche / Knopflöcher)'}`,
+        sewPts: cfPts,
+      }));
+
+      const rightAnn = [
+        ...frontAnnotations.map((a) => ({ ...a, p: [-a.p[0], a.p[1]] as Pt })),
+        ...(plan.closure === 'buttons' ? [{ p: [overlap * 0.35, Math.max(frontNeckD + 4, 15)] as Pt, text: ar ? 'موضع الأزرار' : 'Knöpfe' }] : []),
+      ];
+      pieces.push(normalizeDraftPiece({
+        id: nextId('center_front_right'),
+        name: ar ? 'أمام منتصف أيمن' : 'Vorderteil rechts (Mitte)',
+        pdfName: 'Front Right (Center)',
+        cutLabel: ar ? '1× من القماش (يمين)' : '1× Stoff (rechts)',
+        pdfCutLabel: '1x fabric (right)',
+        cutQty: 1,
+        onFold: false,
+        buttons: frontButtons.map((b) => ({ ...b, p: [-b.p[0], b.p[1]] as Pt })),
+        annotations: rightAnn,
+        notches: [{ ...cfWaistNotch, p: [-cfWaistNotch.p[0], cfWaistNotch.p[1]] as Pt, dir: [-1, 0] }],
+        seams: cfSeams,
+        note: `${plan.garmentTitle} — ${ar ? 'الأمام الأيمن (موضع الأزرار)' : 'Rechtes Vorderteil (Knopfseite)'}`,
+        sewPts: mirrorPtsX(cfPts),
+      }));
+    } else {
+      pieces.push(normalizeDraftPiece({
+        id: nextId('center_front'),
+        name: ar ? 'أمام منتصف' : 'Vorderes Mittelteil',
+        pdfName: 'Center Front',
+        cutLabel: isOpen ? (ar ? '2× متقابلان' : '2× gegengleich') : (ar ? '1× على طية القماش' : '1× im Stoffbruch'),
+        pdfCutLabel: isOpen ? '2x mirrored' : '1x on fold',
+        cutQty: isOpen ? 2 : 1,
+        onFold: !isOpen,
+        foldEdge: !isOpen ? [[0, frontNeckD], [0, bodyLen]] : null,
+        buttons: frontButtons,
+        annotations: frontAnnotations,
+        notches: [cfWaistNotch],
+        seams: cfSeams,
+        note: `${plan.garmentTitle} — ${ar ? 'جزء أمامي أوسط بقصة برنسيس' : 'Vorderes Mittelteil mit Teilungsnaht'}`,
+        sewPts: cfPts,
+      }));
+    }
 
     const sfSideCurve = sampleQuad([frontW, armDepth], [frontWaistX, waistY], [frontHemX, bodyLen], 10);
     const sfPts: Pt[] = [
@@ -427,6 +587,10 @@ export function buildTailoredPiecesFromPlan(
       cutQty: 2,
       onFold: false,
       notches: [{ p: sfInnerCurve[Math.floor(sfInnerCurve.length * 0.55)], dir: [-1, 0], label: ar ? 'خصر' : 'Taille' }],
+      seams: {
+        armhole: polylineLength(fArmPts.slice(midArmIdx)),
+        side: polylineLength(sfSideCurve),
+      },
       note: `${plan.garmentTitle} — ${ar ? 'الجزء الجانبي للأمام' : 'Vorderes Seitenteil'}`,
       sewPts: sfPts,
     }));
@@ -439,6 +603,12 @@ export function buildTailoredPiecesFromPlan(
       ...fSideCurve.slice(1),
       [-overlap, bodyLen],
     ];
+    const frontSeams = {
+      neck: frontNeckArc,
+      shoulder: shoulderLen,
+      armhole: frontArmLen,
+      side: polylineLength(fSideCurve),
+    };
     const frontDarts: Pt[][] = !isHighStretch && plan.fit !== 'oversized' && plan.shapingType !== 'none' && !isPleated && !isGathered && waistY < bodyLen - 8
       ? [[[frontW * 0.46 - 1.1, waistY], [frontW * 0.46, armDepth + 5], [frontW * 0.46 + 1.1, waistY], [frontW * 0.46, Math.min(bodyLen - 4, waistY + 11)]]]
       : [];
@@ -462,24 +632,84 @@ export function buildTailoredPiecesFromPlan(
       ? [{ a: [Math.max(1.5, -overlap + 2), waistY], b: [frontWaistX - 1.5, waistY], label: ar ? 'زم / كشكش' : 'Einkräuseln' }]
       : [];
 
-    pieces.push(normalizeDraftPiece({
-      id: nextId('front'),
-      name: ar ? 'أمام القطعة' : 'Vorderteil',
-      pdfName: 'Front',
-      cutLabel: isOpen ? (ar ? '2× متقابلان' : '2× gegengleich') : (ar ? '1× على طية القماش' : '1× im Stoffbruch'),
-      pdfCutLabel: isOpen ? '2x mirrored' : '1x on fold',
-      cutQty: isOpen ? 2 : 1,
-      onFold: !isOpen,
-      foldEdge: !isOpen ? [[0, frontNeckD], [0, bodyLen]] : null,
-      darts: frontDarts,
-      pleatMarks: frontPleatMarks,
-      gatherMarks: frontGatherMarks,
-      buttons: frontButtons,
-      annotations: frontAnnotations,
-      notches: [{ p: [frontWaistX, waistY], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
-      note: `${plan.garmentTitle} — ${ar ? 'قطعة الأمام المعايرة لمقاساتك' : 'Auf deine Maße skaliertes Vorderteil'}`,
-      sewPts: frontPts,
-    }));
+    if (splitFrontLR) {
+      const leftAnnotations = [
+        ...frontAnnotations,
+        ...(plan.hasChestPocket ? [{ p: [frontW * 0.42, armDepth * 0.82] as Pt, text: ar ? 'موضع جيب الصدر (يسار)' : 'Brusttasche (links)' }] : []),
+        ...(plan.closure === 'buttons' ? [{ p: [-overlap * 0.35, Math.max(frontNeckD + 4, 15)] as Pt, text: ar ? 'عراوي الأزرار' : 'Knopflöcher' }] : []),
+      ];
+      pieces.push(normalizeDraftPiece({
+        id: nextId('front_left'),
+        name: ar ? 'أمام أيسر' : 'Vorderteil links',
+        pdfName: 'Front Left',
+        cutLabel: ar ? '1× من القماش (يسار)' : '1× Stoff (links)',
+        pdfCutLabel: '1x fabric (left)',
+        cutQty: 1,
+        onFold: false,
+        darts: frontDarts,
+        pleatMarks: frontPleatMarks,
+        gatherMarks: frontGatherMarks,
+        buttons: frontButtons,
+        annotations: leftAnnotations,
+        notches: [{ p: [frontWaistX, waistY], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
+        seams: frontSeams,
+        note: `${plan.garmentTitle} — ${ar ? 'قطعة الأمام اليسرى (الجيب وعراوي الأزرار)' : 'Linkes Vorderteil (Brusttasche / Knopflöcher)'}`,
+        sewPts: frontPts,
+      }));
+
+      const rightAnnotations = [
+        ...frontAnnotations.map((a) => ({ ...a, p: [-a.p[0], a.p[1]] as Pt })),
+        ...(plan.closure === 'buttons' ? [{ p: [overlap * 0.35, Math.max(frontNeckD + 4, 15)] as Pt, text: ar ? 'موضع الأزرار' : 'Knöpfe' }] : []),
+      ];
+      pieces.push(normalizeDraftPiece({
+        id: nextId('front_right'),
+        name: ar ? 'أمام أيمن' : 'Vorderteil rechts',
+        pdfName: 'Front Right',
+        cutLabel: ar ? '1× من القماش (يمين)' : '1× Stoff (rechts)',
+        pdfCutLabel: '1x fabric (right)',
+        cutQty: 1,
+        onFold: false,
+        darts: frontDarts.map((d) => d.map(([x, y]) => [-x, y] as Pt)),
+        pleatMarks: frontPleatMarks.map((pm) => ({
+          ...pm,
+          a: [-pm.a[0], pm.a[1]] as Pt,
+          b: [-pm.b[0], pm.b[1]] as Pt,
+          ...(pm.target ? { target: [-pm.target[0], pm.target[1]] as Pt } : {}),
+          dir: (pm.dir === 1 ? -1 : 1) as 1 | -1,
+        })),
+        gatherMarks: frontGatherMarks.map((gm) => ({
+          ...gm,
+          a: [-gm.a[0], gm.a[1]] as Pt,
+          b: [-gm.b[0], gm.b[1]] as Pt,
+        })),
+        buttons: frontButtons.map((b) => ({ ...b, p: [-b.p[0], b.p[1]] as Pt })),
+        annotations: rightAnnotations,
+        notches: [{ p: [-frontWaistX, waistY], dir: [-1, 0], label: ar ? 'خصر' : 'Taille' }],
+        seams: frontSeams,
+        note: `${plan.garmentTitle} — ${ar ? 'قطعة الأمام اليمنى (موضع الأزرار)' : 'Rechtes Vorderteil (Knopfseite)'}`,
+        sewPts: mirrorPtsX(frontPts),
+      }));
+    } else {
+      pieces.push(normalizeDraftPiece({
+        id: nextId('front'),
+        name: ar ? 'أمام القطعة' : 'Vorderteil',
+        pdfName: 'Front',
+        cutLabel: isOpen ? (ar ? '2× متقابلان' : '2× gegengleich') : (ar ? '1× على طية القماش' : '1× im Stoffbruch'),
+        pdfCutLabel: isOpen ? '2x mirrored' : '1x on fold',
+        cutQty: isOpen ? 2 : 1,
+        onFold: !isOpen,
+        foldEdge: !isOpen ? [[0, frontNeckD], [0, bodyLen]] : null,
+        darts: frontDarts,
+        pleatMarks: frontPleatMarks,
+        gatherMarks: frontGatherMarks,
+        buttons: frontButtons,
+        annotations: frontAnnotations,
+        notches: [{ p: [frontWaistX, waistY], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
+        seams: frontSeams,
+        note: `${plan.garmentTitle} — ${ar ? 'قطعة الأمام المعايرة لمقاساتك' : 'Auf deine Maße skaliertes Vorderteil'}`,
+        sewPts: frontPts,
+      }));
+    }
   }
 
   // 2. FRONT FACING (for open-front jackets, coats, blazers, vests)
@@ -501,6 +731,7 @@ export function buildTailoredPiecesFromPlan(
       cutQty: 2,
       onFold: false,
       needsInterfacing: true,
+      seams: { neck: frontNeckArc },
       note: ar ? 'بطانة داخلية لتقوية فتحة الأزرار والياقة.' : 'Innerer Besatz für saubere Vorderkante und Revers.',
       sewPts: facingPts,
     }));
@@ -518,6 +749,7 @@ export function buildTailoredPiecesFromPlan(
   );
   const backArmLen = polylineLength(bArmPts);
   const bSideCurve = sampleQuad([backW, armDepth], [backWaistX, waistY], [backHemX, bodyLen], 10);
+  const backSideLen = polylineLength(bSideCurve);
 
   if (plan.hasBackYoke) {
     const yokeY = Math.max(10, armDepth * 0.46);
@@ -538,6 +770,11 @@ export function buildTailoredPiecesFromPlan(
       cutQty: 2,
       onFold: true,
       foldEdge: [[0, backNeckD], [0, Math.max(yokeY, yokeArmPt[1])]],
+      seams: {
+        neck: backNeckArc,
+        shoulder: shoulderLen,
+        armhole: polylineLength(bArmPts.slice(0, yokeArmIdx + 1)),
+      },
       note: ar ? 'سفرة الكتف الخلفية المزدوجة.' : 'Gedoppelte Schulterpasse am Rücken.',
       sewPts: yokePts,
     }));
@@ -558,6 +795,10 @@ export function buildTailoredPiecesFromPlan(
       onFold: true,
       foldEdge: [[0, Math.max(yokeY, yokeArmPt[1])], [0, bodyLen]],
       notches: [{ p: [backWaistX, waistY], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
+      seams: {
+        armhole: polylineLength(bArmPts.slice(yokeArmIdx)),
+        side: backSideLen,
+      },
       note: `${plan.garmentTitle} — ${ar ? 'الجزء السفلي للخلف' : 'Unteres Rückenteil'}`,
       sewPts: lowerBackPts,
     }));
@@ -605,6 +846,12 @@ export function buildTailoredPiecesFromPlan(
       pleatMarks: backPleatMarks,
       gatherMarks: backGatherMarks,
       notches: [{ p: [backWaistX, waistY], dir: [1, 0], label: ar ? 'خصر' : 'Taille' }],
+      seams: {
+        neck: backNeckArc,
+        shoulder: shoulderLen,
+        armhole: backArmLen,
+        side: backSideLen,
+      },
       note: `${plan.garmentTitle} — ${ar ? 'قطعة الخلف المعايرة لمقاساتك' : 'Auf deine Maße skaliertes Rückenteil'}`,
       sewPts: backPts,
     }));
@@ -766,6 +1013,8 @@ export function buildTailoredPiecesFromPlan(
       ...sampleCubic([0, capH], [topW * 0.16, capH * 0.85], [topW * 0.28, 0], [topW * 0.5, 0], 8),
       ...sampleCubic([topW * 0.5, 0], [topW * 0.74, 0], [topW * 0.86, capH * 0.85], [topW, capH], 8).slice(1),
     ];
+    const topCapLen = polylineLength(topCap);
+    const topSideLen = polylineLength([[topW, capH], [topW + 1.0, elbowY], [topWrist + 2.0, effSlLen]]);
     const topSleevePts: Pt[] = [
       ...topCap,
       [topW + 1.0, elbowY],
@@ -785,11 +1034,14 @@ export function buildTailoredPiecesFromPlan(
         { p: [topW * 0.5, 0], dir: [0, -1], label: ar ? 'كتف' : 'Schulter' },
         { p: [topW + 1.0, elbowY], dir: [1, 0], label: ar ? 'كوع' : 'Ellbogen' },
       ],
+      seams: { cap: topCapLen, side: topSideLen },
       note: ar ? 'الجزء العلوي لكم الجاكيت الاحترافي ذي القطعتين.' : 'Klassischer Oberärmel eines 2-teiligen Jackenärmels.',
       sewPts: topSleevePts,
     }));
 
     const underCap = sampleQuad([0, capH * 0.45], [underW * 0.5, capH * 0.85], [underW, capH * 0.35], 10);
+    const underCapLen = polylineLength(underCap);
+    const underSideLen = polylineLength([[underW, capH * 0.35], [underW + 0.6, elbowY], [underWrist + 1.0, effSlLen]]);
     const underSleevePts: Pt[] = [
       ...underCap,
       [underW + 0.6, elbowY],
@@ -806,6 +1058,7 @@ export function buildTailoredPiecesFromPlan(
       cutQty: 2,
       onFold: false,
       notches: [{ p: [underW + 0.6, elbowY], dir: [1, 0], label: ar ? 'كوع' : 'Ellbogen' }],
+      seams: { cap: underCapLen, side: underSideLen },
       note: ar ? 'الجزء السفلي لكم الجاكيت ذي القطعتين.' : 'Passender Unterärmel zum Oberärmel.',
       sewPts: underSleevePts,
     }));
@@ -816,6 +1069,8 @@ export function buildTailoredPiecesFromPlan(
       ...sampleCubic([0, capH], [halfBicep * 0.35, capH * 0.92], [halfBicep * 0.6, 0], [halfBicep, 0], 10),
       ...sampleCubic([halfBicep, 0], [halfBicep * 1.4, 0], [halfBicep * 1.65, capH * 0.92], [bicepW, capH], 10).slice(1),
     ];
+    const slCapLen = polylineLength(slCap);
+    const slSideLen = Math.hypot((halfBicep + halfWrist) - bicepW, effSlLen - capH);
     const slPts: Pt[] = [
       ...slCap,
       [halfBicep + halfWrist, effSlLen],
@@ -833,6 +1088,7 @@ export function buildTailoredPiecesFromPlan(
         { p: [halfBicep, 0], dir: [0, -1], label: ar ? 'كتف' : 'Schulter' },
         { p: [halfBicep * 0.35, capH * 0.55], dir: [-1, 0], label: ar ? 'أمام' : 'V' },
       ],
+      seams: { cap: slCapLen, side: slSideLen },
       note: ar ? 'كم قطعة واحدة متطابق مع حفرة الإبط.' : 'Eingesetzter Ärmel, passend zur Armlochkurve.',
       sewPts: slPts,
     }));
@@ -842,8 +1098,9 @@ export function buildTailoredPiecesFromPlan(
   const halfNeckTotal = backNeckArc + Math.min(frontNeckArc, 14);
   if (plan.collarType === 'lapel' || plan.collarType === 'shawl') {
     const colH = Math.max(7.0, lapelW + 0.8);
+    const colNeckEdge = sampleQuad([0, colH], [halfNeckTotal * 0.5, colH - 1.2], [halfNeckTotal, colH - 2.6], 8);
     const colPts: Pt[] = [
-      ...sampleQuad([0, colH], [halfNeckTotal * 0.5, colH - 1.2], [halfNeckTotal, colH - 2.6], 8),
+      ...colNeckEdge,
       [halfNeckTotal + 1.8, 0.8],
       ...sampleQuad([halfNeckTotal + 1.8, 0.8], [halfNeckTotal * 0.5, 0], [0, 0], 8).slice(1),
     ];
@@ -856,6 +1113,7 @@ export function buildTailoredPiecesFromPlan(
       cutQty: 2,
       onFold: true,
       foldEdge: [[0, 0], [0, colH]],
+      seams: { neck: polylineLength(colNeckEdge) },
       note: ar ? 'ياقة الريفير العلوية والسفلية.' : 'Ober- und Unterkragen für das Revers.',
       sewPts: colPts,
     }));
@@ -876,6 +1134,7 @@ export function buildTailoredPiecesFromPlan(
       cutQty: 2,
       onFold: true,
       foldEdge: [[0, 0], [0, standH]],
+      seams: { neck: halfNeckTotal + 1.5 },
       note: ar ? 'قاعدة الياقة / الياقة الواقفة.' : 'Kragensteg / Stehkragen exakt auf die Halsweite abgestimmt.',
       sewPts: standPts,
     }));
@@ -896,6 +1155,7 @@ export function buildTailoredPiecesFromPlan(
         cutQty: 2,
         onFold: true,
         foldEdge: [[0, 0], [0, leafH]],
+        seams: { neck: halfNeckTotal },
         note: ar ? 'جزء الياقة العلوي.' : 'Klassischer Oberkragen.',
         sewPts: leafPts,
       }));
@@ -903,9 +1163,9 @@ export function buildTailoredPiecesFromPlan(
   } else if (plan.collarType === 'hood') {
     const hoodW = 26;
     const hoodH = 36;
+    const hoodNeckEdge = sampleQuad([0, hoodH], [hoodW * 0.45, hoodH - 1.5], [hoodW, hoodH - 4], 8);
     const hoodPts: Pt[] = [
-      [0, hoodH],
-      ...sampleQuad([0, hoodH], [hoodW * 0.45, hoodH - 1.5], [hoodW, hoodH - 4], 8).slice(1),
+      ...hoodNeckEdge,
       ...sampleCubic([hoodW, hoodH - 4], [hoodW + 1.5, hoodH * 0.45], [hoodW * 0.75, 0], [hoodW * 0.2, 0], 10).slice(1),
       [0, 4],
     ];
@@ -917,6 +1177,7 @@ export function buildTailoredPiecesFromPlan(
       pdfCutLabel: '2x fabric (+ 2x lining)',
       cutQty: 2,
       onFold: false,
+      seams: { neck: polylineLength(hoodNeckEdge) },
       note: ar ? 'قبعة متصلة بحفرة الرقبة.' : 'Zweiteilige Kapuze passend zum Halsausschnitt.',
       sewPts: hoodPts,
     }));
@@ -1060,7 +1321,12 @@ export function buildTailoredPiecesFromPlan(
     m,
     lang,
     undefined,
-    undefined,
+    {
+      neckHalfCm: halfNeckTotal,
+      armholeCm: armCirc,
+      waistHalfCm: frontWaistX + backWaistX,
+      hipHalfCm: frontHemX + backHemX,
+    },
   );
   for (const ep of extraFromLib) {
     const nm = String(ep.name || '').toLowerCase();
@@ -1239,9 +1505,12 @@ export function buildExtraAccessoryPiecesFromPlan(
 
   if (plan.sleeveStyleDetail && plan.sleeveStyleDetail !== 'standard' && plan.sleeveType !== 'sleeveless') {
     const slLen = plan.sleeveType === 'short' ? 28 : (plan.sleeveType === 'threequarter' ? 44 : (m.sleeveLength || 60));
-    const armScale = Math.max(0.8, Math.min(1.4, armhole / 44));
     if (plan.sleeveStyleDetail === 'puff') {
-      const wScale = armScale * 1.08;
+      const rawPts: Pt[] = [
+        [0, 18], [5, 8], [15, 1], [24, 0], [33, 1], [43, 8], [48, 18],
+        [44, slLen], [24, slLen + 2], [4, slLen],
+      ];
+      const cal = calibrateShapeAttachmentEdge(rawPts, 'sleeve', armhole, { isPuff: true });
       pieces.push(normalizeDraftPiece({
         id: nextId('puff_sleeve'),
         name: ar ? 'كم منفوخ (باف)' : 'Puffärmel',
@@ -1250,13 +1519,16 @@ export function buildExtraAccessoryPiecesFromPlan(
         pdfCutLabel: '2x mirrored (gather cap & hem)',
         cutQty: 2,
         onFold: false,
+        seams: cal.measuredArc > 0 ? { cap: cal.measuredArc } : undefined,
         note: ar ? `مُعاير لحردة الإبط (${armhole.toFixed(1)} سم) مع زيادة التزميم.` : 'Auf Armloch kalibriert.',
-        sewPts: [
-          [0, 18], [5, 8], [15, 1], [24, 0], [33, 1], [43, 8], [48, 18],
-          [44, slLen], [24, slLen + 2], [4, slLen],
-        ].map(([x, y]) => [+(x * wScale).toFixed(2), y]),
+        sewPts: cal.pts,
       }));
     } else if (plan.sleeveStyleDetail === 'bell') {
+      const rawPts: Pt[] = [
+        [6, 15], [11, 5], [19, 0], [27, 5], [32, 15],
+        [38, slLen], [19, slLen + 2], [0, slLen],
+      ];
+      const cal = calibrateShapeAttachmentEdge(rawPts, 'sleeve', armhole);
       pieces.push(normalizeDraftPiece({
         id: nextId('bell_sleeve'),
         name: ar ? 'كم جرس (واسع)' : 'Glockenärmel',
@@ -1265,13 +1537,16 @@ export function buildExtraAccessoryPiecesFromPlan(
         pdfCutLabel: '2x mirrored',
         cutQty: 2,
         onFold: false,
+        seams: cal.measuredArc > 0 ? { cap: cal.measuredArc } : undefined,
         note: ar ? `مُعاير لحردة الإبط (${armhole.toFixed(1)} سم).` : 'Auf Armloch kalibriert.',
-        sewPts: [
-          [6, 15], [11, 5], [19, 0], [27, 5], [32, 15],
-          [38, slLen], [19, slLen + 2], [0, slLen],
-        ].map(([x, y]) => [+(x * armScale).toFixed(2), y]),
+        sewPts: cal.pts,
       }));
     } else if (plan.sleeveStyleDetail === 'flutter') {
+      const rawPts: Pt[] = [
+        [0, 12], [8, 4], [20, 0], [32, 4], [40, 12],
+        [34, 22], [20, 25], [6, 22],
+      ];
+      const cal = calibrateShapeAttachmentEdge(rawPts, 'sleeve', armhole);
       pieces.push(normalizeDraftPiece({
         id: nextId('flutter_sleeve'),
         name: ar ? 'كم فراشة / كشكشة' : 'Flügelärmel',
@@ -1280,11 +1555,9 @@ export function buildExtraAccessoryPiecesFromPlan(
         pdfCutLabel: '2x mirrored',
         cutQty: 2,
         onFold: false,
+        seams: cal.measuredArc > 0 ? { cap: cal.measuredArc } : undefined,
         note: ar ? `مُعاير لحردة الإبط (${armhole.toFixed(1)} سم).` : 'Auf Armloch kalibriert.',
-        sewPts: [
-          [0, 12], [8, 4], [20, 0], [32, 4], [40, 12],
-          [34, 22], [20, 25], [6, 22],
-        ].map(([x, y]) => [+(x * armScale).toFixed(2), y]),
+        sewPts: cal.pts,
       }));
     }
   }
@@ -1737,7 +2010,29 @@ export function buildExtraAccessoryPiecesFromPlan(
       if (Array.from(existingNames).some((n) => n.includes(def.nameAr.toLowerCase()))) continue;
       seenIds.add(sid);
       existingNames.add(def.nameAr.toLowerCase());
-      const pts = def.buildPts(shapeMetrics);
+      let pts = def.buildPts(shapeMetrics);
+      const shapeSeams: Record<string, number> = {};
+      const shapeTag = `${sid} ${def.category} ${def.nameEn} ${def.nameAr}`.toLowerCase();
+      const isSpecialSleeve =
+        def.category === 'sleeves' ||
+        (/(sleeve|كم|ärmel|aermel)/.test(shapeTag) && !/(cuff|أسورة|manschette|placket|مرد|head_roll|pocket|جيب)/.test(shapeTag));
+      const isSpecialCollar =
+        !isSpecialSleeve &&
+        (def.category === 'collars' ||
+          (/(collar|lapel|ياقة|kragen)/.test(shapeTag) && !/(stay|pocket|جيب|bridle)/.test(shapeTag)));
+
+      if (isSpecialSleeve) {
+        const isPuffShape = /(puff|balloon|leg_of_mutton|منفوخ|باف|بالون)/.test(shapeTag);
+        const cal = calibrateShapeAttachmentEdge(pts, 'sleeve', armhole, { isPuff: isPuffShape });
+        pts = cal.pts;
+        if (cal.measuredArc > 0) shapeSeams.cap = cal.measuredArc;
+      } else if (isSpecialCollar) {
+        const isGatheredCollar = /(ruffle|frill|كشكش|كشكشة)/.test(shapeTag);
+        const cal = calibrateShapeAttachmentEdge(pts, 'collar', neckHalf, { isGathered: isGatheredCollar });
+        pts = cal.pts;
+        if (cal.measuredArc > 0) shapeSeams.neck = cal.measuredArc;
+      }
+
       pieces.push(normalizeDraftPiece({
         id: nextId(`lib_${sid}`),
         name: ar ? def.nameAr : def.nameEn,
@@ -1748,6 +2043,7 @@ export function buildExtraAccessoryPiecesFromPlan(
         pdfCutLabel: def.onFold ? `${def.cutQty}x on fold` : `${def.cutQty}x`,
         cutQty: def.cutQty,
         onFold: def.onFold,
+        seams: Object.keys(shapeSeams).length > 0 ? shapeSeams : undefined,
         note: def.noteAr,
         sewPts: pts,
       }));
@@ -1939,6 +2235,19 @@ export function buildBridalCorsetGownPieces(
       annotations.push({ p: [topW * 0.5, bodiceH * 0.55], text: ar ? 'قناة سلك كورسيه' : 'Stäbchen-Tunnel' });
     }
 
+    const panelTopLen = polylineLength([
+      [0, topDrop],
+      [topW * 0.5, isCenterFront && pAny.neckline === 'sweetheart' ? 0 : topDrop * 0.6],
+      [topW, topDrop * 0.8],
+    ]);
+    const panelSideLen = polylineLength([
+      [topW, topDrop * 0.8],
+      [topW, bustY],
+      [rightX, waistY],
+      [rightHemX, bodiceH],
+    ]);
+    const panelWaistLen = Math.max(1, Math.abs(rightHemX - leftHemX));
+
     pieces.push(normalizeDraftPiece({
       id: nextId(`corset_p${i + 1}`),
       name: ar ? def.ar : def.en,
@@ -1952,6 +2261,11 @@ export function buildBridalCorsetGownPieces(
       foldEdge: isCenterFront ? [[0, topDrop], [0, bodiceH]] : null,
       notches,
       annotations,
+      seams: {
+        neck: panelTopLen,
+        side: panelSideLen,
+        waist: panelWaistLen,
+      },
       note: ar
         ? `قطعة كورسيه مُعايرة بدقة (${totalPanels} قطع دائرية)${hasBoning ? ' مع قناة سلك دعامة' : ''}.`
         : `Maßgenaue Korsettbahn (${totalPanels} Teile)${hasBoning ? ' mit Stäbchentunnel' : ''}.`,
@@ -2028,6 +2342,10 @@ export function buildBridalCorsetGownPieces(
           [0, layerLen + (layerTrain > 0 ? layerTrain * 0.45 : 0)],
         ];
 
+    const skirtSideLen = style === 'mermaid'
+      ? polylineLength(frontPts.slice(1, 5))
+      : Math.hypot(hemW - waistW, layerLen);
+
     pieces.push(normalizeDraftPiece({
       id: nextId(`skirt_layer_${li + 1}_${role}`),
       name: labelName,
@@ -2041,6 +2359,10 @@ export function buildBridalCorsetGownPieces(
       foldEdge: [[0, 0], [0, layerLen]],
       gatherMarks: style === 'gathered' ? [{ a: [1.5, 1.2], b: [waistW - 1.5, 1.2], label: ar ? 'زم / كشكش' : 'Einkräuseln' }] : [],
       notches: [{ p: [waistW * 0.5, 0], dir: [0, 1], label: ar ? 'الخصر' : 'Waist' }],
+      seams: {
+        waist: waistW,
+        side: skirtSideLen,
+      },
       note: ar
         ? `طبقة تنورة مطابقة لخصر الكورسيه (${style})${layerTrain > 0 ? ` + ذيل خلفي ${Math.round(layerTrain)} سم` : ''}.`
         : `Rock-Lage passend zur Korsett-Taille (${style}).`,
@@ -2050,7 +2372,10 @@ export function buildBridalCorsetGownPieces(
 
   // Also append any 600-shape library extras & customPieces without duplicates
   const existingNames = new Set(pieces.map((p: any) => String(p.name || '').toLowerCase()));
-  const extraFromLib = buildExtraAccessoryPiecesFromPlan(plan, m, lang, undefined, undefined);
+  const extraFromLib = buildExtraAccessoryPiecesFromPlan(plan, m, lang, undefined, {
+    waistHalfCm: waistHalf,
+    hipHalfCm: hipHalf,
+  });
   for (const ep of extraFromLib) {
     const nm = String(ep.name || '').toLowerCase();
     if (!nm || existingNames.has(nm)) continue;
