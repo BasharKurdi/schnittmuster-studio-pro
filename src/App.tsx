@@ -217,22 +217,6 @@ export default function App() {
           >
             {lang === 'de' ? 'Baukasten' : 'مُجمّع الباترون'}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAssemblerOpen(false);
-              setWorkspaceOpen(true);
-            }}
-            className="h-8 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 text-[var(--foreground)]/80 hover:bg-[var(--secondary)] hover:text-[var(--foreground)] transition-colors cursor-pointer"
-          >
-            {lang === 'de' ? 'Archiv & Termine' : 'الأرشيف والمواعيد'}
-          </button>
-          <a
-            href="/trainer"
-            className="h-8 px-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 text-[var(--muted-foreground)] hover:bg-[var(--secondary)] hover:text-[var(--foreground)] inline-flex items-center transition-colors"
-          >
-            {lang === 'de' ? 'Trainer' : 'ورشة الأجزاء'}
-          </a>
         </nav>
 
         {/* Zone 3: 1 Primary CTA (Export) + 1 Quiet Studio Menu */}
