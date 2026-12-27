@@ -213,7 +213,7 @@ export default function App() {
               setWorkspaceOpen(false);
               setAssemblerOpen(true);
             }}
-            className="h-8 px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 text-[var(--primary)] bg-[var(--primary)]/10 hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] transition-colors cursor-pointer"
+            className="h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]/80 hover:bg-[var(--secondary)] hover:text-[var(--foreground)] transition-colors cursor-pointer"
           >
             {lang === 'de' ? 'Baukasten' : 'مُجمّع الباترون'}
           </button>
@@ -227,7 +227,7 @@ export default function App() {
               setWorkspaceOpen(false);
               setAssemblerOpen(true);
             }}
-            className="lg:hidden h-9 px-2.5 rounded-lg text-xs font-semibold border border-[var(--primary)]/35 bg-[var(--primary)]/10 text-[var(--primary)] whitespace-nowrap shrink-0 cursor-pointer"
+            className="lg:hidden h-9 px-2.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--secondary)] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
             {lang === 'de' ? 'Baukasten' : 'مُجمّع الباترون'}
           </button>

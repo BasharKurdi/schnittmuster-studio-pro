@@ -1369,16 +1369,19 @@ export function initStudio(): () => void {
 
     document.querySelectorAll<HTMLElement>('.stage-tab').forEach((b) => {
       const active = b.dataset.view === state.stageView;
+      b.setAttribute('aria-selected', String(active));
       if (b.dataset.mobileTab === 'true') {
-        b.className = `stage-tab flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
-          active ? 'text-[var(--primary)]' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+        b.className = `stage-tab flex flex-col items-center justify-center gap-0.5 text-[10px] rounded-lg my-1 mx-0.5 transition-colors cursor-pointer ${
+          active
+            ? 'bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold shadow-xs'
+            : 'text-[var(--muted-foreground)] font-medium hover:text-[var(--foreground)]'
         }`;
       } else {
         b.textContent = t.stageTabs[b.dataset.view || 'pattern'];
-        b.className = `stage-tab h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+        b.className = `stage-tab h-8 px-3 rounded-lg text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
           active
-            ? 'bg-[var(--secondary)] text-[var(--foreground)] font-semibold'
-            : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]/50'
+            ? 'bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold shadow-sm'
+            : 'text-[var(--foreground)]/75 font-medium hover:text-[var(--foreground)] hover:bg-[var(--secondary)]'
         }`;
       }
     });
