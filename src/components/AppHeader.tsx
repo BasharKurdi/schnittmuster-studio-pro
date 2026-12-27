@@ -14,7 +14,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   rightSlot,
 }) => {
   const navBtnClass = (isActive: boolean) =>
-    `h-8 px-2.5 sm:px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+    `h-8 px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
       isActive
         ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-sm'
         : 'text-[var(--foreground)]/80 hover:bg-[var(--secondary)] hover:text-[var(--foreground)]'
@@ -22,7 +22,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
   return (
     <header
-      className="h-14 px-3 sm:px-4 border-b border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] flex items-center justify-between gap-2 shrink-0 overflow-x-hidden"
+      className="h-14 px-2.5 sm:px-4 border-b border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 overflow-x-hidden"
       dir="rtl"
     >
       {/* Brand */}
@@ -38,7 +38,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
       </div>
 
       {/* Unified Area Switcher (Direct 1-click transitions between all areas) */}
-      <nav className="flex items-center gap-1 min-w-0 overflow-x-auto" aria-label="التنقل الرئيسي">
+      <nav className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar" aria-label="التنقل الرئيسي">
         <button
           type="button"
           onClick={() => onNavigate('studio')}
@@ -63,9 +63,9 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         <span className="h-4 w-px bg-[var(--border)] mx-0.5 shrink-0" aria-hidden="true" />
         <a
           href="/trainer"
-          className="h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--muted-foreground)] hover:bg-[var(--secondary)] hover:text-[var(--foreground)] inline-flex items-center whitespace-nowrap shrink-0"
+          className="h-8 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--muted-foreground)] hover:bg-[var(--secondary)] hover:text-[var(--foreground)] inline-flex items-center whitespace-nowrap shrink-0"
         >
-          ورشة الأجزاء (/trainer)
+          ورشة الأجزاء<span className="hidden sm:inline">&nbsp;(/trainer)</span>
         </a>
       </nav>
 

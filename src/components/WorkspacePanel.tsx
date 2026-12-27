@@ -313,7 +313,7 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
   const today = todayIso();
 
   return (
-    <div className="flex-1 flex flex-col bg-[var(--background)] text-[var(--foreground)] overflow-x-hidden" dir="rtl">
+    <div className="flex-1 min-h-0 h-full flex flex-col bg-[var(--background)] text-[var(--foreground)] overflow-y-auto overflow-x-hidden" dir="rtl">
       <AppHeader
         activeArea="workspace"
         onNavigate={(area) => {
@@ -323,7 +323,7 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
       />
 
       {/* Compact Sub-bar: 3 Workspace Tabs + JSON Backup */}
-      <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2">
+      <div className="px-3 sm:px-4 py-2 border-b border-[var(--border)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="inline-flex flex-wrap items-center rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
           <button
             type="button"
