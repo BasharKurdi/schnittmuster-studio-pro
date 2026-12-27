@@ -37,6 +37,32 @@ function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function formatMonthYearAr(year: number, monthIndex: number): string {
+  try {
+    return new Intl.DateTimeFormat('ar-EG-u-nu-latn', {
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(year, monthIndex, 1));
+  } catch {
+    return `${year} / ${String(monthIndex + 1).padStart(2, '0')}`;
+  }
+}
+
+function formatFullDateAr(iso: string): string {
+  const parts = iso.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return iso;
+  try {
+    return new Intl.DateTimeFormat('ar-EG-u-nu-latn', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(parts[0], parts[1] - 1, parts[2]));
+  } catch {
+    return iso;
+  }
+}
+
 export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
   onBackToStudio,
   onNavigateArea,
@@ -51,9 +77,11 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
   const [events, setEvents] = useState<WorkshopEvent[]>([]);
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  // Backup import state
+  // Backup import state & dropdown
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupMenuOpen, setBackupMenuOpen] = useState(false);
   const [pendingImport, setPendingImport] = useState<{ projects: ArchiveProject[]; events: WorkshopEvent[] } | null>(null);
+  const [catalogDifficulty, setCatalogDifficulty] = useState<'all' | 'سهل' | 'متوسط' | 'متقدم'>('all');
 
   // Live-synced customer list for optional dropdown linking
   const [customers, setCustomers] = useState<CustomerProfile[]>(() => loadCustomers().customers);
@@ -322,14 +350,16 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
         }}
       />
 
-      {/* Compact Sub-bar: 3 Workspace Tabs + JSON Backup */}
+      {/* Compact Sub-bar: 3 Workspace Tabs + Unified Backup Dropdown */}
       <div className="px-3 sm:px-4 py-2 border-b border-[var(--border)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="inline-flex flex-wrap items-center rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
           <button
             type="button"
             onClick={() => setSubTab('archive')}
-            className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
-              subTab === 'archive' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              subTab === 'archive'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-2xs'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
             }`}
           >
             أرشيف المشاريع ({projects.length})
@@ -337,8 +367,10 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('calendar')}
-            className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
-              subTab === 'calendar' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              subTab === 'calendar'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-2xs'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
             }`}
           >
             تقويم المواعيد ({events.filter((e) => !e.done).length})
@@ -346,41 +378,61 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('catalog')}
-            className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
-              subTab === 'catalog' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              subTab === 'catalog'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-2xs'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
             }`}
           >
-            كتالوج البداية (8 قوالب)
+            كتالوج البداية ({STARTER_CATALOG.length} قوالب)
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <div className="relative text-xs">
           <button
             type="button"
-            onClick={() => exportWorkspaceBackup(projects, events)}
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] cursor-pointer"
+            onClick={() => setBackupMenuOpen((v) => !v)}
+            aria-expanded={backupMenuOpen}
+            className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] font-semibold text-[var(--foreground)] cursor-pointer"
           >
-            ⬇ تصدير نسخة (JSON)
+            نسخ احتياطي ▾
           </button>
-          <button
-            type="button"
-            onClick={() => importInputRef.current?.click()}
-            className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] cursor-pointer"
-          >
-            ⬆ استيراد نسخة (JSON)
-          </button>
+          {backupMenuOpen && (
+            <div className="absolute left-0 mt-1.5 w-64 rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-lg p-1.5 z-30 space-y-1 text-xs">
+              <button
+                type="button"
+                title="تصدير نسخة احتياطية بصيغة JSON"
+                onClick={() => {
+                  setBackupMenuOpen(false);
+                  exportWorkspaceBackup(projects, events);
+                }}
+                className="w-full text-right px-2.5 py-1.5 rounded-lg hover:bg-[var(--secondary)] font-medium cursor-pointer"
+              >
+                ⬇ حفظ نسخة احتياطية
+              </button>
+              <button
+                type="button"
+                title="استعادة نسخة احتياطية بصيغة JSON"
+                onClick={() => {
+                  setBackupMenuOpen(false);
+                  importInputRef.current?.click();
+                }}
+                className="w-full text-right px-2.5 py-1.5 rounded-lg hover:bg-[var(--secondary)] font-medium cursor-pointer"
+              >
+                ⬆ استعادة نسخة احتياطية
+              </button>
+              <div className="border-t border-[var(--border)] pt-1.5 px-2.5 pb-1 text-[10px] text-[var(--muted-foreground)] leading-relaxed">
+                البيانات محفوظة على هذا الجهاز — يُنصح بحفظ نسخة احتياطية دوريًا.
+              </div>
+            </div>
+          )}
           <input ref={importInputRef} type="file" accept="application/json,.json" onChange={handleImportFile} className="hidden" />
         </div>
       </div>
 
-      {/* Honest local-storage notice */}
-      <div className="px-4 py-1.5 bg-[var(--secondary)]/50 border-b border-[var(--border)] text-[11px] text-[var(--muted-foreground)]">
-        جميع المشاريع والمواعيد محفوظة محليًا على هذا الجهاز فقط — يُنصح بتصدير نسخة احتياطية JSON دوريًا.
-      </div>
-
       {statusMsg && (
         <div
-          className={`mx-4 mt-2 rounded-lg px-3 py-2 text-xs border ${
+          className={`mx-4 mt-2.5 rounded-lg px-3 py-2 text-xs border ${
             statusMsg.kind === 'ok'
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
               : 'bg-rose-500/10 border-rose-500/35 text-rose-800 dark:text-rose-200'
@@ -391,15 +443,15 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
       )}
 
       {pendingImport && (
-        <div className="mx-4 mt-2 rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="mx-4 mt-2.5 rounded-xl border border-[var(--primary)]/35 bg-[var(--primary)]/5 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span>
             ملف النسخة الاحتياطية يحتوي على <strong>{pendingImport.projects.length}</strong> مشروع و<strong>{pendingImport.events.length}</strong> موعد.
           </span>
           <div className="flex items-center gap-1.5">
-            <button type="button" onClick={() => applyWorkspaceImport('merge')} className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold cursor-pointer">
+            <button type="button" onClick={() => applyWorkspaceImport('merge')} className="px-2.5 py-1 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">
               دمج مع الحالي
             </button>
-            <button type="button" onClick={() => applyWorkspaceImport('replace')} className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-semibold cursor-pointer">
+            <button type="button" onClick={() => applyWorkspaceImport('replace')} className="px-2.5 py-1 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 font-semibold cursor-pointer">
               استبدال الكل
             </button>
             <button type="button" onClick={() => setPendingImport(null)} className="px-2 py-1 rounded-lg border border-[var(--border)] cursor-pointer">
@@ -410,10 +462,10 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
       )}
 
       {/* Main Content */}
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="flex-1 overflow-y-auto p-3 sm:p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         {subTab === 'archive' && (
           <div className="space-y-3">
-            {/* Search & Status Filter */}
+            {/* Search, Status Filter & Single Primary CTA */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <input
                 type="text"
@@ -444,16 +496,16 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                     tagsText: '',
                   })
                 }
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                className="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] font-semibold cursor-pointer"
               >
-                + مشروع / اسكتش جديد
+                + مشروع جديد
               </button>
             </div>
 
             {/* Project Form */}
             {projForm && (
-              <form onSubmit={handleSaveProject} className="rounded-xl border border-indigo-500/40 bg-[var(--card)] p-3.5 space-y-2.5 text-xs">
-                <div className="font-bold text-sm">{projForm.id ? 'تعديل المشروع' : 'مشروع / اسكتش جديد'}</div>
+              <form onSubmit={handleSaveProject} className="rounded-xl border border-[var(--primary)]/35 bg-[var(--card)] p-3.5 space-y-2.5 text-xs">
+                <div className="font-bold text-sm">{projForm.id ? 'تعديل المشروع' : 'مشروع جديد'}</div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <label className="sm:col-span-2 flex flex-col gap-1">
                     <span className="font-semibold">عنوان المشروع *</span>
@@ -470,7 +522,7 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                     <select
                       value={projForm.status}
                       onChange={(e) => setProjForm({ ...projForm, status: e.target.value as ProjectStatus })}
-                      className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1.5"
+                      className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5"
                     >
                       {PROJECT_STATUS_META.map((s) => (
                         <option key={s.key} value={s.key}>{s.labelAr}</option>
@@ -485,7 +537,7 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                         const c = customers.find((x) => x.id === e.target.value);
                         setProjForm({ ...projForm, customerId: e.target.value, customerName: c?.name || '' });
                       }}
-                      className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1.5"
+                      className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5"
                     >
                       <option value="">بدون ربط</option>
                       {customers.map((c) => (
@@ -518,11 +570,11 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                   </label>
                 </div>
                 <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setProjForm(null)} className="px-3 py-1.5 rounded-lg border border-[var(--border)] cursor-pointer">
+                  <button type="button" onClick={() => setProjForm(null)} className="px-3 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] cursor-pointer">
                     إلغاء
                   </button>
-                  <button type="submit" className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer">
-                    💾 حفظ
+                  <button type="submit" className="px-4 py-1.5 rounded-lg bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] font-semibold cursor-pointer">
+                    حفظ المشروع
                   </button>
                 </div>
               </form>
@@ -530,34 +582,30 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
 
             {/* Projects Grid */}
             {filteredProjects.length === 0 ? (
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-10 text-center space-y-3">
-                <p className="text-xs text-[var(--muted-foreground)]">
-                  لا توجد مشاريع محفوظة حالياً. يمكنك إنشاء مشروع جديد أو البدء بأحد القوالب الجاهزة.
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setProjForm({
-                        title: '',
-                        status: 'draft',
-                        notes: '',
-                        customerId: '',
-                        customerName: '',
-                        tagsText: '',
-                      })
-                    }
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                  >
-                    + مشروع جديد
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSubTab('catalog')}
-                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
-                  >
-                    كتالوج البداية (8 قوالب)
-                  </button>
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] py-12 px-6 text-center">
+                <div className="max-w-md mx-auto space-y-3">
+                  <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--secondary)] flex items-center justify-center text-lg">
+                    📁
+                  </div>
+                  <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                    لا توجد مشاريع محفوظة حالياً — استخدم «+ مشروع جديد» في الأعلى أو ابدأ مباشرة من قالب جاهز.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('catalog')}
+                      className="px-3.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--foreground)] text-xs font-semibold cursor-pointer"
+                    >
+                      ابدأ من قالب جاهز ({STARTER_CATALOG.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => importInputRef.current?.click()}
+                      className="px-3.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--foreground)] text-xs font-semibold cursor-pointer"
+                    >
+                      استيراد نسخة احتياطية
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -607,7 +655,7 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border)]">
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--border)]">
                         {p.assemblySnapshot && (
                           <button
                             type="button"
@@ -618,7 +666,7 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                                 customerName: p.customerName,
                               })
                             }
-                            className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] font-semibold cursor-pointer"
                           >
                             فتح في المُجمّع
                           </button>
@@ -637,14 +685,14 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                               tagsText: (p.tags || []).join('، '),
                             })
                           }
-                          className="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] cursor-pointer"
+                          className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer"
                         >
                           تعديل
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDuplicateProject(p)}
-                          className="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] cursor-pointer"
+                          className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer"
                         >
                           نسخ
                         </button>
@@ -676,37 +724,39 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
         )}
 
         {subTab === 'calendar' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 text-xs items-start">
             {/* Monthly Calendar Grid */}
-            <div className="lg:col-span-7 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+            <div className="lg:col-span-7 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    aria-label="الشهر السابق"
                     onClick={() => {
                       if (calMonth === 0) {
                         setCalMonth(11);
                         setCalYear((y) => y - 1);
                       } else setCalMonth((m) => m - 1);
                     }}
-                    className="px-2 py-1 rounded border border-[var(--border)] hover:bg-[var(--secondary)] cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[11px] font-medium cursor-pointer"
                   >
-                    ‹
+                    → السابق
                   </button>
-                  <span className="font-bold text-sm px-2">
-                    {calYear} / {String(calMonth + 1).padStart(2, '0')}
+                  <span className="font-bold text-sm px-2 text-[var(--foreground)] min-w-[110px] text-center">
+                    {formatMonthYearAr(calYear, calMonth)}
                   </span>
                   <button
                     type="button"
+                    aria-label="الشهر التالي"
                     onClick={() => {
                       if (calMonth === 11) {
                         setCalMonth(0);
                         setCalYear((y) => y + 1);
                       } else setCalMonth((m) => m + 1);
                     }}
-                    className="px-2 py-1 rounded border border-[var(--border)] hover:bg-[var(--secondary)] cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[11px] font-medium cursor-pointer"
                   >
-                    ›
+                    التالي ←
                   </button>
                   <button
                     type="button"
@@ -716,33 +766,40 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                       setCalMonth(d.getMonth());
                       setSelectedDate(todayIso());
                     }}
-                    className="px-2 py-1 rounded border border-[var(--border)] hover:bg-[var(--secondary)] text-[11px] cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[11px] font-semibold cursor-pointer"
                   >
                     اليوم
                   </button>
                 </div>
                 <button
                   type="button"
+                  title="تصدير ملف .ics لإضافة المواعيد إلى تقويم الهاتف"
                   onClick={() => exportEventsToIcs(events)}
                   disabled={events.length === 0}
-                  className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-40 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  ⬇ تصدير للتقويم (.ics)
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="3" y="4" width="18" height="18" rx="2" />
+                    <line x1="16" y1="2" x2="16" y2="6" />
+                    <line x1="8" y1="2" x2="8" y2="6" />
+                    <line x1="3" y1="10" x2="21" y2="10" />
+                  </svg>
+                  <span>حفظ في تقويم الهاتف</span>
                 </button>
               </div>
 
-              <div className="text-[10px] text-[var(--muted-foreground)]">
-                التنبيهات تظهر داخل التطبيق فقط — استخدم ملف (.ics) لإضافة المواعيد إلى تقويم هاتفك.
+              <div className="text-[11px] text-[var(--muted-foreground)]">
+                التنبيهات تظهر داخل التطبيق — يمكنك حفظ المواعيد في تقويم هاتفك بضغطة واحدة.
               </div>
 
-              <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[var(--muted-foreground)]">
+              <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-[var(--muted-foreground)]">
                 {WEEKDAYS_AR.map((w) => (
                   <div key={w} className="py-1">{w}</div>
                 ))}
               </div>
-              <div className="grid grid-cols-7 gap-1">
+              <div className="grid grid-cols-7 gap-1.5">
                 {monthDays.map((cell, idx) => {
-                  if (!cell.iso) return <div key={idx} className="h-12 rounded bg-[var(--background)]/40" />;
+                  if (!cell.iso) return <div key={idx} className="h-12 sm:h-14 rounded-lg bg-[var(--background)]/40" />;
                   const dayEvents = eventsByDate.get(cell.iso) || [];
                   const isSelected = cell.iso === selectedDate;
                   const isToday = cell.iso === today;
@@ -751,21 +808,33 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                       key={cell.iso}
                       type="button"
                       onClick={() => setSelectedDate(cell.iso!)}
-                      className={`h-12 rounded-lg border p-1 flex flex-col items-center justify-between cursor-pointer ${
+                      className={`h-12 sm:h-14 rounded-lg border p-1 flex flex-col items-center justify-between transition-colors cursor-pointer ${
                         isSelected
-                          ? 'border-indigo-500 bg-indigo-500/15 ring-1 ring-indigo-400'
+                          ? 'border-[var(--primary)] bg-[var(--primary)]/10 ring-1 ring-[var(--primary)]/40'
                           : isToday
-                            ? 'border-emerald-500 bg-emerald-500/10'
+                            ? 'border-[var(--primary)]/70 bg-[var(--primary)]/5'
                             : 'border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)]'
                       }`}
                     >
-                      <span className="text-[11px] font-semibold">{cell.dayNum}</span>
-                      <div className="flex items-center gap-0.5 flex-wrap justify-center">
-                        {dayEvents.slice(0, 4).map((ev) => {
-                          const dot = EVENT_TYPE_META.find((m) => m.key === ev.type)?.dotColor || '#64748b';
-                          return <span key={ev.id} className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: dot }} />;
-                        })}
-                      </div>
+                      <span
+                        className={`text-[11px] font-bold leading-none flex items-center justify-center ${
+                          isToday
+                            ? 'w-5 h-5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)]'
+                            : 'text-[var(--foreground)] pt-0.5'
+                        }`}
+                      >
+                        {cell.dayNum}
+                      </span>
+                      {isToday && dayEvents.length === 0 ? (
+                        <span className="text-[9px] font-semibold text-[var(--primary)] leading-none">اليوم</span>
+                      ) : (
+                        <div className="flex items-center gap-0.5 flex-wrap justify-center">
+                          {dayEvents.slice(0, 4).map((ev) => {
+                            const dot = EVENT_TYPE_META.find((m) => m.key === ev.type)?.dotColor || '#64748b';
+                            return <span key={ev.id} className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: dot }} />;
+                          })}
+                        </div>
+                      )}
                     </button>
                   );
                 })}
@@ -774,9 +843,12 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
 
             {/* Selected Day & Upcoming Events */}
             <div className="lg:col-span-5 space-y-3">
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold">مواعيد يوم {selectedDate}</span>
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] text-[var(--muted-foreground)] font-medium">مواعيد اليوم المحدد</div>
+                    <div className="font-bold text-sm text-[var(--foreground)]">{formatFullDateAr(selectedDate)}</div>
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -791,14 +863,14 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                         done: false,
                       })
                     }
-                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px] cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] font-semibold text-xs cursor-pointer shrink-0"
                   >
                     + موعد جديد
                   </button>
                 </div>
 
                 {eventForm && (
-                  <form onSubmit={handleSaveEvent} className="rounded-lg border border-indigo-500/40 bg-[var(--background)] p-2.5 space-y-2">
+                  <form onSubmit={handleSaveEvent} className="rounded-lg border border-[var(--primary)]/35 bg-[var(--background)] p-2.5 space-y-2">
                     <input
                       type="text"
                       required
@@ -846,10 +918,10 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                       className="w-full rounded border border-[var(--border)] bg-[var(--card)] px-2 py-1"
                     />
                     <div className="flex justify-end gap-1.5">
-                      <button type="button" onClick={() => setEventForm(null)} className="px-2 py-1 rounded border border-[var(--border)] cursor-pointer">
+                      <button type="button" onClick={() => setEventForm(null)} className="px-2.5 py-1 rounded border border-[var(--border)] hover:bg-[var(--secondary)] cursor-pointer">
                         إلغاء
                       </button>
-                      <button type="submit" className="px-3 py-1 rounded bg-emerald-600 text-white font-bold cursor-pointer">
+                      <button type="submit" className="px-3 py-1 rounded bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] font-semibold cursor-pointer">
                         حفظ الموعد
                       </button>
                     </div>
@@ -857,7 +929,9 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                 )}
 
                 {(eventsByDate.get(selectedDate) || []).length === 0 ? (
-                  <div className="text-[11px] text-[var(--muted-foreground)] py-3 text-center">لا توجد مواعيد في هذا اليوم.</div>
+                  <div className="rounded-lg border border-dashed border-[var(--border)] bg-[var(--background)]/60 py-4 px-3 text-center text-xs text-[var(--muted-foreground)]">
+                    لا توجد مواعيد مسجّلة في هذا اليوم.
+                  </div>
                 ) : (
                   <div className="space-y-1.5">
                     {(eventsByDate.get(selectedDate) || []).map((ev) => (
@@ -889,8 +963,8 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                 )}
               </div>
 
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 space-y-1.5">
-                <div className="font-bold">المواعيد القادمة ({upcomingEvents.length})</div>
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-2">
+                <div className="font-bold text-xs text-[var(--foreground)]">المواعيد القادمة ({upcomingEvents.length})</div>
                 {upcomingEvents.length === 0 ? (
                   <div className="text-[11px] text-[var(--muted-foreground)]">لا توجد مواعيد قادمة غير منجزة.</div>
                 ) : (
@@ -900,7 +974,7 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                     return (
                       <div
                         key={ev.id}
-                        className={`rounded-lg border px-2 py-1.5 text-[11px] flex items-center justify-between gap-2 ${
+                        className={`rounded-lg border px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2 ${
                           isOverdue
                             ? 'border-rose-500/40 bg-rose-500/10'
                             : isTodayEv
@@ -909,7 +983,7 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
                         }`}
                       >
                         <span className="truncate font-semibold">
-                          {ev.date} {ev.time || ''} — {ev.title}
+                          {formatFullDateAr(ev.date)} {ev.time || ''} — {ev.title}
                         </span>
                         <span className="text-[10px] shrink-0">
                           {isOverdue ? 'متأخر' : isTodayEv ? 'اليوم' : EVENT_TYPE_META.find((m) => m.key === ev.type)?.labelAr}
@@ -924,51 +998,113 @@ export const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
         )}
 
         {subTab === 'catalog' && (
-          <div className="space-y-3">
-            <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-900 dark:text-sky-200">
-              هذه القوالب المبدئية تُولَّد محليًا للتجربة والتعديل السريع — يُنصح دائمًا بقطعة تجربة للفساتين الضيقة.
+          <div className="space-y-3.5">
+            {/* Slim Filter Bar + Subtle Info Note */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    { key: 'all', label: `الكل (${STARTER_CATALOG.length})` },
+                    { key: 'سهل', label: `سهل (${STARTER_CATALOG.filter((t) => t.difficultyAr === 'سهل').length})` },
+                    { key: 'متوسط', label: `متوسط (${STARTER_CATALOG.filter((t) => t.difficultyAr === 'متوسط').length})` },
+                    { key: 'متقدم', label: `متقدم (${STARTER_CATALOG.filter((t) => t.difficultyAr === 'متقدم').length})` },
+                  ] as Array<{ key: 'all' | 'سهل' | 'متوسط' | 'متقدم'; label: string }>
+                ).map((chip) => (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={() => setCatalogDifficulty(chip.key)}
+                    className={`px-3 py-1 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
+                      catalogDifficulty === chip.key
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                        : 'bg-[var(--card)] border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-[var(--muted-foreground)]">
+                تُولَّد القوالب محليًا للتجربة السريعة — يُنصح بقطعة تجربة للفساتين الضيقة.
+              </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-              {STARTER_CATALOG.map((tpl) => {
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+              {STARTER_CATALOG.filter((tpl) => catalogDifficulty === 'all' || tpl.difficultyAr === catalogDifficulty).map((tpl) => {
                 const previewParts = tpl.buildTemplateParts();
+                const diffBadgeClass =
+                  tpl.difficultyAr === 'سهل'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                    : tpl.difficultyAr === 'متوسط'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                      : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-500/20 dark:text-slate-200 dark:border-slate-500/30';
                 return (
-                  <div key={tpl.id} className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col justify-between gap-2.5 text-xs">
-                    <div className="space-y-2">
-                      <div className="flex items-start justify-between gap-1.5">
-                        <h3 className="font-bold text-sm leading-snug">{tpl.titleAr}</h3>
-                        <span className="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[10px] shrink-0 font-semibold">
-                          {tpl.difficultyAr}
-                        </span>
+                  <div
+                    key={tpl.id}
+                    className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 flex flex-col h-full gap-3 text-xs hover:border-slate-300 transition-colors"
+                  >
+                    {/* Header: Aligned 2-line Title + Subtle Difficulty Badge */}
+                    <div className="flex items-start justify-between gap-2 min-h-[2.5rem]">
+                      <h3 className="font-bold text-sm text-[var(--foreground)] leading-snug line-clamp-2">
+                        {tpl.titleAr}
+                      </h3>
+                      <span className={`px-2 py-0.5 rounded-full border text-[10px] shrink-0 font-semibold ${diffBadgeClass}`}>
+                        {tpl.difficultyAr}
+                      </span>
+                    </div>
+
+                    {/* Larger, High-Contrast Pattern Piece Preview */}
+                    <div className="h-24 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-2 flex items-center justify-center gap-2.5 overflow-hidden">
+                      {previewParts.slice(0, 4).map((pp) => (
+                        <svg
+                          key={pp.id}
+                          viewBox={`0 0 ${Math.max(10, pp.geometry.widthCm + 4)} ${Math.max(10, pp.geometry.heightCm + 4)}`}
+                          className="h-20 w-auto max-w-[68px] shrink-0"
+                        >
+                          <g transform="translate(2,2)">
+                            <path
+                              d={pp.geometry.svgPath}
+                              fill={`${pp.color || '#334155'}26`}
+                              stroke={pp.color || '#334155'}
+                              strokeWidth="0.95"
+                            />
+                          </g>
+                        </svg>
+                      ))}
+                    </div>
+
+                    {/* Description + Fabric Tip + Slot Tags */}
+                    <div className="flex-1 flex flex-col gap-2">
+                      <p className="text-xs text-[var(--muted-foreground)] leading-relaxed line-clamp-2 min-h-[2.25rem]">
+                        {tpl.descriptionAr}
+                      </p>
+                      <div className="text-xs text-slate-700 dark:text-slate-300 bg-[var(--background)] rounded-lg border border-[var(--border)] px-2.5 py-1.5 line-clamp-2 min-h-[2.6rem]">
+                        {tpl.fabricTipAr}
                       </div>
-                      <div className="flex items-center gap-1 overflow-hidden py-1 bg-white rounded-lg border border-[var(--border)] px-1.5">
-                        {previewParts.slice(0, 4).map((pp) => (
-                          <svg
-                            key={pp.id}
-                            viewBox={`0 0 ${Math.max(10, pp.geometry.widthCm + 4)} ${Math.max(10, pp.geometry.heightCm + 4)}`}
-                            className="w-10 h-10 shrink-0"
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {tpl.slots.slice(0, 5).map((sl) => (
+                          <span
+                            key={sl}
+                            className="px-2 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[11px] text-[var(--muted-foreground)]"
                           >
-                            <g transform="translate(2,2)">
-                              <path d={pp.geometry.svgPath} fill={`${pp.color}22`} stroke={pp.color} strokeWidth="0.6" />
-                            </g>
-                          </svg>
-                        ))}
-                      </div>
-                      <p className="text-[11px] text-[var(--muted-foreground)]">{tpl.descriptionAr}</p>
-                      <div className="text-[10px] text-sky-800 dark:text-sky-300">💡 {tpl.fabricTipAr}</div>
-                      <div className="flex flex-wrap gap-1">
-                        {tpl.slots.map((sl) => (
-                          <span key={sl} className="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[9px]">
                             {getSlotLabelAr(sl)}
                           </span>
                         ))}
+                        {tpl.slots.length > 5 && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-[var(--secondary)] text-[10px] text-[var(--muted-foreground)]">
+                            +{tpl.slots.length - 5}
+                          </span>
+                        )}
                       </div>
                     </div>
+
+                    {/* Refined Calm CTA Button */}
                     <button
                       type="button"
                       onClick={() => handleUseStarterTemplate(tpl)}
-                      className="w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                      className="w-full py-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-800 hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] hover:border-[var(--primary)] font-semibold transition-colors cursor-pointer mt-auto"
                     >
-                      استخدام القالب في المُجمّع
+                      استخدام القالب
                     </button>
                   </div>
                 );
