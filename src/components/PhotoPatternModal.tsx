@@ -367,18 +367,29 @@ export function PhotoPatternModal({
     >
       <div className="bg-[var(--card)] border-0 sm:border border-[var(--border)] rounded-none sm:rounded-2xl shadow-2xl w-full max-w-3xl h-[100dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] border-b border-[var(--border)] flex items-start justify-between gap-3 shrink-0">
-          <div className="space-y-1 min-w-0">
-            <h2 className="text-base font-semibold text-[var(--foreground)] flex items-center gap-2">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--primary)] shrink-0">
-                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                <circle cx="12" cy="13" r="4" />
-              </svg>
-              <span>{t.title}</span>
-            </h2>
-            <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">{t.subtitle}</p>
+        <div className="px-4 sm:px-5 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] border-b border-[var(--border)] flex flex-col gap-2 shrink-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-0.5 min-w-0 flex-1">
+              <h2 className="text-sm sm:text-base font-semibold text-[var(--foreground)] flex items-center gap-2">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--primary)] shrink-0">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                  <circle cx="12" cy="13" r="4" />
+                </svg>
+                <span className="truncate">{t.title}</span>
+              </h2>
+              <p className="text-[11px] sm:text-xs text-[var(--muted-foreground)] leading-snug">{t.subtitle}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={loading}
+              aria-label={t.close}
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] cursor-pointer shrink-0 disabled:opacity-40"
+            >
+              ✕
+            </button>
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5">
             {driveStatus.connected && (
               <span className="px-2 py-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
                 Drive: {driveStatus.count} مثال نشط
@@ -425,15 +436,6 @@ export function PhotoPatternModal({
               className="px-2.5 py-1.5 rounded-lg border border-[var(--primary)]/35 bg-[var(--primary)]/10 text-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40"
             >
               تدريب الذكاء الاصطناعي
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={loading}
-              aria-label={t.close}
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] cursor-pointer shrink-0 disabled:opacity-40"
-            >
-              ✕
             </button>
           </div>
         </div>
