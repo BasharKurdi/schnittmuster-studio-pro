@@ -3325,7 +3325,7 @@ export function initStudio(): () => void {
         waistHalfCm: (state.m.waist || 76) / 2,
         hipHalfCm: (state.m.hip || 100) / 2,
       };
-      state.cad.customPieces = buildExtraAccessoryPiecesFromPlan(plan, state.m, state.lang, startY, seamMetrics);
+      state.cad.customPieces = buildExtraAccessoryPiecesFromPlan(plan, state.m, state.lang, startY, seamMetrics, baseLayout.pieces);
     }
 
     state.selectedPieceId = null;

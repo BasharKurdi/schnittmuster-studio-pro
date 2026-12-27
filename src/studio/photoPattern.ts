@@ -1316,6 +1316,11 @@ export function buildTailoredPiecesFromPlan(
   }
 
   const existingNames = new Set(pieces.map((p: any) => String(p.name || '').toLowerCase()));
+  const existingRoles = new Set<string>();
+  for (const p of pieces) {
+    const rk = getPieceRoleKey(p);
+    if (rk) existingRoles.add(rk);
+  }
   const extraFromLib = buildExtraAccessoryPiecesFromPlan(
     { ...plan, customPieces: [] },
     m,
@@ -1327,11 +1332,15 @@ export function buildTailoredPiecesFromPlan(
       waistHalfCm: frontWaistX + backWaistX,
       hipHalfCm: frontHemX + backHemX,
     },
+    pieces,
   );
   for (const ep of extraFromLib) {
     const nm = String(ep.name || '').toLowerCase();
+    const rk = getPieceRoleKey(ep);
     if (!nm || existingNames.has(nm)) continue;
+    if (rk && existingRoles.has(rk)) continue;
     existingNames.add(nm);
+    if (rk) existingRoles.add(rk);
     pieces.push(ep);
   }
 
@@ -1345,12 +1354,84 @@ export interface BaseSeamMetrics {
   hipHalfCm?: number;
 }
 
+const UPPER_GARMENT_CATEGORIES = new Set([
+  'jacket',
+  'coat',
+  'blazer',
+  'vest',
+  'hoodie',
+  'shirt',
+  'tshirt',
+  'blouse',
+  'top',
+]);
+
+function pieceOrTagString(item: any): string {
+  if (typeof item === 'string') return item.toLowerCase();
+  return `${item?.id || ''} ${item?.name || ''} ${item?.pdfName || ''} ${item?.category || ''}`.toLowerCase();
+}
+
+/**
+ * Classifies an accessory/detail piece into a canonical single-slot role
+ * so duplicate collars, button plackets, cuffs, hoods, etc. are never emitted twice.
+ */
+export function getPieceRoleKey(item: any): string | null {
+  const t = pieceOrTagString(item);
+  if (!t.trim()) return null;
+
+  if (/(cuff|أسورة|manschette)/.test(t) && !/(cufflink_placket|مرد فتحة كم)/.test(t)) {
+    return 'cuff';
+  }
+  if (/(placket|مرد|knopfleiste)/.test(t) && !/(sleeve_placket|sleeve_gauntlet|cufflink_placket|مرد فتحة كم)/.test(t)) {
+    return 'placket';
+  }
+  if (/(collar|lapel|ياقة|ريفير|kragen|revers)/.test(t) && !/(collar_stay|stay_pocket|bridle|ruffle_collar|كشكش الرقبة)/.test(t)) {
+    return 'collar';
+  }
+  if (/(hood|قبعة|هودي|kapuze)/.test(t) && !/(ear|أذن|lining|بطانة)/.test(t)) {
+    return 'hood';
+  }
+  if (/(chest_pocket|جيب الصدر|brusttasche)/.test(t)) {
+    return 'chest_pocket';
+  }
+  if (/(pocket_flap|غطاء الجيب|taschenpatte)/.test(t)) {
+    return 'pocket_flap';
+  }
+  if (/(hip_pocket|side_seam_pocket|جيب سفلي|كيس جيب جانبي|hüfttasche|seitentasche)/.test(t)) {
+    return 'hip_pocket';
+  }
+  if (/(waist_belt|حزام الخصر|حزام الربط|taillengürtel)/.test(t) && !/(loop|عراوي)/.test(t)) {
+    return 'belt';
+  }
+  return null;
+}
+
+/**
+ * Returns true if a shape/extra belongs exclusively to pants, jeans, or skirts
+ * and must therefore be ignored when the garment is an upper-body piece or jacket.
+ */
+export function isBottomsOnlyForUpperGarment(
+  plan: ExtractedPatternPlan,
+  tagOrPiece: any,
+  shapeCategory?: string,
+): boolean {
+  const cat = String(plan?.category || plan?.baseGarment || '').toLowerCase();
+  if (!UPPER_GARMENT_CATEGORIES.has(cat)) return false;
+
+  const sc = String(shapeCategory || '').toLowerCase();
+  if (sc === 'pants' || sc === 'skirt') return true;
+
+  const t = pieceOrTagString(tagOrPiece);
+  return /(waistband|hosenbund|حزام خصر مستقيم|حزام خصر|كمر بنطال|كمر تنورة|fly_shield|fly_facing|zipper_fly|french_fly|hosenschlitz|سحاب البنطال|jean|jeans|جينز|trouser|pants|بنطال|بنطلون|hose|cargo_pocket|cargo_flap|jogger|ankle_cuff|crotch|حجر|gusset|knee_patch|stirrup|palazzo|culotte|front_pocket_facing|pocket_facing|watch_pocket|heel_guard|skirt|تنورة|rock|godet|جوديه|overskirt|bustle|bridal_chapel_train|cathedral_train|bloomer|legging)/.test(t);
+}
+
 export function buildExtraAccessoryPiecesFromPlan(
   plan: ExtractedPatternPlan,
   m: Record<string, number>,
   lang: 'ar' | 'de' = 'ar',
   startY?: number,
   seamMetrics?: BaseSeamMetrics,
+  existingPieces?: any[],
 ): any[] {
   const ar = lang === 'ar';
   const waist = seamMetrics?.waistHalfCm ? seamMetrics.waistHalfCm * 2 : (m.waist || 76);
@@ -1360,6 +1441,16 @@ export function buildExtraAccessoryPiecesFromPlan(
   const pieces: any[] = [];
   let seq = 1;
   const nextId = (prefix: string) => `photo_extra_${prefix}_${seq++}`;
+  const preExistingNames = new Set(
+    (Array.isArray(existingPieces) ? existingPieces : [])
+      .map((p: any) => String(p?.name || '').toLowerCase())
+      .filter(Boolean),
+  );
+  const preExistingRoles = new Set<string>();
+  for (const ep of Array.isArray(existingPieces) ? existingPieces : []) {
+    const rk = getPieceRoleKey(ep);
+    if (rk) preExistingRoles.add(rk);
+  }
 
   if (Array.isArray(plan.customPieces) && plan.customPieces.length > 0) {
     for (const cp of plan.customPieces) {
@@ -2007,12 +2098,16 @@ export function buildExtraAccessoryPiecesFromPlan(
       if (!sid || seenIds.has(sid)) continue;
       const def = SHAPE_LIBRARY[sid];
       if (!def) continue;
-      if (Array.from(existingNames).some((n) => n.includes(def.nameAr.toLowerCase()))) continue;
+      const shapeTag = `${sid} ${def.category} ${def.nameEn} ${def.nameAr}`.toLowerCase();
+      if (isBottomsOnlyForUpperGarment(plan, shapeTag, def.category)) continue;
+      const shapeRole = getPieceRoleKey(shapeTag);
+      if (shapeRole && preExistingRoles.has(shapeRole)) continue;
+      if (Array.from(existingNames).some((n) => n.includes(def.nameAr.toLowerCase()) || n.includes(def.nameEn.toLowerCase()))) continue;
       seenIds.add(sid);
       existingNames.add(def.nameAr.toLowerCase());
+      existingNames.add(def.nameEn.toLowerCase());
       let pts = def.buildPts(shapeMetrics);
       const shapeSeams: Record<string, number> = {};
-      const shapeTag = `${sid} ${def.category} ${def.nameEn} ${def.nameAr}`.toLowerCase();
       const isSpecialSleeve =
         def.category === 'sleeves' ||
         (/(sleeve|كم|ärmel|aermel)/.test(shapeTag) && !/(cuff|أسورة|manschette|placket|مرد|head_roll|pocket|جيب)/.test(shapeTag));
@@ -2077,8 +2172,25 @@ export function buildExtraAccessoryPiecesFromPlan(
     }));
   }
 
-  if (pieces.length === 0) return [];
-  const laid = layoutPiecesOnSheet(pieces);
+  // Final guard: remove bottoms-only pieces on upper garments & duplicate accessory roles (collar, placket, cuff, etc.)
+  const finalSeenNames = new Set(preExistingNames);
+  const finalSeenRoles = new Set(preExistingRoles);
+  const filteredPieces: any[] = [];
+  for (const p of pieces) {
+    if (isBottomsOnlyForUpperGarment(plan, p)) continue;
+    const nm = String(p?.name || '').toLowerCase();
+    const pdfNm = String(p?.pdfName || '').toLowerCase();
+    if ((nm && finalSeenNames.has(nm)) || (pdfNm && finalSeenNames.has(pdfNm))) continue;
+    const rk = getPieceRoleKey(p);
+    if (rk && finalSeenRoles.has(rk)) continue;
+    if (nm) finalSeenNames.add(nm);
+    if (pdfNm) finalSeenNames.add(pdfNm);
+    if (rk) finalSeenRoles.add(rk);
+    filteredPieces.push(p);
+  }
+
+  if (filteredPieces.length === 0) return [];
+  const laid = layoutPiecesOnSheet(filteredPieces);
   const offsetY = typeof startY === 'number' && Number.isFinite(startY) ? Math.max(0, startY - 18) : 125;
   return laid.map((p: any) => ({ ...p, y: (p.y || 0) + offsetY }));
 }
@@ -2372,14 +2484,22 @@ export function buildBridalCorsetGownPieces(
 
   // Also append any 600-shape library extras & customPieces without duplicates
   const existingNames = new Set(pieces.map((p: any) => String(p.name || '').toLowerCase()));
+  const existingRoles = new Set<string>();
+  for (const p of pieces) {
+    const rk = getPieceRoleKey(p);
+    if (rk) existingRoles.add(rk);
+  }
   const extraFromLib = buildExtraAccessoryPiecesFromPlan(plan, m, lang, undefined, {
     waistHalfCm: waistHalf,
     hipHalfCm: hipHalf,
-  });
+  }, pieces);
   for (const ep of extraFromLib) {
     const nm = String(ep.name || '').toLowerCase();
+    const rk = getPieceRoleKey(ep);
     if (!nm || existingNames.has(nm)) continue;
+    if (rk && existingRoles.has(rk)) continue;
     existingNames.add(nm);
+    if (rk) existingRoles.add(rk);
     pieces.push(ep);
   }
 
