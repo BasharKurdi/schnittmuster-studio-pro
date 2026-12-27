@@ -22,6 +22,9 @@ export interface PatternTextEditBarProps {
   undoCount: number;
   onApplyActions: (actions: PatternEditAction[]) => void;
   onUndoLastEdit: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideHeader?: boolean;
 }
 
 export const PatternTextEditBar: React.FC<PatternTextEditBarProps> = ({
@@ -29,8 +32,17 @@ export const PatternTextEditBar: React.FC<PatternTextEditBarProps> = ({
   undoCount,
   onApplyActions,
   onUndoLastEdit,
+  open,
+  onOpenChange,
+  hideHeader = false,
 }) => {
-  const [expanded, setExpanded] = useState<boolean>(false);
+  const [internalExpanded, setInternalExpanded] = useState<boolean>(false);
+  const expanded = open !== undefined ? open : internalExpanded;
+  const setExpanded = (next: boolean | ((v: boolean) => boolean)) => {
+    const val = typeof next === 'function' ? next(expanded) : next;
+    if (onOpenChange) onOpenChange(val);
+    else setInternalExpanded(val);
+  };
   const [instruction, setInstruction] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [pendingResult, setPendingResult] = useState<ParsedPatternEditResult | null>(null);
@@ -106,29 +118,56 @@ export const PatternTextEditBar: React.FC<PatternTextEditBarProps> = ({
     setFallbackNotice(null);
   };
 
+  if (hideHeader && !expanded) return null;
+
   return (
-    <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-2.5 space-y-2 text-xs" dir="rtl">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1.5 font-bold cursor-pointer"
-        >
-          <span>✨ تعديل سريع بالنص</span>
-          <span className="text-[10px] text-[var(--muted-foreground)]">{expanded ? '▲' : '▼'}</span>
-        </button>
-        <div className="flex items-center gap-2">
-          {undoCount > 0 && (
+    <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 space-y-2 text-xs shadow-2xs" dir="rtl">
+      {!hideHeader ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex items-center gap-1.5 font-semibold cursor-pointer"
+          >
+            <span>✎ تعديل سريع</span>
+            <span className="text-[10px] text-[var(--muted-foreground)]">{expanded ? '▲' : '▼'}</span>
+          </button>
+          <div className="flex items-center gap-2">
+            {undoCount > 0 && (
+              <button
+                type="button"
+                onClick={onUndoLastEdit}
+                className="px-2 py-1 rounded-md border border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20 text-[10px] font-semibold cursor-pointer"
+              >
+                ↶ تراجع عن آخر تعديل نصي ({undoCount})
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-[var(--foreground)]">✎ تعديل سريع بالنص</span>
+          <div className="flex items-center gap-2">
+            {undoCount > 0 && (
+              <button
+                type="button"
+                onClick={onUndoLastEdit}
+                className="px-2 py-0.5 rounded-md border border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20 text-[10px] font-semibold cursor-pointer"
+              >
+                ↶ تراجع ({undoCount})
+              </button>
+            )}
             <button
               type="button"
-              onClick={onUndoLastEdit}
-              className="px-2 py-1 rounded-md border border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20 text-[10px] font-semibold cursor-pointer"
+              onClick={() => setExpanded(false)}
+              className="text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] px-1 cursor-pointer"
+              aria-label="إغلاق"
             >
-              ↶ تراجع عن آخر تعديل نصي ({undoCount})
+              ✕
             </button>
-          )}
+          </div>
         </div>
-      </div>
+      )}
 
       {expanded && (
         <div className="space-y-2">

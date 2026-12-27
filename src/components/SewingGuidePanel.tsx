@@ -39,6 +39,7 @@ export interface SewingGuidePanelProps {
   splitCorsetPanels: boolean;
   connectionRows: ConnectionCheckRow[];
   onBackToAssemble: () => void;
+  onTryTemplate?: () => void;
 }
 
 export const SewingGuidePanel: React.FC<SewingGuidePanelProps> = ({
@@ -47,6 +48,7 @@ export const SewingGuidePanel: React.FC<SewingGuidePanelProps> = ({
   splitCorsetPanels,
   connectionRows,
   onBackToAssemble,
+  onTryTemplate,
 }) => {
   const guide = useMemo(
     () =>
@@ -197,17 +199,41 @@ export const SewingGuidePanel: React.FC<SewingGuidePanelProps> = ({
 
   if (parts.length === 0) {
     return (
-      <div className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] flex flex-col items-center justify-center gap-3 p-8 text-center">
-        <p className="text-sm text-[var(--muted-foreground)]">
-          لم يتم اختيار أي أجزاء بعد. اختر أجزاء الباترون في التبويب الأول لإنشاء دليل الخياطة خطوة بخطوة.
-        </p>
-        <button
-          type="button"
-          onClick={onBackToAssemble}
-          className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer"
-        >
-          ← العودة إلى 1. التجميع والقياس
-        </button>
+      <div className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-xl border border-[var(--border)] bg-[var(--background)] p-5 text-center space-y-3">
+          <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--secondary)] flex items-center justify-center text-lg">
+            🧵
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold text-[var(--foreground)]">دليل الخياطة والمساعد</h3>
+            <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">
+              عند اختيار أجزاء الباترون، يتم هنا تجهيز خطوات الخياطة المرتّبة ومساعد الإجابة عن أي سؤال تقني.
+            </p>
+          </div>
+          <ul className="text-[11px] text-[var(--muted-foreground)] text-right space-y-1 bg-[var(--card)] rounded-lg border border-[var(--border)] p-3">
+            <li>• خطوات خياطة متسلسلة مع تقدير الوقت لكل مرحلة</li>
+            <li>• إمكانية وضع علامة صح وحفظ التقدم + تحميل الدليل للطباعة</li>
+            <li>• مساعد خياطة للإجابة عن أسئلة القماش والكورسيه والبطانة</li>
+          </ul>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onBackToAssemble}
+              className="px-4 py-2 rounded-lg bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer"
+            >
+              → العودة إلى التجميع والقياس
+            </button>
+            {onTryTemplate && (
+              <button
+                type="button"
+                onClick={onTryTemplate}
+                className="px-3.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] text-xs font-semibold cursor-pointer"
+              >
+                جرّب قالباً جاهزاً
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     );
   }

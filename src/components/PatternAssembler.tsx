@@ -93,7 +93,11 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
   const [libraryParts, setLibraryParts] = useState<SavedPatternPart[]>([]);
   const [loadingList, setLoadingList] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [verifiedOnly, setVerifiedOnly] = useState<boolean>(true);
+  const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
+  const [sidebarFilter, setSidebarFilter] = useState<'all' | 'templates' | 'mine'>('all');
+  const [sidebarSearch, setSidebarSearch] = useState<string>('');
+  const [activeToolPanel, setActiveToolPanel] = useState<'none' | 'composer' | 'textedit'>('none');
+  const [exportMenuOpen, setExportMenuOpen] = useState<boolean>(false);
   const [targetMeas, setTargetMeas] = useState<BaseMeasurements>({ ...DEFAULT_BASE_MEASUREMENTS });
   const [showTargetMeas, setShowTargetMeas] = useState<boolean>(false);
 
@@ -604,10 +608,40 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
     return map;
   }, [visibleLibrary]);
 
+  const handleLoadStarterTemplate = (tpl: (typeof STARTER_CATALOG)[number]) => {
+    const rawParts = tpl.buildTemplateParts(targetMeas);
+    const nowTs = Date.now();
+    const placed: PlacedAssemblyPart[] = rawParts.map((part, idx) => {
+      const scaled = scalePartToMeasurements(part, targetMeas);
+      return {
+        instanceId: `${part.id}_${nowTs}_${idx}`,
+        part,
+        geometry: scaled.geometry,
+        anchors: scaled.anchors,
+        cutSpec: scaled.cutSpec,
+        fabricBadge: scaled.fabricBadge,
+        scaledProportionally: scaled.scaledProportionally,
+        xCm: 5,
+        yCm: 5,
+        rotationDeg: 0,
+        mirrored: false,
+      };
+    });
+    setSeamAllowanceCm(tpl.defaultSeamAllowanceCm);
+    setSplitCorsetPanels(tpl.slots.includes('corset'));
+    setPlacedParts(autoLayoutParts(placed));
+    setSelectedInstanceId(placed[0]?.instanceId || null);
+    setAutoFitUndoStack(null);
+    setAutoFitLogs([]);
+    setActiveTab('assemble');
+    setLoadedBanner(`تم تحميل القالب الجاهز: ${tpl.titleAr}`);
+  };
+
   const selectedPlaced = placedParts.find((p) => p.instanceId === selectedInstanceId) || null;
+  const hasParts = placedParts.length > 0;
 
   return (
-    <div className="flex-1 min-h-0 h-full flex flex-col bg-[var(--background)] text-[var(--foreground)] overflow-y-auto overflow-x-hidden" dir="rtl">
+    <div className="flex-1 min-h-0 h-full flex flex-col bg-[var(--background)] text-[var(--foreground)] overflow-y-auto lg:overflow-hidden overflow-x-hidden" dir="rtl">
       <AppHeader
         activeArea="assembler"
         onNavigate={(area) => {
@@ -616,15 +650,15 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
         }}
       />
 
-      {/* Compact Sub-bar: 4 Working Tabs + Save to Archive */}
-      <div className="px-3 sm:px-4 py-2 border-b border-[var(--border)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      {/* Compact Sub-bar: 4 Working Steps + Save to Archive */}
+      <div className="px-3 sm:px-4 py-1.5 border-b border-[var(--border)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="inline-flex flex-wrap items-center rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
           <button
             type="button"
             onClick={() => setActiveTab('assemble')}
             className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
               activeTab === 'assemble'
-                ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-2xs'
                 : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
             }`}
           >
@@ -635,8 +669,10 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
             onClick={() => setActiveTab('cutplan')}
             className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
               activeTab === 'cutplan'
-                ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-2xs'
+                : hasParts
+                ? 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                : 'text-[var(--muted-foreground)]/65 hover:text-[var(--foreground)]'
             }`}
           >
             2. خطة القص والقماش
@@ -646,19 +682,23 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
             onClick={() => setActiveTab('print')}
             className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
               activeTab === 'print'
-                ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-2xs'
+                : hasParts
+                ? 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                : 'text-[var(--muted-foreground)]/65 hover:text-[var(--foreground)]'
             }`}
           >
-            3. طباعة <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>A4 / PDF</span>
+            3. طباعة <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>A4</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('guide')}
             className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
               activeTab === 'guide'
-                ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-2xs'
+                : hasParts
+                ? 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                : 'text-[var(--muted-foreground)]/65 hover:text-[var(--foreground)]'
             }`}
           >
             4. دليل الخياطة والمساعد
@@ -667,14 +707,18 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
 
         <button
           type="button"
-          disabled={placedParts.length === 0}
+          disabled={!hasParts}
           onClick={() => {
             setArchiveTitle(activeCustomerName ? `تصميم ${activeCustomerName}` : 'تصميم جديد');
             setSaveArchiveOpen((v) => !v);
           }}
-          className="px-3 py-1.5 rounded-lg bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] text-xs font-bold shadow-xs disabled:opacity-40 cursor-pointer"
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+            hasParts
+              ? 'border border-[var(--primary)]/40 bg-[var(--primary)]/10 text-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)]'
+              : 'border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]'
+          }`}
         >
-          💾 حفظ في الأرشيف
+          حفظ في الأرشيف
         </button>
       </div>
 
@@ -745,70 +789,51 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
 
       {/* TAB 1: Assembly & Measurements */}
       {activeTab === 'assemble' ? (
-      <div className="flex-1 flex flex-col lg:grid lg:grid-cols-12 gap-3 p-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] overflow-x-hidden">
-        {/* Right Sidebar: Library & Target Measurements */}
-        <aside className="lg:col-span-4 xl:col-span-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col gap-3 shrink-0 lg:max-h-[80vh] lg:overflow-y-auto overflow-x-hidden">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
-            <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
-              <input
-                type="checkbox"
-                checked={verifiedOnly}
-                onChange={(e) => setVerifiedOnly(e.target.checked)}
-                className="rounded"
-              />
-              <span>المُراجعة فقط</span>
-            </label>
-            <button
-              type="button"
-              onClick={fetchPartsList}
-              disabled={loadingList}
-              className="px-2 py-1 rounded-md border border-[var(--border)] hover:bg-[var(--secondary)] text-[11px] cursor-pointer"
-            >
-              {loadingList ? 'جاري التحميل...' : '↻ تحديث'}
-            </button>
-          </div>
-
-          {/* Target Body Measurements + Customer Selector */}
-          <div className="rounded-lg border border-[var(--border)] p-2 space-y-2">
-            <div className="flex flex-col gap-1.5">
-              <button
-                type="button"
-                onClick={() => setShowTargetMeas((v) => !v)}
-                className="w-full flex items-center justify-between text-xs font-bold whitespace-nowrap cursor-pointer"
-              >
-                <span>المقاسات المستهدفة (سم)</span>
-                <span>{showTargetMeas ? '▲' : '▼'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setCustomersModalOpen(true)}
-                className="w-full py-1 px-2 rounded-md bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] text-[11px] font-semibold cursor-pointer"
-              >
-                الزبونات والمقاسات
-              </button>
-            </div>
-            {activeCustomerName && (
-              <div className="flex items-center justify-between gap-1.5 rounded-md bg-indigo-500/10 border border-indigo-500/30 px-2 py-1 text-[11px] text-indigo-900 dark:text-indigo-200">
-                <span className="truncate font-semibold">
-                  الزبونة: {activeCustomerName}
-                  {activeCustomerModified ? ' (معدّل)' : ''}
-                </span>
+      <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 gap-2.5 p-2.5 sm:p-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] lg:pb-3 overflow-x-hidden">
+        {/* Right Sidebar: Compact Measurements + Search + Filter Tabs + Starter Templates & Saved Parts */}
+        <aside className="lg:col-span-4 xl:col-span-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-2.5 flex flex-col gap-2.5 shrink-0 lg:h-full lg:min-h-0 lg:overflow-y-auto overflow-x-hidden">
+          {/* Compact 1-line Measurements Header */}
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-[var(--foreground)] truncate">
+                  المقاس: {activeCustomerName ? `${activeCustomerName}${activeCustomerModified ? ' (معدّل)' : ''}` : 'M — قياس افتراضي'}
+                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setActiveCustomerName(null);
-                    setActiveCustomerModified(false);
-                  }}
-                  title="إلغاء ربط الزبونة"
-                  className="text-xs font-bold px-1 hover:text-rose-600 cursor-pointer"
+                  onClick={() => setShowTargetMeas((v) => !v)}
+                  className="text-[10px] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
                 >
-                  ×
+                  {showTargetMeas ? 'إخفاء الأرقام ▲' : 'تعديل القياسات بالسنتيمتر ▼'}
                 </button>
               </div>
-            )}
+              <div className="flex items-center gap-1 shrink-0">
+                {activeCustomerName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveCustomerName(null);
+                      setActiveCustomerModified(false);
+                    }}
+                    title="إلغاء ربط الزبونة"
+                    className="w-6 h-6 rounded border border-[var(--border)] text-[11px] text-[var(--muted-foreground)] hover:text-rose-600 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCustomersModalOpen(true)}
+                  className="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] text-[11px] font-semibold cursor-pointer"
+                >
+                  تغيير
+                </button>
+              </div>
+            </div>
+
             {showTargetMeas && (
               <>
-                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1 border-t border-[var(--border)]">
                   {(
                     [
                       ['bustCm', 'الصدر'],
@@ -829,7 +854,7 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
                           if (activeCustomerName) setActiveCustomerModified(true);
                           applyTargetMeasurements({ ...targetMeas, [k]: Number(e.target.value) });
                         }}
-                        className="rounded border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-xs"
+                        className="rounded border border-[var(--border)] bg-[var(--card)] px-1.5 py-0.5 text-xs"
                       />
                     </label>
                   ))}
@@ -843,9 +868,9 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
                       handleCopyMeasurementsFromFirstPrimary();
                     }}
                     disabled={placedParts.length === 0}
-                    className="flex-1 py-1 px-2 rounded border border-[var(--border)] text-[10px] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
+                    className="flex-1 py-1 px-2 rounded border border-[var(--border)] bg-[var(--card)] text-[10px] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
                   >
-                    من أول قطعة رئيسية
+                    من أول قطعة
                   </button>
                   <button
                     type="button"
@@ -854,7 +879,7 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
                       setActiveCustomerModified(false);
                       applyTargetMeasurements({ ...DEFAULT_BASE_MEASUREMENTS });
                     }}
-                    className="py-1 px-2 rounded border border-[var(--border)] text-[10px] hover:bg-[var(--secondary)] cursor-pointer"
+                    className="py-1 px-2 rounded border border-[var(--border)] bg-[var(--card)] text-[10px] hover:bg-[var(--secondary)] cursor-pointer"
                   >
                     افتراضي
                   </button>
@@ -863,90 +888,378 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
             )}
           </div>
 
-          {/* Parts grouped by slot */}
-          {visibleLibrary.length === 0 ? (
-            <div className="text-center py-8 space-y-2 text-xs text-[var(--muted-foreground)]">
-              <p>{loadingList ? 'جاري تحميل الأجزاء من Google Drive...' : 'لا توجد أجزاء محفوظة مطابقة للفلتر الحالي.'}</p>
-              <a
-                href="/trainer"
-                className="inline-block px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold"
+          {/* Search + Filter Tabs (All / Starter Templates / My Saved Parts) */}
+          <div className="space-y-1.5">
+            <input
+              type="text"
+              value={sidebarSearch}
+              onChange={(e) => setSidebarSearch(e.target.value)}
+              placeholder="بحث في القوالب والأجزاء..."
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-xs"
+            />
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setSidebarFilter('all')}
+                className={`py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                  sidebarFilter === 'all'
+                    ? 'bg-[var(--card)] text-[var(--foreground)] shadow-2xs border border-[var(--border)]'
+                    : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                }`}
               >
-                انتقل إلى <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>/trainer</span> لإنشاء أجزاء <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>CAD</span>
-              </a>
+                الكل
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarFilter('templates')}
+                className={`py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                  sidebarFilter === 'templates'
+                    ? 'bg-[var(--card)] text-[var(--foreground)] shadow-2xs border border-[var(--border)]'
+                    : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                }`}
+              >
+                قوالب ({STARTER_CATALOG.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarFilter('mine')}
+                className={`py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                  sidebarFilter === 'mine'
+                    ? 'bg-[var(--card)] text-[var(--foreground)] shadow-2xs border border-[var(--border)]'
+                    : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                }`}
+              >
+                أجزائي ({libraryParts.length})
+              </button>
             </div>
-          ) : (
-            <div className="space-y-3">
-              {[
-                { title: 'الأجزاء الرئيسية (0 أو 1 لكل خانة)', slots: PRIMARY_SLOTS },
-                { title: 'الأجزاء الإضافية (يمكن اختيار أكثر من قطعة)', slots: EXTRA_SLOTS },
-              ].map((group) => {
-                const activeSlots = group.slots.filter((s) => (groupedBySlot.get(s) || []).length > 0);
-                if (activeSlots.length === 0) return null;
-                return (
-                  <div key={group.title} className="space-y-2">
-                    <div className="text-[11px] font-bold text-[var(--muted-foreground)]">{group.title}</div>
-                    {activeSlots.map((slot) => (
-                      <div key={slot} className="space-y-1">
-                        <div className="text-[11px] font-semibold">{getSlotLabelAr(slot)}</div>
-                        <div className="space-y-1">
-                          {(groupedBySlot.get(slot) || []).map((part) => {
-                            const isPicked = placedParts.some((p) => p.part.id === part.id);
-                            return (
-                              <button
-                                key={part.id}
-                                type="button"
-                                onClick={() => handleTogglePart(part)}
-                                className={`w-full text-right p-2 rounded-lg border transition-colors flex items-center gap-2 cursor-pointer ${
-                                  isPicked
-                                    ? 'border-emerald-500 bg-emerald-500/10'
-                                    : 'border-[var(--border)] hover:bg-[var(--secondary)]'
-                                }`}
-                              >
-                                <svg
-                                  viewBox={`0 0 ${Math.max(10, (part.geometry?.widthCm || 20) + 4)} ${Math.max(10, (part.geometry?.heightCm || 20) + 4)}`}
-                                  className="w-10 h-10 rounded border border-[var(--border)] bg-white shrink-0"
-                                >
-                                  <g transform="translate(2,2)">
-                                    <path
-                                      d={part.geometry?.svgPath || ''}
-                                      fill={`${part.color || '#0284c7'}22`}
-                                      stroke={part.color || '#0284c7'}
-                                      strokeWidth="0.6"
-                                    />
-                                  </g>
-                                </svg>
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center gap-1">
-                                    <span className="text-xs font-semibold truncate">{part.nameAr}</span>
-                                    {!part.verified && (
-                                      <span className="px-1 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-200 text-[9px] shrink-0">
-                                        مسودة
-                                      </span>
-                                    )}
-                                  </div>
-                                  {part.sourceTitle && (
-                                    <div className="text-[10px] text-[var(--muted-foreground)] truncate">{part.sourceTitle}</div>
-                                  )}
-                                  <div className="text-[10px] font-mono text-[var(--muted-foreground)]" dir="ltr">
-                                    {part.geometry?.widthCm || 0} × {part.geometry?.heightCm || 0} cm
-                                  </div>
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                );
-              })}
+          </div>
+
+          {/* Optional verified filter & refresh only when viewing My Saved Parts */}
+          {sidebarFilter === 'mine' && (
+            <div className="flex items-center justify-between gap-2 px-0.5 text-[11px]">
+              <label className="flex items-center gap-1.5 text-[var(--muted-foreground)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={verifiedOnly}
+                  onChange={(e) => setVerifiedOnly(e.target.checked)}
+                  className="rounded"
+                />
+                <span>المُراجعة فقط</span>
+              </label>
+              <button
+                type="button"
+                onClick={fetchPartsList}
+                disabled={loadingList}
+                className="px-2 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary)] text-[10px] cursor-pointer"
+              >
+                {loadingList ? 'جاري التحديث...' : '↻ تحديث'}
+              </button>
             </div>
           )}
+
+          {/* Filtered Content: Starter Templates + Saved Parts */}
+          <div className="space-y-3 flex-1 min-h-0">
+            {(() => {
+              const q = sidebarSearch.trim().toLowerCase();
+              const showTemplates = sidebarFilter === 'all' || sidebarFilter === 'templates';
+              const showMine = sidebarFilter === 'all' || sidebarFilter === 'mine';
+              const filteredTemplates = showTemplates
+                ? STARTER_CATALOG.filter(
+                    (tpl) =>
+                      !q ||
+                      tpl.titleAr.toLowerCase().includes(q) ||
+                      tpl.descriptionAr.toLowerCase().includes(q) ||
+                      tpl.fabricTipAr.toLowerCase().includes(q),
+                  )
+                : [];
+              const filteredMine = showMine
+                ? visibleLibrary.filter(
+                    (part) =>
+                      !q ||
+                      String(part.nameAr || '').toLowerCase().includes(q) ||
+                      String(part.sourceTitle || '').toLowerCase().includes(q) ||
+                      getSlotLabelAr(part.slot).toLowerCase().includes(q),
+                  )
+                : [];
+
+              return (
+                <>
+                  {/* Starter Templates */}
+                  {showTemplates && filteredTemplates.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-[var(--muted-foreground)]">
+                        قوالب جاهزة ({filteredTemplates.length})
+                      </div>
+                      <div className="space-y-1.5">
+                        {filteredTemplates.map((tpl) => (
+                          <div
+                            key={tpl.id}
+                            className="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2 flex items-start justify-between gap-2 hover:border-slate-400/70 transition-colors"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-xs font-semibold text-[var(--foreground)] leading-snug">
+                                {tpl.titleAr}
+                              </div>
+                              <div className="text-[10px] text-[var(--muted-foreground)] line-clamp-1">
+                                {tpl.difficultyAr} · {tpl.slots.length} أجزاء · {tpl.estimatedHoursAr}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleLoadStarterTemplate(tpl)}
+                              className="px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] text-[11px] font-semibold shrink-0 cursor-pointer"
+                            >
+                              + إضافة
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Saved User Parts */}
+                  {showMine && filteredMine.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-[var(--muted-foreground)]">
+                          أجزائي المحفوظة ({filteredMine.length})
+                        </span>
+                        {sidebarFilter === 'all' && (
+                          <button
+                            type="button"
+                            onClick={fetchPartsList}
+                            disabled={loadingList}
+                            className="text-[10px] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                          >
+                            {loadingList ? '...' : '↻ تحديث'}
+                          </button>
+                        )}
+                      </div>
+                      <div className="space-y-1.5">
+                        {filteredMine.map((part) => {
+                          const isPicked = placedParts.some((p) => p.part.id === part.id);
+                          return (
+                            <div
+                              key={part.id}
+                              className={`p-2 rounded-lg border transition-colors flex items-center gap-2 ${
+                                isPicked
+                                  ? 'border-emerald-500/60 bg-emerald-500/5'
+                                  : 'border-[var(--border)] bg-[var(--background)] hover:border-slate-400/70'
+                              }`}
+                            >
+                              <svg
+                                viewBox={`0 0 ${Math.max(10, (part.geometry?.widthCm || 20) + 4)} ${Math.max(10, (part.geometry?.heightCm || 20) + 4)}`}
+                                className="w-9 h-9 rounded border border-[var(--border)] bg-white shrink-0"
+                              >
+                                <g transform="translate(2,2)">
+                                  <path
+                                    d={part.geometry?.svgPath || ''}
+                                    fill={`${part.color || '#0284c7'}22`}
+                                    stroke={part.color || '#0284c7'}
+                                    strokeWidth="0.6"
+                                  />
+                                </g>
+                              </svg>
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-xs font-semibold truncate">{part.nameAr}</span>
+                                </div>
+                                <div className="text-[10px] text-[var(--muted-foreground)] truncate">
+                                  {getSlotLabelAr(part.slot)}
+                                  {part.geometry?.widthCm ? ` · ${part.geometry.widthCm}×${part.geometry.heightCm} سم` : ''}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePart(part)}
+                                className={`px-2 py-1 rounded-md text-[11px] font-semibold shrink-0 cursor-pointer border ${
+                                  isPicked
+                                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    : 'border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]'
+                                }`}
+                              >
+                                {isPicked ? '✓ مضاف' : '+ إضافة'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quiet link to create new parts below templates */}
+                  {showMine && filteredMine.length === 0 && (
+                    <div className="rounded-lg border border-dashed border-[var(--border)] p-3 text-center space-y-1 text-[11px] text-[var(--muted-foreground)]">
+                      <div>
+                        {loadingList
+                          ? 'جاري تحميل الأجزاء المحفوظة...'
+                          : 'لا توجد أجزاء محفوظة خاصة بك بعد.'}
+                      </div>
+                      <a
+                        href="/trainer"
+                        className="inline-block text-xs font-semibold text-[var(--primary)] hover:underline"
+                      >
+                        + إنشاء جزء جديد في ورشة الأجزاء
+                      </a>
+                    </div>
+                  )}
+
+                  {filteredTemplates.length === 0 && filteredMine.length === 0 && q && (
+                    <div className="text-center py-6 text-xs text-[var(--muted-foreground)]">
+                      لا توجد نتائج مطابقة للبحث «{sidebarSearch}».
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
         </aside>
 
-        {/* Left / Main Workspace: AI Composer + Text Edit + Connection Check + 2D Sheet + Export */}
-        <section className="lg:col-span-8 xl:col-span-9 flex flex-col gap-3 min-w-0">
+        {/* Left / Main Workspace: Single Slim Toolbar + Optional Expanded AI/Text Panel + 2D Sheet + Legend */}
+        <section className="lg:col-span-8 xl:col-span-9 flex flex-col gap-2 min-w-0 lg:h-full lg:min-h-0">
+          {/* Single Unified Slim Control Bar */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Smart Tools Toggles */}
+              <button
+                type="button"
+                onClick={() => setActiveToolPanel((cur) => (cur === 'composer' ? 'none' : 'composer'))}
+                className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                  activeToolPanel === 'composer'
+                    ? 'border-[var(--primary)] bg-[var(--primary)]/10 text-[var(--primary)]'
+                    : 'border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--foreground)]'
+                }`}
+              >
+                ✨ تجميع ذكي
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveToolPanel((cur) => (cur === 'textedit' ? 'none' : 'textedit'))}
+                className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                  activeToolPanel === 'textedit'
+                    ? 'border-[var(--primary)] bg-[var(--primary)]/10 text-[var(--primary)]'
+                    : 'border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--foreground)]'
+                }`}
+              >
+                ✎ تعديل سريع
+              </button>
+
+              <span className="h-4 w-px bg-[var(--border)] mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+
+              {/* Arrange Group */}
+              <button
+                type="button"
+                onClick={() => setPlacedParts((p) => autoLayoutParts(p))}
+                disabled={!hasParts}
+                className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
+              >
+                ترتيب تلقائي
+              </button>
+              <button
+                type="button"
+                onClick={handleRotateSelected}
+                disabled={!selectedPlaced}
+                className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
+              >
+                ↻ 90°
+              </button>
+              <button
+                type="button"
+                onClick={handleMirrorSelected}
+                disabled={!selectedPlaced}
+                className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
+              >
+                ⇄ عكس
+              </button>
+              <button
+                type="button"
+                onClick={handleRemoveSelected}
+                disabled={!selectedPlaced}
+                className={`px-2 py-1 rounded-lg border transition-colors cursor-pointer disabled:opacity-40 ${
+                  selectedPlaced
+                    ? 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20'
+                    : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]'
+                }`}
+              >
+                حذف
+              </button>
+
+              <span className="h-4 w-px bg-[var(--border)] mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+
+              {/* View Group */}
+              <select
+                value={seamAllowanceCm}
+                onChange={(e) => setSeamAllowanceCm(Number(e.target.value))}
+                className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[11px]"
+              >
+                <option value={0}>هامش 0 سم</option>
+                <option value={1}>هامش 1 سم</option>
+                <option value={1.5}>هامش 1.5 سم</option>
+                <option value={2}>هامش 2 سم</option>
+              </select>
+              <div className="flex items-center gap-0.5 border border-[var(--border)] bg-[var(--background)] rounded-lg px-1 py-0.5">
+                <button type="button" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))} className="px-1.5 cursor-pointer">−</button>
+                <span className="text-[10px] font-mono w-9 text-center">{Math.round(zoom * 100)}%</span>
+                <button type="button" onClick={() => setZoom((z) => Math.min(2.2, Math.round((z + 0.15) * 100) / 100))} className="px-1.5 cursor-pointer">+</button>
+                <button type="button" onClick={() => setZoom(1)} className="px-1 text-[10px] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">ملاءمة</button>
+              </div>
+            </div>
+
+            {/* End Actions: Export/More Dropdown + Next Step */}
+            <div className="flex items-center gap-1.5">
+              <div className="relative">
+                <button
+                  type="button"
+                  disabled={!hasParts}
+                  onClick={() => setExportMenuOpen((v) => !v)}
+                  className="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium disabled:opacity-40 cursor-pointer"
+                >
+                  تصدير / المزيد ▾
+                </button>
+                {exportMenuOpen && hasParts && (
+                  <div className="absolute left-0 mt-1 w-44 rounded-lg border border-[var(--border)] bg-[var(--card)] shadow-lg p-1 z-30 space-y-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        handleExportSvg();
+                      }}
+                      className="w-full text-right px-2.5 py-1.5 rounded-md hover:bg-[var(--secondary)] cursor-pointer"
+                    >
+                      تحميل <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>SVG</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        handleExportJson();
+                      }}
+                      className="w-full text-right px-2.5 py-1.5 rounded-md hover:bg-[var(--secondary)] cursor-pointer"
+                    >
+                      تصدير <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>JSON</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('cutplan')}
+                disabled={!hasParts}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+                  hasParts
+                    ? 'bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)]'
+                    : 'border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]'
+                }`}
+              >
+                المتابعة إلى خطة القص ←
+              </button>
+            </div>
+          </div>
+
           <AiPatternComposerBox
+            open={activeToolPanel === 'composer'}
+            onOpenChange={(isOpen) => setActiveToolPanel(isOpen ? 'composer' : 'none')}
+            hideHeader
             availableDriveParts={libraryParts.map((p) => ({
               id: p.id,
               title: p.nameAr,
@@ -1105,10 +1418,14 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
                 setPlacedParts(autoLayoutParts(scaledNew));
               }
               setLoadedBanner(`🤖 ${plan.summaryAr}`);
+              setActiveToolPanel('none');
             }}
           />
 
           <PatternTextEditBar
+            open={activeToolPanel === 'textedit'}
+            onOpenChange={(isOpen) => setActiveToolPanel(isOpen ? 'textedit' : 'none')}
+            hideHeader
             state={{
               placedParts,
               seamAllowanceCm,
@@ -1206,101 +1523,37 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
             </div>
           )}
 
-          {/* Toolbar + Export Bar */}
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setPlacedParts((p) => autoLayoutParts(p))}
-                disabled={placedParts.length === 0}
-                className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
-              >
-                ترتيب تلقائي
-              </button>
-              <button
-                type="button"
-                onClick={handleRotateSelected}
-                disabled={!selectedPlaced}
-                className="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
-              >
-                ↻ 90°
-              </button>
-              <button
-                type="button"
-                onClick={handleMirrorSelected}
-                disabled={!selectedPlaced}
-                className="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
-              >
-                ⇄ عكس
-              </button>
-              <button
-                type="button"
-                onClick={handleRemoveSelected}
-                disabled={!selectedPlaced}
-                className="px-2 py-1 rounded-lg border border-rose-500/30 text-rose-600 hover:bg-rose-500/10 disabled:opacity-40 cursor-pointer"
-              >
-                حذف المحدد
-              </button>
-              <select
-                value={seamAllowanceCm}
-                onChange={(e) => setSeamAllowanceCm(Number(e.target.value))}
-                className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[11px]"
-              >
-                <option value={0}>هامش 0 سم</option>
-                <option value={1}>هامش 1 سم</option>
-                <option value={1.5}>هامش 1.5 سم</option>
-                <option value={2}>هامش 2 سم</option>
-              </select>
-              <div className="flex items-center gap-1 border border-[var(--border)] rounded-lg px-1 py-0.5">
-                <button type="button" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))} className="px-1.5 cursor-pointer">−</button>
-                <span className="text-[10px] font-mono w-9 text-center">{Math.round(zoom * 100)}%</span>
-                <button type="button" onClick={() => setZoom((z) => Math.min(2.2, Math.round((z + 0.15) * 100) / 100))} className="px-1.5 cursor-pointer">+</button>
-                <button type="button" onClick={() => setZoom(1)} className="px-1 text-[10px] cursor-pointer">ملاءمة</button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleExportSvg}
-                disabled={placedParts.length === 0}
-                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-40 cursor-pointer"
-              >
-                تحميل ملف SVG
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('print')}
-                disabled={placedParts.length === 0}
-                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-40 cursor-pointer"
-              >
-                طباعة <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>A4 / PDF</span> →
-              </button>
-              <button
-                type="button"
-                onClick={handleExportJson}
-                disabled={placedParts.length === 0}
-                className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 cursor-pointer"
-              >
-                تصدير خطة التجميع (<span dir="ltr" style={{ unicodeBidi: 'isolate' }}>JSON</span>)
-              </button>
-            </div>
-          </div>
-
           {/* 2D Interactive SVG Sheet */}
-          <div className="flex-1 rounded-xl border border-[var(--border)] bg-white overflow-auto p-2 min-h-[420px]">
+          <div className="flex-1 min-h-[280px] lg:min-h-0 rounded-xl border border-[var(--border)] bg-white overflow-auto p-2">
             {placedParts.length === 0 ? (
-              <div className="h-full min-h-[380px] flex flex-col items-center justify-center gap-3 text-xs text-slate-500">
-                <span>اختر الأجزاء من القائمة اليمنى لتجميع الباترون وفحص التطابق</span>
-                {onOpenCatalog && (
-                  <button
-                    type="button"
-                    onClick={onOpenCatalog}
-                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
-                  >
-                    تصفح كتالوج البداية (8 قوالب)
-                  </button>
-                )}
+              <div className="h-full min-h-[260px] flex items-center justify-center p-4">
+                <div className="max-w-md w-full rounded-xl border border-[var(--border)] bg-slate-50/70 p-5 text-center space-y-3.5">
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-bold text-slate-900">ابدأ تجميع الباترون في 3 خطوات</h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      1. اختر المقاس ← 2. أضف الأجزاء أو جرّب قالباً ← 3. احسب القماش واطبع
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSidebarFilter('templates');
+                        if (onOpenCatalog && window.innerWidth < 1024) onOpenCatalog();
+                      }}
+                      className="px-4 py-2 rounded-lg bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] text-xs font-bold cursor-pointer"
+                    >
+                      تصفح القوالب الجاهزة ({STARTER_CATALOG.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveToolPanel('composer')}
+                      className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold cursor-pointer"
+                    >
+                      ابدأ بالتجميع الذكي
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : (
               <div style={{ width: `${Math.round(zoom * 100)}%`, minWidth: '100%' }}>
@@ -1422,7 +1675,7 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
           </div>
 
           {/* Compact Legend */}
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[var(--muted-foreground)]">
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[var(--muted-foreground)] shrink-0">
             <span className="font-semibold text-[var(--foreground)]">دليل الخطوط:</span>
             <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-slate-400 inline-block" />هامش خياطة</span>
             <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 bg-red-600 inline-block" />بنس / برنسيس</span>
@@ -1437,17 +1690,42 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
         /* TAB 2: Fabric Consumption & Automatic Cutting Layout (Step 3/4) */
         <div className="flex-1 flex flex-col gap-3 p-3 min-h-0 overflow-y-auto overflow-x-hidden">
           {!cutPlans ? (
-            <div className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] flex flex-col items-center justify-center gap-3 p-8 text-center">
-              <p className="text-sm text-[var(--muted-foreground)]">
-                لم يتم اختيار أي أجزاء بعد. اختر أجزاء الباترون في التبويب الأول لحساب استهلاك القماش وخطة القص.
-              </p>
-              <button
-                type="button"
-                onClick={() => setActiveTab('assemble')}
-                className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer"
-              >
-                ← العودة إلى 1. التجميع والقياس
-              </button>
+            <div className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] flex items-center justify-center p-6">
+              <div className="max-w-md w-full rounded-xl border border-[var(--border)] bg-[var(--background)] p-5 text-center space-y-3">
+                <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--secondary)] flex items-center justify-center text-lg">
+                  ✂️
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-[var(--foreground)]">خطة القص واستهلاك القماش</h3>
+                  <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                    بعد إضافة أجزاء الباترون، يتم هنا حساب الأمتار المطلوبة وترتيب القطع على القماش تلقائياً.
+                  </p>
+                </div>
+                <ul className="text-[11px] text-[var(--muted-foreground)] text-right space-y-1 bg-[var(--card)] rounded-lg border border-[var(--border)] p-3">
+                  <li>• حساب دقيق للقماش الأساسي والبطانة والفازلين</li>
+                  <li>• اختيار عرض القماش (110 / 140 / 150 سم) ووضع الطي</li>
+                  <li>• تنبيه تلقائي عند وجود قطعة أعرض من القماش</li>
+                </ul>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('assemble')}
+                    className="px-4 py-2 rounded-lg bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer"
+                  >
+                    → العودة إلى التجميع والقياس
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSidebarFilter('templates');
+                      setActiveTab('assemble');
+                    }}
+                    className="px-3.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] text-xs font-semibold cursor-pointer"
+                  >
+                    جرّب قالباً جاهزاً
+                  </button>
+                </div>
+              </div>
             </div>
           ) : (() => {
             const activePlan = cutPlans[selectedMaterial];
@@ -1700,23 +1978,52 @@ export const PatternAssembler: React.FC<PatternAssemblerProps> = ({
             splitCorsetPanels={splitCorsetPanels}
             connectionRows={connectionRows}
             onBackToAssemble={() => setActiveTab('assemble')}
+            onTryTemplate={() => {
+              setSidebarFilter('templates');
+              setActiveTab('assemble');
+            }}
           />
         </div>
       ) : (
         /* TAB 3: 1:1 Tiled A4 / A3 / A0 Print & PDF */
         <div className="flex-1 flex flex-col gap-3 p-3 min-h-0 overflow-y-auto overflow-x-hidden">
           {!printJob ? (
-            <div className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] flex flex-col items-center justify-center gap-3 p-8 text-center">
-              <p className="text-sm text-[var(--muted-foreground)]">
-                لم يتم اختيار أي أجزاء للطباعة بعد. اختر أجزاء الباترون أولاً في تبويب التجميع.
-              </p>
-              <button
-                type="button"
-                onClick={() => setActiveTab('assemble')}
-                className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer"
-              >
-                ← العودة إلى 1. التجميع والقياس
-              </button>
+            <div className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--card)] flex items-center justify-center p-6">
+              <div className="max-w-md w-full rounded-xl border border-[var(--border)] bg-[var(--background)] p-5 text-center space-y-3">
+                <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--secondary)] flex items-center justify-center text-lg">
+                  🖨️
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-[var(--foreground)]">طباعة الباترون بمقياس حقيقي 1:1</h3>
+                  <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                    هنا يتم تقسيم الباترون تلقائياً على صفحات A4 أو A3 أو A0 جاهزة للطباعة واللصق.
+                  </p>
+                </div>
+                <ul className="text-[11px] text-[var(--muted-foreground)] text-right space-y-1 bg-[var(--card)] rounded-lg border border-[var(--border)] p-3">
+                  <li>• تقسيم مرقّم للصفحات مع علامات مطابقة ومربع معايرة 10×10 سم</li>
+                  <li>• تخطي الصفحات الفارغة لتوفير الورق</li>
+                  <li>• خريطة لصق شاملة وجدول القص في صفحة واحدة</li>
+                </ul>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('assemble')}
+                    className="px-4 py-2 rounded-lg bg-[var(--primary)] hover:opacity-95 text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer"
+                  >
+                    → العودة إلى التجميع والقياس
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSidebarFilter('templates');
+                      setActiveTab('assemble');
+                    }}
+                    className="px-3.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] text-xs font-semibold cursor-pointer"
+                  >
+                    جرّب قالباً جاهزاً
+                  </button>
+                </div>
+              </div>
             </div>
           ) : (
             <>

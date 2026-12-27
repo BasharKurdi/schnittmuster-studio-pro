@@ -65,7 +65,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           href="/trainer"
           className="h-8 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--muted-foreground)] hover:bg-[var(--secondary)] hover:text-[var(--foreground)] inline-flex items-center whitespace-nowrap shrink-0"
         >
-          ورشة الأجزاء<span className="hidden sm:inline">&nbsp;(/trainer)</span>
+          ورشة الأجزاء
         </a>
       </nav>
 
