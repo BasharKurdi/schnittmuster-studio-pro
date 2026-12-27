@@ -1721,6 +1721,151 @@ async function createApp() {
     }
   });
 
+  app.post('/api/generate-flat-sketch', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const rawImage = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+      const mimeType =
+        typeof body.mimeType === 'string' && ALLOWED_MIMES.has(body.mimeType)
+          ? body.mimeType
+          : 'image/jpeg';
+
+      const cleanedB64 = rawImage.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+      if (!cleanedB64 || cleanedB64.length < 100 || !/^[A-Za-z0-9+/=]+$/.test(cleanedB64)) {
+        res.status(400).json({ error: 'يرجى رفع صورة واضحة للملابس أولاً.' });
+        return;
+      }
+      if (Math.floor((cleanedB64.length * 3) / 4) > MAX_IMAGE_BYTES) {
+        res.status(413).json({ error: 'حجم الصورة كبير جداً (الحد الأقصى 6 ميجابايت).' });
+        return;
+      }
+
+      let cleanedBackB64 = '';
+      const backMimeType =
+        typeof body.backMimeType === 'string' && ALLOWED_MIMES.has(body.backMimeType)
+          ? body.backMimeType
+          : 'image/jpeg';
+      if (typeof body.backImageBase64 === 'string' && body.backImageBase64.trim()) {
+        const c = body.backImageBase64.trim().replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+        if (!c || c.length < 100 || !/^[A-Za-z0-9+/=]+$/.test(c)) {
+          res.status(400).json({ error: 'صورة الظهر المرفقة غير صالحة.' });
+          return;
+        }
+        if (Math.floor((c.length * 3) / 4) > MAX_IMAGE_BYTES) {
+          res.status(413).json({ error: 'حجم صورة الظهر كبير جداً (الحد الأقصى 6 ميجابايت).' });
+          return;
+        }
+        cleanedBackB64 = c;
+      }
+
+      const ai = getAiClient();
+      if (!ai) {
+        res.status(503).json({ error: 'مفتاح Gemini API غير مهيأ على الخادم. يرجى إضافة GEMINI_API_KEY.' });
+        return;
+      }
+
+      const imageModel = (process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image').trim();
+      const usedBackPhoto = Boolean(cleanedBackB64);
+
+      const sketchPrompt = [
+        'Create a clean, professional technical fashion flat sketch (garment flat drawing) of the garment shown in the uploaded photo(s).',
+        'LAYOUT: Show TWO flat views side by side on the same canvas — the FRONT view on the left and the BACK view on the right, both laid completely flat, upright, symmetrical, and aligned at the shoulders and hem.',
+        'STYLE: Pure solid white background (#FFFFFF). Crisp, clean dark charcoal/black technical vector-like ink outlines and fine construction stitching lines only. Subtle, very light gray shading or fine line texture is allowed ONLY to indicate embroidery, lace, sheer tulle, or special fabric texture zones.',
+        'STRICT EXCLUSIONS: NO human model, NO body, NO mannequin, NO hands, NO head, NO hair, NO shoes, NO bags or accessories, NO studio background or floor shadows, NO text, NO labels, NO letters, NO numbers, NO measurement lines or arrows, and NO watermarks.',
+        'TAILORING FIDELITY: Faithfully preserve the exact neckline, collar/lapels, buttons/zipper/lacing closure, sleeve shape and length, garment length, waist seam, darts, princess seams, pockets, pleats/gathers, slits, cuffs, hem shape, and embroidery/lace zones from the photo.',
+        usedBackPhoto
+          ? 'BACK VIEW: A second photo showing the back of the garment is provided. Use that second photo strictly and accurately to draw the BACK view on the right.'
+          : 'BACK VIEW: Only the front photo is provided. Draw a clean, realistic, construction-consistent BACK view on the right that matches the front silhouette, shoulder line, sleeves, and hem length, with a neat standard back construction.',
+      ].join('\n');
+
+      const contentParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
+        { inlineData: { mimeType, data: cleanedB64 } },
+      ];
+      if (cleanedBackB64) {
+        contentParts.push({ inlineData: { mimeType: backMimeType, data: cleanedBackB64 } });
+      }
+      contentParts.push({ text: sketchPrompt });
+
+      const SKETCH_TIMEOUT_MS = 30_000;
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => {
+          const err = new Error('SKETCH_TIMEOUT');
+          (err as any).status = 504;
+          reject(err);
+        }, SKETCH_TIMEOUT_MS);
+      });
+
+      let response: Awaited<ReturnType<typeof ai.models.generateContent>>;
+      try {
+        response = await Promise.race([
+          ai.models.generateContent({
+            model: imageModel,
+            contents: contentParts,
+            config: {
+              responseModalities: ['IMAGE'],
+              imageConfig: { aspectRatio: '4:3' },
+            },
+          }),
+          timeoutPromise,
+        ]);
+      } finally {
+        if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+      }
+
+      const parts = response?.candidates?.[0]?.content?.parts || [];
+      const imgPart = parts.find(
+        (p: any) => p?.inlineData && typeof p.inlineData.data === 'string' && p.inlineData.data.length > 100,
+      );
+      if (!imgPart?.inlineData?.data) {
+        res.status(502).json({
+          error: 'لم يتمكن نموذج الذكاء الاصطناعي من إنشاء رسم الاسكتش لهذه الصورة. يمكنك المتابعة بتحليل الصورة الأصلية مباشرة.',
+        });
+        return;
+      }
+
+      const outMime =
+        typeof imgPart.inlineData.mimeType === 'string' && ALLOWED_MIMES.has(imgPart.inlineData.mimeType)
+          ? imgPart.inlineData.mimeType
+          : 'image/png';
+
+      res.json({
+        sketchDataUrl: `data:${outMime};base64,${imgPart.inlineData.data}`,
+        backEstimated: !usedBackPhoto,
+        usedBackPhoto,
+      });
+    } catch (err: any) {
+      const status = Number(err?.status || err?.statusCode) || 500;
+      const msg = String(err?.message || 'Unexpected error');
+      if (status === 504 || msg === 'SKETCH_TIMEOUT') {
+        res.status(504).json({ error: 'استغرق رسم الاسكتش وقتاً أطول من المتوقع. يرجى المحاولة مرة أخرى.' });
+        return;
+      }
+      if (status === 403 || msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED')) {
+        res.status(403).json({ error: 'مفتاح Gemini API غير صالح أو لا يملك صلاحية إنشاء الصور.' });
+        return;
+      }
+      if (status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({ error: 'تم تجاوز حد طلبات إنشاء الصور مؤقتاً. يرجى المحاولة بعد قليل.' });
+        return;
+      }
+      if (
+        status === 404 ||
+        status === 400 ||
+        msg.includes('NOT_FOUND') ||
+        msg.includes('not supported') ||
+        msg.includes('INVALID_ARGUMENT')
+      ) {
+        res.status(502).json({
+          error: 'نموذج إنشاء الصور غير متاح أو غير مدعوم بهذا المفتاح حالياً. يمكنك المتابعة بتحليل الصورة الأصلية مباشرة.',
+        });
+        return;
+      }
+      console.error('[generate-flat-sketch]', err);
+      res.status(500).json({ error: 'تعذر إنشاء رسم الاسكتش حالياً. يرجى المحاولة مرة أخرى.' });
+    }
+  });
+
   app.post('/api/estimate-measurements', async (req, res) => {
     try {
       const apiKey = (process.env.GEMINI_API_KEY || '').trim();
