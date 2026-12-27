@@ -1,6 +1,7 @@
 import { I18N } from './i18n';
 import { escHtml, type Pt } from './geometry';
 import { buildSvgContent, hexToRgb } from './renderers';
+import { formatPieceCenterLabels } from './patternValidation';
 
 export const isFramedEnv = (() => {
   try {
@@ -579,9 +580,18 @@ export function createExportManager(
               ops.push(`q 0.58 0.20 0.92 RG ${isBeamer ? 1.4 : 0.75} w [4 3] 0 d ${tx(mx)} ${ty(my + mh)} ${(mw * CM).toFixed(2)} ${(mh * CM).toFixed(2)} re S Q`);
               ops.push(`BT /F1 ${isBeamer ? 11 : 8} Tf 0.58 0.20 0.92 rg ${tx(mx + 0.4)} ${ty(my + mh * 0.5)} Td (${pdfEscape('MOTIF: ' + (mm.label || ''))}) Tj ET`);
             }
-            const lx = p.x + p.w * 0.28, ly = p.y + Math.min(p.h * 0.42, Math.max(5.5, p.h * 0.36));
-            ops.push(`BT /F1 ${isBeamer ? 18 : 11} Tf ${textFill} ${tx(lx)} ${ty(ly)} Td (${pdfEscape(p.pdfName)}) Tj ET`);
-            ops.push(`BT /F1 ${isBeamer ? 13 : 8.5} Tf ${subFill} ${tx(lx)} ${ty(ly + (isBeamer ? 2.5 : 1.8))} Td (${pdfEscape(p.pdfCutLabel)}) Tj ET`);
+            const lbl = formatPieceCenterLabels(p, state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
+            const nameFontPt = isBeamer ? 16 : 10.5;
+            const subFontPt = isBeamer ? 12 : 8.5;
+            const centerX = p.x + p.w * 0.5;
+            const centerY = p.y + p.h * 0.5;
+            const lineStep = isBeamer ? 2.4 : 1.7;
+            // Approximate centered X offset in cm for Helvetica Type1 text
+            const estStartX = (text: string, fontPt: number) =>
+              Math.max(p.x + 0.6, centerX - ((text.length * fontPt * 0.26) / CM));
+            ops.push(`BT /F1 ${nameFontPt} Tf ${textFill} ${tx(estStartX(lbl.pdfName, nameFontPt))} ${ty(centerY - lineStep)} Td (${pdfEscape(lbl.pdfName)}) Tj ET`);
+            ops.push(`BT /F1 ${subFontPt} Tf ${textFill} ${tx(estStartX(lbl.pdfSize, subFontPt))} ${ty(centerY)} Td (${pdfEscape(lbl.pdfSize)}) Tj ET`);
+            ops.push(`BT /F1 ${subFontPt} Tf ${subFill} ${tx(estStartX(lbl.pdfCut, subFontPt))} ${ty(centerY + lineStep)} Td (${pdfEscape(lbl.pdfCut)}) Tj ET`);
             ops.push('EMC');
           }
         }
@@ -730,7 +740,12 @@ export function createExportManager(
         addLine('NOTCH', [c[0] - px * 0.28, c[1] - py * 0.28], [c[0] + px * 0.28, c[1] + py * 0.28], p.x, p.y);
       }
       for (const ann of (p.annotations || [])) addText('TEXT', p.x + ann.p[0], p.y + ann.p[1], ann.text, 10);
-      addText('TEXT', p.x + p.w * 0.25, p.y + p.h * 0.42, `${p.pdfName} (${p.pdfCutLabel})`, 12);
+      const lbl = formatPieceCenterLabels(p, state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
+      const cx = p.x + (p.w || 10) * 0.5;
+      const cy = p.y + (p.h || 10) * 0.5;
+      addText('TEXT', cx, cy - 2.0, lbl.pdfName, 12);
+      addText('TEXT', cx, cy, lbl.pdfSize, 10);
+      addText('TEXT', cx, cy + 2.0, lbl.pdfCut, 10);
     }
 
     dxf.push('0', 'ENDSEC', '0', 'EOF', '');
@@ -809,8 +824,13 @@ export function createExportManager(
           addPoly([[mx, my], [mx + mw, my], [mx + mw, my + mh], [mx, my + mh]], p.x, p.y, sh, '8', true);
           addText(p.x + mx + mw * 0.5, p.y + my + mh * 0.5, sh, `MOTIF: ${mm.label || ''}`, '15', 5);
         }
-        // AAMA Layer 15: Piece Name & Size
-        addText(p.x + (p.w || 10) * 0.5, p.y + (p.h || 10) * 0.5, sh, `${p.pdfName || p.name} [${entry.size}]`, '15', 7);
+        // AAMA Layer 15: Piece Name, Size & Cut Quantity (centered)
+        const lbl = formatPieceCenterLabels(p, entry.size || state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
+        const cx = p.x + (p.w || 10) * 0.5;
+        const cy = p.y + (p.h || 10) * 0.5;
+        addText(cx, cy - 1.8, sh, lbl.pdfName, '15', 8);
+        addText(cx, cy, sh, lbl.pdfSize, '15', 7);
+        addText(cx, cy + 1.8, sh, lbl.pdfCut, '15', 7);
       }
     }
     w(0, 'ENDSEC'); w(0, 'EOF');

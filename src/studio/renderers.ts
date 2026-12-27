@@ -1,5 +1,6 @@
 import { I18N } from './i18n';
 import { escHtml, Pt } from './geometry';
+import { formatPieceCenterLabels } from './patternValidation';
 
 export function ptsToSvgPath(pts: Pt[]): string {
   if (!pts || !pts.length) return '';
@@ -119,9 +120,13 @@ export function buildSvgContent(
         const [g1, g2] = p.grainline;
         parts.push(`<line x1="${g1[0].toFixed(2)}" y1="${g1[1].toFixed(2)}" x2="${g2[0].toFixed(2)}" y2="${g2[1].toFixed(2)}" stroke="${c.muted}" stroke-width="0.18" marker-start="url(#${arrowId})" marker-end="url(#${arrowId})"/>`);
       }
-      const lx = p.w * 0.5, ly = Math.min(p.h * 0.42, Math.max(5.5, p.h * 0.36));
-      parts.push(`<text x="${lx.toFixed(2)}" y="${ly.toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${p.h < 10 ? 1.3 : 1.8}" font-weight="700">${escHtml(p.name)}</text>`);
-      parts.push(`<text x="${lx.toFixed(2)}" y="${(ly + 2.2).toFixed(2)}" text-anchor="middle" fill="${c.muted}" font-size="1.2">${escHtml(p.cutLabel)}</text>`);
+      const lx = p.w * 0.5, cy = p.h * 0.5;
+      const lbl = formatPieceCenterLabels(p, state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
+      const small = p.h < 10;
+      const step = small ? 1.5 : 2.1;
+      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy - step).toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${small ? 1.25 : 1.75}" font-weight="700">${escHtml(lbl.name)}</text>`);
+      parts.push(`<text x="${lx.toFixed(2)}" y="${cy.toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${small ? 1.05 : 1.35}" font-weight="600">${escHtml(lbl.size)}</text>`);
+      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy + step).toFixed(2)}" text-anchor="middle" fill="${c.muted}" font-size="${small ? 1.0 : 1.2}">${escHtml(lbl.cut)}</text>`);
       parts.push('</g>');
     }
   } else {
@@ -265,9 +270,13 @@ export function buildSvgContent(
           parts.push(`<text x="${(mx + (horiz ? 0 : 1.2)).toFixed(2)}" y="${(my + (horiz ? -0.6 : 0)).toFixed(2)}" text-anchor="middle" fill="${c.muted}" font-size="1.15" font-family="monospace">${escHtml(dm.label)}</text>`);
         }
       }
-      const lx = p.w * 0.5, ly = Math.min(p.h * 0.42, Math.max(5.5, p.h * 0.36));
-      parts.push(`<text x="${lx.toFixed(2)}" y="${ly.toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${p.h < 10 ? 1.3 : 1.8}" font-weight="700">${escHtml(p.name)}</text>`);
-      parts.push(`<text x="${lx.toFixed(2)}" y="${(ly + (p.h < 10 ? 1.7 : 2.3)).toFixed(2)}" text-anchor="middle" fill="${c.muted}" font-size="${p.h < 10 ? 1.05 : 1.25}">${escHtml(p.cutLabel)}</text>`);
+      const lx = p.w * 0.5, cy = p.h * 0.5;
+      const lbl = formatPieceCenterLabels(p, state.activeSize || 'M', state.lang === 'de' ? 'de' : 'ar');
+      const small = p.h < 10;
+      const step = small ? 1.55 : 2.15;
+      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy - step).toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${small ? 1.25 : 1.75}" font-weight="700">${escHtml(lbl.name)}</text>`);
+      parts.push(`<text x="${lx.toFixed(2)}" y="${cy.toFixed(2)}" text-anchor="middle" fill="${c.fg}" font-size="${small ? 1.05 : 1.35}" font-weight="600">${escHtml(lbl.size)}</text>`);
+      parts.push(`<text x="${lx.toFixed(2)}" y="${(cy + step).toFixed(2)}" text-anchor="middle" fill="${c.muted}" font-size="${small ? 1.0 : 1.2}">${escHtml(lbl.cut)}</text>`);
       parts.push('</g>');
     }
   }

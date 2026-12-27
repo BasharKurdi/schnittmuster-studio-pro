@@ -1010,9 +1010,33 @@ export function buildTailoredPiecesFromPlan(
     }));
   }
 
+  const isBlockedFreeformCustomPiece = (cp: CustomPhotoPieceSpec): boolean => {
+    const nm = String(cp?.name || '').toLowerCase();
+    // Never allow freeform AI polygons to draw main garment blocks — always use clean parametric base shapes
+    if (/(sleeve|كم|أكمام|ärmel|aermel|bodice|كورساج|صدر|ظهر|أمام|خلف|front|back|vorder|rück|rueck|skirt|تنورة|rock|pants|trouser|بنطلون|hose|dress|فستان|kleid|jacket|جاكيت|coat|معطف|blazer)/.test(nm)) {
+      return true;
+    }
+    if (!Array.isArray(cp?.points) || cp.points.length < 3) return true;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const pt of cp.points) {
+      if (!Array.isArray(pt) || pt.length < 2) return true;
+      const x = Number(pt[0]), y = Number(pt[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const w = maxX - minX;
+    const h = maxY - minY;
+    // Reject degenerate tiny or oversized freeform shapes (e.g. dome/blob approximations)
+    if (w < 2 || h < 2 || w > 55 || h > 55) return true;
+    return false;
+  };
+
   if (Array.isArray(plan.customPieces) && plan.customPieces.length > 0) {
     for (const cp of plan.customPieces) {
-      if (!Array.isArray(cp.points) || cp.points.length < 3) continue;
+      if (isBlockedFreeformCustomPiece(cp)) continue;
       const qty = Math.max(1, Math.min(8, Math.round(cp.cutQty || 2)));
       pieces.push(normalizeDraftPiece({
         id: nextId('trim'),
@@ -1074,6 +1098,19 @@ export function buildExtraAccessoryPiecesFromPlan(
   if (Array.isArray(plan.customPieces) && plan.customPieces.length > 0) {
     for (const cp of plan.customPieces) {
       if (!Array.isArray(cp.points) || cp.points.length < 3) continue;
+      const nmLower = String(cp?.name || '').toLowerCase();
+      if (/(sleeve|كم|أكمام|ärmel|aermel|bodice|كورساج|صدر|ظهر|أمام|خلف|front|back|vorder|rück|rueck|skirt|تنورة|rock|pants|trouser|بنطلون|hose|dress|فستان|kleid|jacket|جاكيت|coat|معطف|blazer)/.test(nmLower)) {
+        continue;
+      }
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const pt of cp.points) {
+        if (!Array.isArray(pt) || pt.length < 2) continue;
+        if (pt[0] < minX) minX = pt[0];
+        if (pt[0] > maxX) maxX = pt[0];
+        if (pt[1] < minY) minY = pt[1];
+        if (pt[1] > maxY) maxY = pt[1];
+      }
+      if (maxX - minX < 2 || maxY - minY < 2 || maxX - minX > 55 || maxY - minY > 55) continue;
       const qty = Math.max(1, Math.min(8, Math.round(cp.cutQty || 2)));
       pieces.push(normalizeDraftPiece({
         id: nextId('custom'),

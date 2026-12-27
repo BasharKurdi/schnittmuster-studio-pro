@@ -1,0 +1,488 @@
+import { offsetPolygon, polylineLength, type Pt } from './geometry.ts';
+
+export interface MissingPieceInfo {
+  key: string;
+  labelAr: string;
+  labelDe: string;
+}
+
+export interface ExportValidationResult {
+  ok: boolean;
+  garmentKind: string;
+  missing: MissingPieceInfo[];
+  messageAr: string;
+  messageDe: string;
+}
+
+export interface FitAutoFixResult {
+  fixedCount: number;
+  notesAr: string[];
+  notesDe: string[];
+  warningsAr: string[];
+  warningsDe: string[];
+}
+
+export interface PieceCenterLabels {
+  name: string;
+  size: string;
+  cut: string;
+  pdfName: string;
+  pdfSize: string;
+  pdfCut: string;
+}
+
+function pieceText(p: any): string {
+  return `${p?.id || ''} ${p?.name || ''} ${p?.pdfName || ''} ${p?.cutLabel || ''} ${p?.pdfCutLabel || ''}`.toLowerCase();
+}
+
+function isFrontPiece(p: any): boolean {
+  const t = pieceText(p);
+  if (/(sleeve|كم|ärmel|collar|ياقة|kragen|pocket|جيب|tasche|cuff|أسورة|manschette|lining|بطانة|futter|facing|سجاف|beleg|placket|مرد|knopfleiste|belt|حزام|gürtel|skirt|تنورة|rock)/.test(t)) {
+    return false;
+  }
+  return /(front|أمام|صدر|vorder|bodice_f|front_left|front_right|front_center|front_side)/.test(t);
+}
+
+function isBackPiece(p: any): boolean {
+  const t = pieceText(p);
+  if (/(sleeve|كم|ärmel|collar|ياقة|kragen|pocket|جيب|tasche|cuff|أسورة|manschette|lining|بطانة|futter|facing|سجاف|beleg|placket|مرد|knopfleiste|belt|حزام|gürtel|skirt|تنورة|rock)/.test(t)) {
+    return false;
+  }
+  return /(back|خلف|ظهر|rück|rueck|bodice_b|back_center|back_side)/.test(t);
+}
+
+function isSkirtFrontPiece(p: any): boolean {
+  const t = pieceText(p);
+  if (/(lining|بطانة|futter)/.test(t)) return false;
+  if (/(skirt|تنورة|rock)/.test(t) && /(front|أمام|vorder)/.test(t)) return true;
+  // Full-length one-piece dress front (no waist seam) covers both bodice + skirt
+  if (/(dress_front|فستان أمام|kleid vorne|corset_skirt_f|full_front)/.test(t)) return true;
+  return false;
+}
+
+function isSkirtBackPiece(p: any): boolean {
+  const t = pieceText(p);
+  if (/(lining|بطانة|futter)/.test(t)) return false;
+  if (/(skirt|تنورة|rock)/.test(t) && /(back|خلف|rück|rueck)/.test(t)) return true;
+  if (/(dress_back|فستان خلف|kleid hinten|corset_skirt_b|full_back)/.test(t)) return true;
+  return false;
+}
+
+function countSleeves(pieces: any[]): number {
+  let count = 0;
+  let hasUpper = false;
+  let hasUnder = false;
+  for (const p of pieces) {
+    const t = pieceText(p);
+    if (/(cuff|أسورة|manschette|lining|بطانة|futter|facing|سجاف)/.test(t)) continue;
+    if (!/(sleeve|كم|ärmel|aermel)/.test(t)) continue;
+    if (/(upper|علوي|oberärmel)/.test(t)) {
+      hasUpper = true;
+      continue;
+    }
+    if (/(under|سفلي|unterärmel)/.test(t)) {
+      hasUnder = true;
+      continue;
+    }
+    const qty = Math.max(1, Number(p?.cutQty) || 1);
+    if (qty >= 2 || /2×|2x|mirrored|يمين ويسار|متناظر/.test(t)) {
+      count += 2;
+    } else {
+      count += 1;
+    }
+  }
+  if (hasUpper && hasUnder) count += 2;
+  return count;
+}
+
+function hasLeftAndRightFront(pieces: any[]): boolean {
+  const fronts = pieces.filter(isFrontPiece);
+  if (fronts.length === 0) return false;
+  let hasLeft = false;
+  let hasRight = false;
+  for (const f of fronts) {
+    const t = pieceText(f);
+    if (/(left|أيسر|يسار|links)/.test(t)) hasLeft = true;
+    if (/(right|أيمن|يمين|rechts)/.test(t)) hasRight = true;
+    const qty = Math.max(1, Number(f?.cutQty) || 1);
+    if (!f?.onFold && (qty >= 2 || /2×|2x|mirrored/.test(t))) {
+      return true;
+    }
+  }
+  if (hasLeft && hasRight) return true;
+  // Princess-seam tailored jackets have front center + front side (2× each)
+  const frontCenter = fronts.some((f) => /(center|وسط|mitte)/.test(pieceText(f)));
+  const frontSide = fronts.some((f) => /(side|جانب|seite)/.test(pieceText(f)));
+  return frontCenter && frontSide;
+}
+
+function hasCollarPiece(pieces: any[]): boolean {
+  return pieces.some((p) => {
+    const t = pieceText(p);
+    return /(collar|lapel|revers|shawl|hood|ياقة|ريفير|قبعة|kragen|kapuze)/.test(t);
+  });
+}
+
+function hasPlacketOrClosurePiece(pieces: any[]): boolean {
+  return pieces.some((p) => {
+    const t = pieceText(p);
+    if (/(placket|button|zipper|closure|facing|مرد|أزرار|سحاب|سجاف أمام|knopfleiste|beleg|verschluss)/.test(t)) {
+      return true;
+    }
+    // Tailored jacket front with integrated button/lapel overlap also counts if facing/lapel exists
+    return false;
+  });
+}
+
+/**
+ * Rule 2: Mandatory piece gate before SVG, PDF, and DXF export.
+ * Checks required pieces for jackets, dresses, and general garments.
+ */
+export function validateRequiredPiecesForExport(state: any, pieces: any[]): ExportValidationResult {
+  const activePieces = Array.isArray(pieces) ? pieces.filter(Boolean) : [];
+  const plan = state?.photoPlan || null;
+  const planCategory = String(plan?.category || '').toLowerCase();
+  const garment = String(state?.garment || '').toLowerCase();
+
+  const isJacket =
+    planCategory === 'jacket' ||
+    planCategory === 'coat' ||
+    planCategory === 'blazer' ||
+    planCategory === 'outerwear' ||
+    garment === 'jacket' ||
+    garment === 'coat';
+
+  const isDress = !isJacket && (planCategory === 'dress' || garment === 'dress');
+
+  const missing: MissingPieceInfo[] = [];
+
+  if (activePieces.length === 0) {
+    missing.push({
+      key: 'empty_sheet',
+      labelAr: 'لا توجد أي قطع باترون على اللوحة',
+      labelDe: 'Keine Schnittteile auf dem Schnittbogen vorhanden',
+    });
+  } else if (isJacket) {
+    if (!hasLeftAndRightFront(activePieces)) {
+      missing.push({
+        key: 'jacket_front_lr',
+        labelAr: 'الأمام (يمين ويسار)',
+        labelDe: 'Vorderteil (links und rechts)',
+      });
+    }
+    if (!activePieces.some(isBackPiece)) {
+      missing.push({
+        key: 'jacket_back',
+        labelAr: 'الظهر (القطعة الخلفية)',
+        labelDe: 'Rückenteil',
+      });
+    }
+    if (countSleeves(activePieces) < 2) {
+      missing.push({
+        key: 'jacket_sleeves',
+        labelAr: '2 كم (أيمن وأيسر)',
+        labelDe: '2 Ärmel (links und rechts)',
+      });
+    }
+    if (!hasCollarPiece(activePieces)) {
+      missing.push({
+        key: 'jacket_collar',
+        labelAr: 'الياقة',
+        labelDe: 'Kragen',
+      });
+    }
+    if (!hasPlacketOrClosurePiece(activePieces)) {
+      missing.push({
+        key: 'jacket_placket',
+        labelAr: 'مرد الأزرار / سجاف الإغلاق',
+        labelDe: 'Knopfleiste / Verschlussleiste',
+      });
+    }
+  } else if (isDress) {
+    const hasFrontBodice = activePieces.some(isFrontPiece);
+    const hasBackBodice = activePieces.some(isBackPiece);
+    const hasSkirtF = activePieces.some(isSkirtFrontPiece) || activePieces.some((p) => /skirt|تنورة|rock/.test(pieceText(p)));
+    const hasSkirtB = activePieces.some(isSkirtBackPiece) || activePieces.some((p) => /skirt|تنورة|rock/.test(pieceText(p)) && (Number(p?.cutQty) >= 2 || /back|خلف|rück/.test(pieceText(p))));
+
+    if (!hasFrontBodice) {
+      missing.push({
+        key: 'dress_bodice_front',
+        labelAr: 'الجزء العلوي الأمامي (الصدر)',
+        labelDe: 'Oberteil vorne',
+      });
+    }
+    if (!hasBackBodice) {
+      missing.push({
+        key: 'dress_bodice_back',
+        labelAr: 'الجزء العلوي الخلفي (الظهر)',
+        labelDe: 'Oberteil hinten',
+      });
+    }
+    if (!hasSkirtF) {
+      missing.push({
+        key: 'dress_skirt_front',
+        labelAr: 'التنورة الأمامية',
+        labelDe: 'Rockteil vorne',
+      });
+    }
+    if (!hasSkirtB) {
+      missing.push({
+        key: 'dress_skirt_back',
+        labelAr: 'التنورة الخلفية',
+        labelDe: 'Rockteil hinten',
+      });
+    }
+
+    const expectsSleeves = plan
+      ? !['none', 'sleeveless', 'strapless', 'straps'].includes(String(plan.sleeveType || '').toLowerCase())
+      : String(state?.opts?.dressSleeve || 'long') !== 'sleeveless';
+
+    if (expectsSleeves && countSleeves(activePieces) < 2) {
+      missing.push({
+        key: 'dress_sleeves',
+        labelAr: 'الأكمام (ظاهرة في التصميم)',
+        labelDe: 'Ärmel (laut Foto/Auswahl)',
+      });
+    }
+
+    const expectsCollar = plan
+      ? String(plan.collarType || 'none').toLowerCase() !== 'none'
+      : ['shirtCollar', 'mandarin', 'hood'].includes(String(state?.opts?.collar || 'standard'));
+
+    if (expectsCollar && !hasCollarPiece(activePieces)) {
+      missing.push({
+        key: 'dress_collar',
+        labelAr: 'الياقة (ظاهرة في التصميم)',
+        labelDe: 'Kragen (laut Foto/Auswahl)',
+      });
+    }
+  }
+
+  const ok = missing.length === 0;
+  const listAr = missing.map((m) => m.labelAr).join('، ');
+  const listDe = missing.map((m) => m.labelDe).join(', ');
+
+  return {
+    ok,
+    garmentKind: isJacket ? 'jacket' : isDress ? 'dress' : garment || 'garment',
+    missing,
+    messageAr: ok
+      ? ''
+      : `تم إيقاف التصدير — القطع الأساسية التالية مفقودة: ${listAr}. يرجى إضافتها أولاً ثم إعادة التصدير.`,
+    messageDe: ok
+      ? ''
+      : `Export blockiert — folgende Pflicht-Teile fehlen: ${listDe}. Bitte zuerst erstellen und danach exportieren.`,
+  };
+}
+
+function recomputePieceDerivedGeometry(p: any, state: any) {
+  if (!Array.isArray(p?.sewPts) || p.sewPts.length < 3) return;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pt of p.sewPts as Pt[]) {
+    if (pt[0] < minX) minX = pt[0];
+    if (pt[1] < minY) minY = pt[1];
+    if (pt[0] > maxX) maxX = pt[0];
+    if (pt[1] > maxY) maxY = pt[1];
+  }
+  p.w = Math.max(1, maxX - minX);
+  p.h = Math.max(1, maxY - minY);
+
+  const sa = Number(state?.seamAllowance ?? 1.0);
+  const ha = Number(state?.hemAllowance ?? 2.5);
+  if (sa > 0 || ha > 0) {
+    const allowances = (p.sewPts as Pt[]).map((pt, idx) => {
+      if (p.onFold && Math.abs(pt[0] - minX) < 0.15) return 0;
+      if (Math.abs(pt[1] - maxY) < 0.25 && idx > 0) return ha;
+      return sa;
+    });
+    const cut = offsetPolygon(p.sewPts as Pt[], allowances);
+    if (cut && cut.length >= 3) p.cutPts = cut;
+  } else {
+    p.cutPts = (p.sewPts as Pt[]).map((pt) => [pt[0], pt[1]] as Pt);
+  }
+}
+
+function measureShoulderSeam(p: any): number {
+  if (!p) return 0;
+  if (p.seams && typeof p.seams.shoulder === 'number' && p.seams.shoulder > 2) {
+    return p.seams.shoulder;
+  }
+  if (Array.isArray(p.segLengths) && p.segLengths.length >= 2 && p.segLengths[1] > 4 && p.segLengths[1] < 28) {
+    return p.segLengths[1];
+  }
+  return 0;
+}
+
+function measureArmholeSeam(p: any): number {
+  if (!p) return 0;
+  if (p.seams && typeof p.seams.armhole === 'number' && p.seams.armhole > 5) {
+    return p.seams.armhole;
+  }
+  if (Array.isArray(p.segLengths) && p.segLengths.length >= 3 && p.segLengths[2] > 10 && p.segLengths[2] < 45) {
+    return p.segLengths[2];
+  }
+  return 0;
+}
+
+function measureSleeveCapSeam(p: any): number {
+  if (!p) return 0;
+  if (p.seams && typeof p.seams.cap === 'number' && p.seams.cap > 10) {
+    return p.seams.cap;
+  }
+  if (Array.isArray(p.segLengths) && p.segLengths.length >= 2) {
+    const sum = (Number(p.segLengths[0]) || 0) + (Number(p.segLengths[1]) || 0);
+    if (sum > 15 && sum < 90) return sum;
+  }
+  // Fallback: measure top-half perimeter of sleeve polygon (cap zone)
+  if (Array.isArray(p.sewPts) && p.sewPts.length >= 6) {
+    const pts = p.sewPts as Pt[];
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pt of pts) {
+      if (pt[1] < minY) minY = pt[1];
+      if (pt[1] > maxY) maxY = pt[1];
+    }
+    const capCutY = minY + (maxY - minY) * 0.36;
+    const capPts = pts.filter((pt) => pt[1] <= capCutY);
+    if (capPts.length >= 3) return polylineLength(capPts);
+  }
+  return 0;
+}
+
+/**
+ * Rule 4: Mathematically checks key seams (front/back shoulder, armhole vs sleeve cap)
+ * before export and automatically corrects small deviations.
+ */
+export function checkAndAutoFixPatternFit(state: any, pieces: any[]): FitAutoFixResult {
+  const result: FitAutoFixResult = {
+    fixedCount: 0,
+    notesAr: [],
+    notesDe: [],
+    warningsAr: [],
+    warningsDe: [],
+  };
+  if (!Array.isArray(pieces) || pieces.length === 0) return result;
+
+  const front = pieces.find(isFrontPiece);
+  const back = pieces.find(isBackPiece);
+  const yoke = pieces.find((p) => /yoke|سفرة|passe/.test(pieceText(p)));
+  const sleeves = pieces.filter((p) => {
+    const t = pieceText(p);
+    return /(sleeve|كم|ärmel|aermel)/.test(t) && !/(cuff|أسورة|manschette|lining|بطانة|futter)/.test(t);
+  });
+
+  // 1) Front vs Back shoulder seam check & auto-correction
+  const backShoulderOwner = yoke || back;
+  const fSh = measureShoulderSeam(front);
+  const bSh = measureShoulderSeam(backShoulderOwner);
+  if (fSh > 4 && bSh > 4) {
+    const diff = fSh - bSh; // positive => back shoulder is shorter than front
+    if (Math.abs(diff) > 0.25 && Math.abs(diff) <= 3.5 && Array.isArray(backShoulderOwner?.sewPts)) {
+      const ratio = fSh / bSh;
+      // Scale upper-shoulder points horizontally around neck point so shoulder matches front
+      const pts = backShoulderOwner.sewPts as Pt[];
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const pt of pts) {
+        if (pt[1] < minY) minY = pt[1];
+        if (pt[1] > maxY) maxY = pt[1];
+      }
+      const shoulderBandY = minY + Math.max(4, (maxY - minY) * 0.22);
+      for (let i = 0; i < pts.length; i++) {
+        if (pts[i][1] <= shoulderBandY && pts[i][0] > 4) {
+          pts[i] = [pts[i][0] * ratio, pts[i][1]];
+        }
+      }
+      if (backShoulderOwner.seams) backShoulderOwner.seams.shoulder = fSh;
+      recomputePieceDerivedGeometry(backShoulderOwner, state);
+      result.fixedCount++;
+      const sign = diff > 0 ? '+' : '';
+      result.notesAr.push(`تمت مطابقة خط الكتف الخلفي مع الأمام تلقائياً (${sign}${diff.toFixed(1)} سم).`);
+      result.notesDe.push(`Schulternaht hinten automatisch an vorne angepasst (${sign}${diff.toFixed(1)} cm).`);
+    } else if (Math.abs(diff) > 3.5) {
+      result.warningsAr.push(`فرق كبير في طول الكتف بين الأمام والخلف (${Math.abs(diff).toFixed(1)} سم).`);
+      result.warningsDe.push(`Große Abweichung bei der Schulternaht (${Math.abs(diff).toFixed(1)} cm).`);
+    }
+  }
+
+  // 2) Armhole (front + back [+ yoke]) vs Sleeve Cap check & auto-correction
+  const armTotal = measureArmholeSeam(front) + measureArmholeSeam(back) + (yoke ? measureArmholeSeam(yoke) : 0);
+  if (armTotal > 20 && sleeves.length > 0) {
+    const isPuff =
+      state?.opts?.sleeveFinish === 'puff' ||
+      /puff|منفوخ|باف/.test(String(state?.photoPlan?.sleeveStyleDetail || '').toLowerCase());
+    const minEase = isPuff ? 4.0 : -0.8;
+    const maxEase = isPuff ? 24.0 : 6.5;
+    const targetEase = isPuff ? 10.0 : 2.2;
+
+    for (const sl of sleeves) {
+      const cap = measureSleeveCapSeam(sl);
+      if (cap <= 12) continue;
+      const ease = cap - armTotal;
+      if ((ease < minEase || ease > maxEase) && Math.abs(ease - targetEase) <= 9.0 && Array.isArray(sl.sewPts)) {
+        const targetCap = armTotal + targetEase;
+        const scaleX = Math.max(0.84, Math.min(1.18, targetCap / cap));
+        const pts = sl.sewPts as Pt[];
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (const pt of pts) {
+          if (pt[0] < minX) minX = pt[0];
+          if (pt[0] > maxX) maxX = pt[0];
+          if (pt[1] < minY) minY = pt[1];
+          if (pt[1] > maxY) maxY = pt[1];
+        }
+        const midX = (minX + maxX) / 2;
+        const capBandY = minY + (maxY - minY) * 0.42;
+        for (let i = 0; i < pts.length; i++) {
+          const factor = pts[i][1] <= capBandY ? scaleX : 1 + (scaleX - 1) * 0.35;
+          pts[i] = [midX + (pts[i][0] - midX) * factor, pts[i][1]];
+        }
+        if (sl.seams) sl.seams.cap = targetCap;
+        recomputePieceDerivedGeometry(sl, state);
+        result.fixedCount++;
+        result.notesAr.push(
+          `تمت معايرة رأس الكم تلقائياً ليطابق حردة الإبط (${armTotal.toFixed(1)} سم → ${targetCap.toFixed(1)} سم).`,
+        );
+        result.notesDe.push(
+          `Armkugel automatisch an das Armloch angepasst (${armTotal.toFixed(1)} cm → ${targetCap.toFixed(1)} cm).`,
+        );
+      } else if (ease < minEase || ease > maxEase) {
+        result.warningsAr.push(
+          `فرق ملحوظ بين حردة الإبط (${armTotal.toFixed(1)} سم) ورأس الكم (${cap.toFixed(1)} سم).`,
+        );
+        result.warningsDe.push(
+          `Abweichung zwischen Armloch (${armTotal.toFixed(1)} cm) und Armkugel (${cap.toFixed(1)} cm).`,
+        );
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Rule 5: Builds the 3 centered lines for every pattern piece:
+ * 1) Piece name, 2) Size, 3) Cut quantity / fold instruction.
+ */
+export function formatPieceCenterLabels(piece: any, activeSize: string, lang: 'ar' | 'de'): PieceCenterLabels {
+  const sz = String(activeSize || 'M').trim();
+  const name = String(piece?.name || piece?.pdfName || (lang === 'ar' ? 'قطعة باترون' : 'Schnittteil')).trim();
+  const qty = Math.max(1, Number(piece?.cutQty) || 1);
+  const defaultCutAr = piece?.onFold ? `${qty}× على طية القماش` : `${qty}× من القماش`;
+  const defaultCutDe = piece?.onFold ? `${qty}× im Bruch` : `${qty}× Stoff`;
+  const cut = String(piece?.cutLabel || (lang === 'ar' ? defaultCutAr : defaultCutDe)).trim();
+  const size = lang === 'ar' ? `المقاس ${sz}` : `Größe ${sz}`;
+
+  const pdfName = String(piece?.pdfName || piece?.name || 'Pattern Piece').trim();
+  const pdfSize = `Size ${sz}`;
+  const pdfCut = String(
+    piece?.pdfCutLabel || (piece?.onFold ? `${qty}x on fold` : `${qty}x fabric`),
+  ).trim();
+
+  return { name, size, cut, pdfName, pdfSize, pdfCut };
+}

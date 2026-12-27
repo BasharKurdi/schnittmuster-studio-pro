@@ -38,6 +38,7 @@ import {
 } from './studio/renderers';
 import { createExportManager, isFramedEnv, pdfEscape } from './studio/exports';
 import { buildBridalCorsetGownPieces, buildExtraAccessoryPiecesFromPlan, buildMotifMarksForPiece, buildTailoredPiecesFromPlan, ExtractedPatternPlan } from './studio/photoPattern';
+import { checkAndAutoFixPatternFit, validateRequiredPiecesForExport } from './studio/patternValidation';
 
 const STORAGE_PROFILES_KEY = 'pattern_studio_profiles_v2';
 const STORAGE_PROJECTS_KEY = 'pattern_studio_projects_v2';
@@ -1069,6 +1070,15 @@ export function initStudio(): () => void {
 
   function applyProjectData(data: any) {
     if (!data || typeof data !== 'object') return;
+    // Rule 1: Strictly clear previous project pieces before loading a new project
+    state.cad.customPieces = [];
+    state.cad.overrides = {};
+    state.cad.blankMode = false;
+    state.selectedPieceId = null;
+    state.photoPatternTitle = '';
+    (state as any).photoGeo = null;
+    (state as any).photoPlan = null;
+
     if (data.garment && GARMENT_CONFIG[data.garment]) state.garment = data.garment;
     if (data.sizeGroup) {
       state.sizeGroup = data.sizeGroup;
@@ -1870,6 +1880,9 @@ export function initStudio(): () => void {
       state.photoPatternTitle = '';
       (state as any).photoGeo = null;
       (state as any).photoPlan = null;
+      // Rule 1: Completely clear old pieces & overrides when switching to a new garment
+      state.cad.customPieces = [];
+      state.cad.overrides = {};
       state.cad.blankMode = false;
       state.selectedPieceId = null;
       state.view.initialized = false;
@@ -1950,10 +1963,31 @@ export function initStudio(): () => void {
 
   const safeExport = (fn: () => void) => {
     try {
+      const pieces = currentLayout?.pieces || [];
+      // Rule 2: Mandatory piece gate before SVG, PDF, and DXF export
+      const validation = validateRequiredPiecesForExport(state, pieces);
+      if (!validation.ok) {
+        const msg = state.lang === 'ar' ? validation.messageAr : validation.messageDe;
+        showToast(msg);
+        return;
+      }
+
+      // Rule 4: Automatic seam & fit verification + small-deviation correction before export
+      const fit = checkAndAutoFixPatternFit(state, pieces);
+      if (fit.fixedCount > 0) {
+        currentSeamChecks = computeSeamChecks(state, pieces);
+        renderSeamChecks();
+        const note = state.lang === 'ar' ? fit.notesAr[0] : fit.notesDe[0];
+        if (note) showToast(note);
+      } else if (fit.warningsAr.length > 0) {
+        const warn = state.lang === 'ar' ? fit.warningsAr[0] : fit.warningsDe[0];
+        if (warn) showToast(warn);
+      }
+
       fn();
     } catch (err: any) {
       console.error('[export]', err);
-      showToast('حدث خطأ أثناء التصدير. يرجى المحاولة مرة أخرى.');
+      showToast(state.lang === 'ar' ? 'حدث خطأ أثناء التصدير. يرجى المحاولة مرة أخرى.' : 'Fehler beim Export. Bitte erneut versuchen.');
     }
   };
   on('btnLiveBeamer', 'click', openLiveBeamer);
@@ -3168,6 +3202,12 @@ export function initStudio(): () => void {
     if (!plan || typeof plan !== 'object') return;
 
     pushUndoSnapshot();
+    // Rule 1: Completely clear all previous project pieces before applying a new photo pattern
+    state.cad.customPieces = [];
+    state.cad.overrides = {};
+    state.cad.blankMode = false;
+    state.selectedPieceId = null;
+
     state.fabric = plan.fabric || 'woven';
     state.garment = plan.baseGarment || 'shirt';
     state.photoPatternTitle = plan.garmentTitle || '';
