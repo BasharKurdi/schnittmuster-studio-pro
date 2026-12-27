@@ -538,8 +538,163 @@ export function resolveExportGarmentSlug(state: any): string {
 }
 
 /**
+ * Rotates a pattern piece by 180 degrees around its bounding box center (grainline-neutral).
+ * All geometry (sewPts, cutPts, grainline, foldEdge, notches, darts, buttons, annotations,
+ * pleatMarks, gatherMarks, dims) rotates cleanly while center labels remain upright at render time.
+ */
+export function rotatePiece180(piece: any): any {
+  const w = Math.max(1, Number(piece?.w) || 10);
+  const h = Math.max(1, Number(piece?.h) || 10);
+  const rotPt = (pt: Pt): Pt => [
+    Math.round((w - pt[0]) * 1000) / 1000,
+    Math.round((h - pt[1]) * 1000) / 1000,
+  ];
+  const rotArr = (arr: any) => (Array.isArray(arr) ? arr.map((pt: Pt) => rotPt(pt)) : arr);
+
+  return {
+    ...piece,
+    rotated180: !piece?.rotated180,
+    sewPts: rotArr(piece?.sewPts),
+    cutPts: rotArr(piece?.cutPts),
+    grainline: Array.isArray(piece?.grainline) && piece.grainline.length >= 2
+      ? [rotPt(piece.grainline[0]), rotPt(piece.grainline[1])]
+      : piece?.grainline,
+    foldEdge: Array.isArray(piece?.foldEdge) && piece.foldEdge.length >= 2
+      ? [rotPt(piece.foldEdge[0]), rotPt(piece.foldEdge[1])]
+      : piece?.foldEdge,
+    notches: Array.isArray(piece?.notches)
+      ? piece.notches.map((n: any) => ({
+          ...n,
+          p: Array.isArray(n?.p) ? rotPt(n.p) : n?.p,
+          dir: Array.isArray(n?.dir) ? [-n.dir[0] || 0, -n.dir[1] || 0] : n?.dir,
+        }))
+      : piece?.notches,
+    darts: Array.isArray(piece?.darts)
+      ? piece.darts.map((d: Pt[]) => (Array.isArray(d) ? d.map(rotPt) : d))
+      : piece?.darts,
+    buttons: Array.isArray(piece?.buttons)
+      ? piece.buttons.map((b: any) => ({
+          ...b,
+          p: Array.isArray(b?.p) ? rotPt(b.p) : b?.p,
+        }))
+      : piece?.buttons,
+    annotations: Array.isArray(piece?.annotations)
+      ? piece.annotations.map((a: any) => ({
+          ...a,
+          p: Array.isArray(a?.p) ? rotPt(a.p) : a?.p,
+        }))
+      : piece?.annotations,
+    pleatMarks: Array.isArray(piece?.pleatMarks)
+      ? piece.pleatMarks.map((pm: any) => ({
+          ...pm,
+          a: Array.isArray(pm?.a) ? rotPt(pm.a) : pm?.a,
+          b: Array.isArray(pm?.b) ? rotPt(pm.b) : pm?.b,
+          ...(Array.isArray(pm?.target) ? { target: rotPt(pm.target) } : {}),
+          ...(typeof pm?.dir === 'number' ? { dir: -pm.dir } : {}),
+        }))
+      : piece?.pleatMarks,
+    gatherMarks: Array.isArray(piece?.gatherMarks)
+      ? piece.gatherMarks.map((gm: any) => ({
+          ...gm,
+          a: Array.isArray(gm?.a) ? rotPt(gm.a) : gm?.a,
+          b: Array.isArray(gm?.b) ? rotPt(gm.b) : gm?.b,
+        }))
+      : piece?.gatherMarks,
+    dims: Array.isArray(piece?.dims)
+      ? piece.dims.map((d: any) => ({
+          ...d,
+          a: Array.isArray(d?.a) ? rotPt(d.a) : d?.a,
+          b: Array.isArray(d?.b) ? rotPt(d.b) : d?.b,
+        }))
+      : piece?.dims,
+  };
+}
+
+interface HorizontalProfile {
+  slices: number;
+  left: number[];
+  right: number[];
+}
+
+function computeHorizontalProfile(piece: any, slices = 20): HorizontalProfile {
+  const w = Math.max(1, Number(piece?.w) || 10);
+  const h = Math.max(1, Number(piece?.h) || 10);
+  const pts: Pt[] =
+    Array.isArray(piece?.cutPts) && piece.cutPts.length >= 3
+      ? piece.cutPts
+      : Array.isArray(piece?.sewPts) && piece.sewPts.length >= 3
+        ? piece.sewPts
+        : [[0, 0], [w, 0], [w, h], [0, h]];
+
+  const left = new Array<number>(slices).fill(Infinity);
+  const right = new Array<number>(slices).fill(-Infinity);
+  const n = pts.length;
+
+  for (let s = 0; s < slices; s++) {
+    const y0 = (s / slices) * h;
+    const y1 = ((s + 1) / slices) * h;
+    const yMid = (y0 + y1) * 0.5;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      const minEy = Math.min(a[1], b[1]);
+      const maxEy = Math.max(a[1], b[1]);
+      if (maxEy < y0 || minEy > y1) continue;
+
+      const sampleXs: number[] = [];
+      if (a[1] >= y0 && a[1] <= y1) sampleXs.push(a[0]);
+      if (b[1] >= y0 && b[1] <= y1) sampleXs.push(b[0]);
+      const dy = b[1] - a[1];
+      if (Math.abs(dy) > 1e-6) {
+        for (const ys of [y0, yMid, y1]) {
+          if (ys >= minEy && ys <= maxEy) {
+            const t = (ys - a[1]) / dy;
+            sampleXs.push(a[0] + (b[0] - a[0]) * t);
+          }
+        }
+      }
+      for (const x of sampleXs) {
+        if (x < left[s]) left[s] = x;
+        if (x > right[s]) right[s] = x;
+      }
+    }
+    if (!Number.isFinite(left[s]) || !Number.isFinite(right[s])) {
+      left[s] = 0;
+      right[s] = w;
+    }
+  }
+  return { slices, left, right };
+}
+
+function minClearanceX(
+  placedOnShelf: Array<{ x: number; h: number; profile: HorizontalProfile }>,
+  candH: number,
+  candProfile: HorizontalProfile,
+  gap: number,
+  marginX: number,
+): number {
+  let reqX = marginX;
+  const kCand = candProfile.slices;
+  for (const prev of placedOnShelf) {
+    const kPrev = prev.profile.slices;
+    const overlapH = Math.min(prev.h, candH);
+    if (overlapH <= 0.1) continue;
+    const steps = Math.max(kPrev, kCand);
+    for (let i = 0; i < steps; i++) {
+      const y = ((i + 0.5) / steps) * overlapH;
+      const siPrev = Math.min(kPrev - 1, Math.floor((y / Math.max(1, prev.h)) * kPrev));
+      const siCand = Math.min(kCand - 1, Math.floor((y / Math.max(1, candH)) * kCand));
+      const needed = prev.x + prev.profile.right[siPrev] + gap - candProfile.left[siCand];
+      if (needed > reqX) reqX = needed;
+    }
+  }
+  return reqX;
+}
+
+/**
  * Packs pattern pieces side-by-side across the full target sheet width (shelf packing)
- * so pieces are not stacked in a single column on the left and fewer pieces cross page borders.
+ * with grain-neutral 180° interlocking for tapered pieces (skirts, sleeves, pants legs)
+ * so pieces use less paper and fewer pieces cross page borders.
  * Returns a new layout object without mutating the interactive canvas layout.
  */
 export function packLayoutForExport(
@@ -558,30 +713,65 @@ export function packLayoutForExport(
 
   // Clone pieces so we never mutate interactive canvas positions; sort tallest first for compact rows
   const items = rawPieces
-    .map((p, origIdx) => ({
-      origIdx,
-      piece: { ...p },
-      w: Math.max(1, Number(p?.w) || 10),
-      h: Math.max(1, Number(p?.h) || 10),
-    }))
+    .map((p, origIdx) => {
+      const cloned = { ...p };
+      const w = Math.max(1, Number(p?.w) || 10);
+      const h = Math.max(1, Number(p?.h) || 10);
+      return {
+        origIdx,
+        piece: cloned,
+        w,
+        h,
+        profile0: computeHorizontalProfile(cloned),
+      };
+    })
     .sort((a, b) => (b.h - a.h) || (b.w - a.w) || (a.origIdx - b.origIdx));
+
+  interface PlacedEntry {
+    x: number;
+    h: number;
+    profile: HorizontalProfile;
+  }
 
   interface Shelf {
     y: number;
     height: number;
     cursorX: number;
+    placed: PlacedEntry[];
   }
 
   const shelves: Shelf[] = [];
 
   for (const item of items) {
-    // Try placing into an existing shelf with enough horizontal room & compatible height
     let placed = false;
     for (const shelf of shelves) {
-      if (shelf.cursorX + item.w <= marginX + maxContentW && item.h <= shelf.height + 1.5) {
-        item.piece.x = shelf.cursorX;
-        item.piece.y = shelf.y;
-        shelf.cursorX += item.w + gap;
+      if (item.h > shelf.height + 1.5) continue;
+
+      const x0 = minClearanceX(shelf.placed, item.h, item.profile0, gap, marginX);
+      const fits0 = x0 + item.w <= marginX + maxContentW;
+
+      // Test grain-neutral 180° rotation for tighter nesting on tapered pieces
+      const rotPiece = rotatePiece180(item.piece);
+      const profile180 = computeHorizontalProfile(rotPiece);
+      const x180 = minClearanceX(shelf.placed, item.h, profile180, gap, marginX);
+      const fits180 = x180 + item.w <= marginX + maxContentW;
+
+      // Prefer 180° when it saves meaningful width (>= 1.2 cm) or makes a piece fit that otherwise wouldn't
+      const use180 = fits180 && (!fits0 || x180 < x0 - 1.2);
+
+      if (use180 || fits0) {
+        if (use180) {
+          item.piece = rotPiece;
+          item.piece.x = x180;
+          item.piece.y = shelf.y;
+          shelf.placed.push({ x: x180, h: item.h, profile: profile180 });
+          shelf.cursorX = Math.max(shelf.cursorX, x180 + item.w + gap);
+        } else {
+          item.piece.x = x0;
+          item.piece.y = shelf.y;
+          shelf.placed.push({ x: x0, h: item.h, profile: item.profile0 });
+          shelf.cursorX = Math.max(shelf.cursorX, x0 + item.w + gap);
+        }
         if (item.h > shelf.height) shelf.height = item.h;
         placed = true;
         break;
@@ -606,6 +796,7 @@ export function packLayoutForExport(
         y: nextY,
         height: item.h,
         cursorX: marginX + item.w + gap,
+        placed: [{ x: marginX, h: item.h, profile: item.profile0 }],
       };
       item.piece.x = marginX;
       item.piece.y = nextY;
