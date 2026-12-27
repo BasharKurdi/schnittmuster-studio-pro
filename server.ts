@@ -310,7 +310,7 @@ const PATTERN_RESPONSE_SCHEMA = {
     },
     customPieces: {
       type: 'array',
-      description: 'Up to 12 bespoke curved pattern pieces in cm for any unusual/asymmetric/draped detail not covered by shapeIds (8-16 clockwise [x,y] points for curves, or 4 points for straight strips).',
+      description: 'Optional: at most 3 small flat decorative/trim pieces under 35 cm ONLY (e.g. bow, belt loop, small applique). NEVER output main garment blocks (sleeves, bodice, front, back, skirt, pants, jacket, dress) here; leave empty [] for standard garments.',
       items: {
         type: 'object',
         properties: {
@@ -448,6 +448,61 @@ const PATTERN_RESPONSE_SCHEMA = {
   ],
 };
 
+const PRECHECK_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    hasGarment: { type: 'boolean' },
+    reasonAr: { type: 'string' },
+    groups: {
+      type: 'array',
+      items: { type: 'string', enum: ['outerwear', 'dress', 'top', 'bottoms', 'abaya'] },
+    },
+    isMultiView: { type: 'boolean' },
+    views: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          view: { type: 'string', enum: ['front', 'back', 'side', 'detail'] },
+          descriptionAr: { type: 'string' },
+          xPct: { type: 'number' },
+          yPct: { type: 'number' },
+          wPct: { type: 'number' },
+          hPct: { type: 'number' },
+        },
+        required: ['view', 'descriptionAr'],
+      },
+    },
+    garmentParts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          nameAr: { type: 'string' },
+          category: { type: 'string' },
+          isPrimary: { type: 'boolean' },
+          isRemovable: { type: 'boolean' },
+        },
+        required: ['nameAr', 'category', 'isPrimary', 'isRemovable'],
+      },
+    },
+    layerBreakdown: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          role: { type: 'string', enum: ['lining', 'tulle', 'main', 'lace_overlay', 'peplum', 'overskirt'] },
+          nameAr: { type: 'string' },
+          area: { type: 'string', enum: ['bodice', 'skirt', 'sleeve', 'cape', 'full'] },
+        },
+        required: ['role', 'nameAr', 'area'],
+      },
+    },
+    multiPartSummary: { type: 'string' },
+  },
+  required: ['hasGarment', 'groups', 'isMultiView'],
+};
+
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
   const n = typeof v === 'number' ? v : Number(v);
   if (!Number.isFinite(n)) return fallback;
@@ -459,67 +514,301 @@ function sanitizeString(v: unknown, maxLen: number, fallback = ''): string {
   return v.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen) || fallback;
 }
 
-function sanitizePlan(raw: any, lang: 'ar' | 'de', m: Record<string, number>) {
-  const categories = new Set(['jacket', 'coat', 'vest', 'hoodie', 'tshirt', 'shirt', 'dress', 'skirt', 'pants', 'abaya', 'other']);
-  const baseGarments = new Set(['tshirt', 'shirt', 'dress', 'skirt', 'pants', 'abaya']);
-  const fabrics = new Set(['woven', 'woven_stretch', 'jersey', 'rib_stretch']);
-  const fits = new Set(['slim', 'regular', 'oversized']);
-  const closures = new Set(['buttons', 'zipper', 'open', 'pullover']);
-  const sleeveTypes = new Set(['twoPiece', 'setIn', 'short', 'threequarter', 'sleeveless']);
-  const collarTypes = new Set(['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl']);
-  const necklines = new Set(['crew', 'vneck', 'boat', 'square']);
-  const skirtStyles = new Set(['aline', 'pencil', 'flared', 'straight']);
-  const pantsFits = new Set(['slim', 'straight', 'wide']);
+const MAIN_BLOCK_CUSTOM_RE =
+  /(sleeve|كم|أكمام|ärmel|aermel|bodice|كورساج|صدر|ظهر|أمام|خلف|front|back|vorder|rück|rueck|skirt|تنورة|rock|pants|trouser|بنطلون|hose|dress|فستان|kleid|jacket|جاكيت|coat|معطف|blazer)/i;
 
-  const category = categories.has(raw?.category) ? raw.category : 'jacket';
-  const baseGarment = baseGarments.has(raw?.baseGarment) ? raw.baseGarment : (category === 'jacket' || category === 'coat' || category === 'vest' ? 'shirt' : 'tshirt');
-  const forceTailored = category === 'jacket' || category === 'coat' || category === 'vest' || category === 'hoodie' || category === 'other';
+function normalizeExtractedPlan(
+  raw: any,
+  opts: {
+    lang: 'ar' | 'de';
+    measurements: Record<string, number>;
+    hasBackPhoto: boolean;
+    preScan?: {
+      views?: Array<{ view: 'front' | 'back' | 'side' | 'detail'; descriptionAr: string; xPct?: number; yPct?: number; wPct?: number; hPct?: number }>;
+      multiPartSummary?: string;
+    } | null;
+  },
+) {
+  const { lang, measurements: m, hasBackPhoto, preScan } = opts;
+  const warnings: string[] = [];
 
+  const pickEnum = <T extends string>(val: unknown, allowed: readonly T[], fallback: T, labelAr?: string): T => {
+    if (typeof val === 'string' && (allowed as readonly string[]).includes(val)) return val as T;
+    if (labelAr && val !== undefined && val !== null && String(val).trim() !== '') {
+      warnings.push(`تم تعديل "${labelAr}" (${String(val)}) إلى القيمة القياسية (${fallback}).`);
+    }
+    return fallback;
+  };
+
+  const category = pickEnum(
+    raw?.category,
+    ['jacket', 'coat', 'vest', 'hoodie', 'tshirt', 'shirt', 'dress', 'skirt', 'pants', 'abaya', 'other'] as const,
+    'jacket',
+  );
+  const baseGarmentFallback =
+    category === 'jacket' || category === 'coat' || category === 'vest'
+      ? 'shirt'
+      : category === 'dress' || category === 'skirt' || category === 'pants' || category === 'abaya' || category === 'shirt'
+        ? category
+        : 'tshirt';
+  const baseGarment = pickEnum(
+    raw?.baseGarment,
+    ['tshirt', 'shirt', 'dress', 'skirt', 'pants', 'abaya'] as const,
+    baseGarmentFallback,
+  );
+  const forceTailored =
+    category === 'jacket' || category === 'coat' || category === 'vest' || category === 'hoodie' || category === 'other';
+
+  const fabric = pickEnum(raw?.fabric, ['woven', 'woven_stretch', 'jersey', 'rib_stretch'] as const, 'woven');
+  const fit = pickEnum(raw?.fit, ['slim', 'regular', 'oversized'] as const, 'regular');
+  const closure = pickEnum(raw?.closure, ['buttons', 'zipper', 'open', 'pullover'] as const, 'buttons');
+  const sleeveType = pickEnum(
+    raw?.sleeveType,
+    ['twoPiece', 'setIn', 'short', 'threequarter', 'sleeveless'] as const,
+    category === 'vest' ? 'sleeveless' : 'twoPiece',
+  );
+  const collarType = pickEnum(
+    raw?.collarType,
+    ['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl', 'peter_pan', 'sailor'] as const,
+    'none',
+    'الياقة',
+  );
+  const neckline = pickEnum(
+    raw?.neckline,
+    ['crew', 'vneck', 'boat', 'square', 'sweetheart', 'off_shoulder', 'halter', 'one_shoulder', 'cowl'] as const,
+    'crew',
+    'فتحة الرقبة',
+  );
+  const skirtStyle = pickEnum(
+    raw?.skirtStyle,
+    ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle', 'pleated', 'gathered'] as const,
+    'aline',
+    'قصة التنورة',
+  );
+  const pantsFit = pickEnum(raw?.pantsFit, ['slim', 'straight', 'wide'] as const, 'straight');
+  const pantsStyle = pickEnum(
+    raw?.pantsStyle,
+    ['standard', 'palazzo', 'culotte', 'cargo', 'pleated_pants', 'jogger'] as const,
+    'standard',
+    'قصة البنطال',
+  );
+  const abayaStyle = pickEnum(
+    raw?.abayaStyle,
+    ['standard', 'bisht', 'cloche', 'kaftan'] as const,
+    'standard',
+    'قصة العباية',
+  );
+  const jacketStyle = pickEnum(
+    raw?.jacketStyle,
+    ['standard', 'trench', 'bomber', 'blazer', 'cape'] as const,
+    'standard',
+    'قصة الجاكيت',
+  );
+  const waistPosition = pickEnum(raw?.waistPosition, ['empire', 'high', 'natural', 'low'] as const, 'natural', 'موضع الخصر');
+  const shapingType = pickEnum(raw?.shapingType, ['darts', 'pleats', 'gathers', 'none'] as const, 'darts', 'تشكيل الخصر');
+  const slitPosition = pickEnum(raw?.slitPosition, ['back', 'side', 'front'] as const, 'back', 'موضع الفتحة');
+  const bodiceStyle = pickEnum(raw?.bodiceStyle, ['standard', 'wrap', 'corset', 'draped'] as const, 'standard', 'قصة الصدر');
+  const sleeveStyleDetail = pickEnum(
+    raw?.sleeveStyleDetail,
+    ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing', 'bishop', 'tulip'] as const,
+    'standard',
+    'تفصيل الكم',
+  );
+  const backClosureType = pickEnum(
+    raw?.backClosureType,
+    ['lacing', 'invisible_zipper', 'button_loops'] as const,
+    raw?.hasCorsetLacing ? 'lacing' : 'invisible_zipper',
+    'إغلاق الظهر',
+  );
+
+  // Max 3 small flat trim pieces (< 35 cm), strictly never main garment blocks
   const customPieces = Array.isArray(raw?.customPieces)
-    ? raw.customPieces.slice(0, 12).map((cp: any, i: number) => {
-        const pts = Array.isArray(cp?.points)
-          ? cp.points
-              .slice(0, 40)
-              .filter((p: any) => Array.isArray(p) && p.length >= 2 && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
-              .map((p: any) => [clampNum(p[0], -150, 150, 0), clampNum(p[1], -200, 200, 0)])
-          : [];
-        return {
-          name: sanitizeString(cp?.name, 50, lang === 'ar' ? `قطعة ${i + 1}` : `Teil ${i + 1}`),
-          cutQty: Math.round(clampNum(cp?.cutQty, 1, 4, 2)),
-          onFold: Boolean(cp?.onFold),
-          points: pts,
-        };
-      }).filter((cp: any) => cp.points.length >= 3)
+    ? raw.customPieces
+        .map((cp: any, i: number) => {
+          const name = sanitizeString(cp?.name, 50, lang === 'ar' ? `تفصيل ${i + 1}` : `Detail ${i + 1}`);
+          if (MAIN_BLOCK_CUSTOM_RE.test(name)) return null;
+          const pts = Array.isArray(cp?.points)
+            ? cp.points
+                .slice(0, 24)
+                .filter((p: any) => Array.isArray(p) && p.length >= 2 && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+                .map((p: any) => [clampNum(p[0], -35, 35, 0), clampNum(p[1], -35, 35, 0)])
+            : [];
+          if (pts.length < 3) return null;
+          const xs = pts.map((p: number[]) => p[0]);
+          const ys = pts.map((p: number[]) => p[1]);
+          const w = Math.max(...xs) - Math.min(...xs);
+          const h = Math.max(...ys) - Math.min(...ys);
+          if (w < 2 || h < 2 || w > 35 || h > 35) return null;
+          return {
+            name,
+            cutQty: Math.round(clampNum(cp?.cutQty, 1, 4, 2)),
+            onFold: Boolean(cp?.onFold),
+            points: pts,
+          };
+        })
+        .filter((cp: any): cp is NonNullable<typeof cp> => cp !== null)
+        .slice(0, 3)
     : [];
+
+  const rawShapeIds: string[] = Array.isArray(raw?.shapeIds)
+    ? raw.shapeIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+    : [];
+  const validShapeIds = rawShapeIds.filter((id) => VALID_SHAPE_ID_SET.has(id)).slice(0, 10);
+  const invalidShapeIds = rawShapeIds.filter((id) => !VALID_SHAPE_ID_SET.has(id));
+  if (invalidShapeIds.length > 0) {
+    warnings.push(`تم تجاهل ${invalidShapeIds.length} شكل غير معروف من الذكاء الاصطناعي وتم استبداله بالأشكال المعتمدة.`);
+  }
+  if (!hasBackPhoto && ['jacket', 'coat', 'blazer', 'dress', 'abaya'].includes(category)) {
+    warnings.push('لم يتم رفع صورة للظهر — تم تقدير تفاصيل الخلف تلقائياً (يمكنك إضافة صورة خلفية لدقة أعلى).');
+  }
+
+  const allowedViews = ['front', 'back', 'side', 'detail'] as const;
+  const rawViews = Array.isArray(raw?.detectedViews) && raw.detectedViews.length > 0
+    ? raw.detectedViews
+    : (preScan?.views || []);
+  const detectedViews = rawViews
+    .filter((v: any) => v && typeof v === 'object')
+    .slice(0, 6)
+    .map((v: any) => ({
+      view: (allowedViews as readonly string[]).includes(v.view) ? v.view : 'front',
+      descriptionAr: sanitizeString(v.descriptionAr, 80, 'منظر أمامي'),
+      ...(v.xPct !== undefined ? { xPct: Math.round(clampNum(v.xPct, 0, 100, 0)) } : {}),
+      ...(v.yPct !== undefined ? { yPct: Math.round(clampNum(v.yPct, 0, 100, 0)) } : {}),
+      ...(v.wPct !== undefined ? { wPct: Math.round(clampNum(v.wPct, 1, 100, 100)) } : {}),
+      ...(v.hPct !== undefined ? { hPct: Math.round(clampNum(v.hPct, 1, 100, 100)) } : {}),
+    }));
+
+  const rawComponents = Array.isArray(raw?.detectedComponents) ? raw.detectedComponents : [];
+  const detectedComponents = rawComponents
+    .filter((c: any) => c && typeof c === 'object' && typeof c.nameAr === 'string' && c.nameAr.trim())
+    .slice(0, 8)
+    .map((c: any) => ({
+      nameAr: sanitizeString(c.nameAr, 60, 'قطعة إضافية'),
+      category: sanitizeString(c.category, 30, 'other'),
+      isRemovable: Boolean(c.isRemovable),
+      fabricSpecific: sanitizeString(c.fabricSpecific, 40, ''),
+      stretchPercent: Math.round(clampNum(c.stretchPercent, 0, 50, 0)),
+      fit: sanitizeString(c.fit, 24, 'regular'),
+      ...(c.lengthCm !== undefined ? { lengthCm: Math.round(clampNum(c.lengthCm, 15, 220, 60)) } : {}),
+      notesAr: sanitizeString(c.notesAr, 200, ''),
+      needsSeparatePattern: Boolean(c.needsSeparatePattern),
+      suggestedShapeIds: Array.isArray(c.suggestedShapeIds)
+        ? c.suggestedShapeIds
+            .map((id: unknown) => String(id || '').trim())
+            .filter((id: string) => VALID_SHAPE_ID_SET.has(id))
+            .slice(0, 6)
+        : [],
+    }));
+  const multiPartSummary = sanitizeString(raw?.multiPartSummary || preScan?.multiPartSummary, 220, '');
+
+  const sizeScale = Math.max(0.75, Math.min(1.3, (m.bust || 94) / 94));
 
   return {
     garmentTitle: sanitizeString(raw?.garmentTitle, 80, lang === 'ar' ? 'باترون مستخرج من الصورة' : 'Aus Foto extrahierter Schnitt'),
     category,
     baseGarment,
     useTailoredDraft: forceTailored || Boolean(raw?.useTailoredDraft),
-    fabric: fabrics.has(raw?.fabric) ? raw.fabric : 'woven',
-    fit: fits.has(raw?.fit) ? raw.fit : 'regular',
-    closure: closures.has(raw?.closure) ? raw.closure : 'buttons',
+    fabric,
+    fabricSpecific: sanitizeString(raw?.fabricSpecific, 40, ''),
+    stretchPercent: Math.round(
+      clampNum(raw?.stretchPercent, 0, 50, fabric === 'rib_stretch' ? 40 : fabric === 'jersey' ? 25 : fabric === 'woven_stretch' ? 8 : 0),
+    ),
+    fit,
+    closure,
     buttonCount: Math.round(clampNum(raw?.buttonCount, 0, 10, 0)),
     isDoubleBreasted: Boolean(raw?.isDoubleBreasted),
     lengthCm: clampNum(raw?.lengthCm, 35, 145, m.topLength || 64),
     easeBustCm: clampNum(raw?.easeBustCm, -4, 32, category === 'coat' ? 18 : category === 'jacket' ? 13 : 10),
     easeWaistCm: clampNum(raw?.easeWaistCm, -4, 34, category === 'coat' ? 18 : category === 'jacket' ? 12 : 10),
     easeHipCm: clampNum(raw?.easeHipCm, 0, 36, category === 'coat' ? 18 : category === 'jacket' ? 12 : 10),
-    sleeveType: sleeveTypes.has(raw?.sleeveType) ? raw.sleeveType : (category === 'vest' ? 'sleeveless' : 'twoPiece'),
-    collarType: collarTypes.has(raw?.collarType) ? raw.collarType : 'none',
+    sleeveType,
+    collarType,
     lapelWidthCm: clampNum(raw?.lapelWidthCm, 4, 13, 7.5),
-    neckline: necklines.has(raw?.neckline) ? raw.neckline : 'crew',
+    neckline,
+    necklineDepthCm: clampNum(
+      raw?.necklineDepthCm,
+      4,
+      32,
+      neckline === 'vneck' ? 18 : neckline === 'sweetheart' ? 16 : neckline === 'square' ? 12 : 8.5,
+    ),
+    necklineWidthCm: raw?.necklineWidthCm !== undefined ? clampNum(raw?.necklineWidthCm, 10, 32, 18) : undefined,
+    backNeckDepthCm: clampNum(raw?.backNeckDepthCm, 2, 30, 2.8),
+    strapWidthCm: raw?.strapWidthCm !== undefined ? clampNum(raw?.strapWidthCm, 1, 10, 3.5) : undefined,
+    waistbandWidthCm: raw?.waistbandWidthCm !== undefined ? clampNum(raw?.waistbandWidthCm, 2, 12, 4) : undefined,
+    waistPosition,
+    gatherRatio: clampNum(raw?.gatherRatio, 1.0, 2.4, 1.0),
+    shapingType,
+    pleatCount: Math.round(clampNum(raw?.pleatCount, 0, 12, 0)),
+    pleatDepthCm: clampNum(raw?.pleatDepthCm, 0, 8, 0),
+    slitLengthCm: clampNum(raw?.slitLengthCm, 0, 55, 0),
+    slitPosition,
+    backTrainCm: clampNum(raw?.backTrainCm, 0, 85, 0),
     hasPrincessSeam: Boolean(raw?.hasPrincessSeam),
     hasBackYoke: Boolean(raw?.hasBackYoke),
+    hasUpperYoke: Boolean(raw?.hasUpperYoke),
+    hasPeplum: Boolean(raw?.hasPeplum),
+    hasBowTie: Boolean(raw?.hasBowTie),
+    hasRuffleCollar: Boolean(raw?.hasRuffleCollar),
+    hasCape: Boolean(raw?.hasCape),
+    hasOversizedBow: Boolean(raw?.hasOversizedBow),
+    hasFlaredCuff: Boolean(raw?.hasFlaredCuff),
+    hasCorsetLacing: Boolean(raw?.hasCorsetLacing),
+    hasKangarooPocket: Boolean(raw?.hasKangarooPocket),
+    hasWeltPocket: Boolean(raw?.hasWeltPocket),
+    hasBeltLoops: Boolean(raw?.hasBeltLoops),
+    hasBib: Boolean(raw?.hasBib),
     hasChestPocket: Boolean(raw?.hasChestPocket),
     hasHipPocket: Boolean(raw?.hasHipPocket),
     hasPocketFlap: Boolean(raw?.hasPocketFlap),
     hasCuff: Boolean(raw?.hasCuff),
     hasHemBand: Boolean(raw?.hasHemBand),
     hasBelt: Boolean(raw?.hasBelt),
-    skirtStyle: skirtStyles.has(raw?.skirtStyle) ? raw.skirtStyle : 'aline',
-    pantsFit: pantsFits.has(raw?.pantsFit) ? raw.pantsFit : 'straight',
+    skirtStyle,
+    bodiceStyle,
+    sleeveStyleDetail,
+    skirtTiers: Math.round(clampNum(raw?.skirtTiers, 1, 4, 1)),
+    pantsFit,
+    pantsStyle,
+    abayaStyle,
+    jacketStyle,
+    isCorsetGown: Boolean(raw?.isCorsetGown || bodiceStyle === 'corset' || raw?.hasCorsetLacing),
+    corsetPanels: [6, 8, 10].includes(Number(raw?.corsetPanels)) ? Number(raw?.corsetPanels) : 8,
+    hasBoningChannels: Boolean(raw?.hasBoningChannels ?? (raw?.isCorsetGown || bodiceStyle === 'corset')),
+    backClosureType,
+    skirtLayers: Array.isArray(raw?.skirtLayers)
+      ? raw.skirtLayers
+          .filter((l: any) => l && typeof l === 'object')
+          .slice(0, 6)
+          .map((l: any) => ({
+            role: ['lining', 'tulle', 'main', 'lace_overlay'].includes(l.role) ? l.role : 'main',
+            style: ['aline', 'circle', 'mermaid', 'gathered'].includes(l.style) ? l.style : 'aline',
+            fabricType: typeof l.fabricType === 'string' && l.fabricType.trim() ? l.fabricType.trim().slice(0, 40) : 'ساتان / قماش رئيسي',
+            hasTrain: Boolean(l.hasTrain),
+          }))
+      : [],
+    motifs: Array.isArray(raw?.motifs)
+      ? raw.motifs
+          .filter((mt: any) => mt && typeof mt === 'object')
+          .slice(0, 8)
+          .map((mt: any, idx: number) => {
+            const kind = ['print', 'applique', 'embroidery', 'flower_3d', 'lace_trim', 'patch', 'beading'].includes(mt.kind) ? mt.kind : 'print';
+            const layoutType = ['single', 'mirrored_pair', 'border_edge', 'allover_pattern'].includes(mt.layoutType) ? mt.layoutType : 'single';
+            const targetPiece = ['front', 'back', 'sleeve', 'skirt', 'collar'].includes(mt.targetPiece) ? mt.targetPiece : 'front';
+            return {
+              id: `motif_${idx + 1}`,
+              enabled: true,
+              nameAr: typeof mt.nameAr === 'string' && mt.nameAr.trim() ? mt.nameAr.trim().slice(0, 50) : 'تطريز / طباعة',
+              kind,
+              layoutType,
+              targetPiece,
+              offsetTopCm: Math.round(clampNum(mt.offsetTopCm, 2, 120, 14) * 10) / 10,
+              offsetCenterCm: Math.round(clampNum(mt.offsetCenterCm, 0, 35, 0) * 10) / 10,
+              widthCm: Math.round(clampNum(mt.widthCm, 2, 45, 12) * sizeScale * 10) / 10,
+              heightCm: Math.round(clampNum(mt.heightCm, 2, 55, 12) * sizeScale * 10) / 10,
+              needsTemplate: layoutType !== 'allover_pattern' && Boolean(mt.needsTemplate) && ['flower_3d', 'applique', 'patch', 'lace_trim'].includes(kind),
+            };
+          })
+      : [],
     detectedDetails: Array.isArray(raw?.detectedDetails)
       ? raw.detectedDetails.slice(0, 8).map((s: unknown) => sanitizeString(s, 70)).filter(Boolean)
       : [],
@@ -527,6 +816,11 @@ function sanitizePlan(raw: any, lang: 'ar' | 'de', m: Record<string, number>) {
       ? raw.constructionNotes.slice(0, 6).map((s: unknown) => sanitizeString(s, 220)).filter(Boolean)
       : [],
     customPieces,
+    shapeIds: validShapeIds,
+    warnings,
+    ...(detectedViews.length > 0 ? { detectedViews } : {}),
+    ...(detectedComponents.length > 0 ? { detectedComponents } : {}),
+    ...(multiPartSummary ? { multiPartSummary } : {}),
   };
 }
 
@@ -1057,7 +1351,7 @@ async function createApp() {
         (photoDesc ? `${photoDesc} ` : '') +
         `Return ONLY valid JSON matching the provided schema. ` +
         `Reference garment lengths: mini ~85 cm, knee ~100 cm, midi ~118 cm, floor ~145 cm. ` +
-        `For customPieces (up to 12 bespoke curved pattern pieces in cm for any unusual/asymmetric/draped detail not covered by shapeIds), use 8 to 16 clockwise [x,y] points in cm for smooth organic curves, or 4 points for straight strips/bands. ` +
+        `NEVER draw main garment blocks (bodice, front, back, sleeves, skirt, pants, dress, jacket, coat) in customPieces — the parametric CAD engine drafts all main blocks automatically. Only include at most 3 small flat decorative/trim pieces under 35 cm in customPieces if genuinely needed; otherwise return customPieces: []. ` +
         `Write garmentTitle, detectedDetails, constructionNotes, and customPieces names in Arabic (العربية).\n\n` +
         (inputMode === 'sketch' ? SKETCH_RECOGNITION_RULES : TAILORING_RECOGNITION_RULES);
 
@@ -1197,34 +1491,107 @@ async function createApp() {
         }
       };
 
-      // Step A: Fast garment verification (hasGarment) + group classification
+      // Combined Step 1: Fast garment verification + group classification + structure pre-scan in ONE call
       let detectedGroups: ShapeGroupKey[] = [];
+      let preScan: {
+        isMultiView: boolean;
+        views: Array<{ view: 'front' | 'back' | 'side' | 'detail'; descriptionAr: string; xPct?: number; yPct?: number; wPct?: number; hPct?: number }>;
+        garmentParts: Array<{ nameAr: string; category: string; isPrimary: boolean; isRemovable: boolean }>;
+        layerBreakdown: Array<{ role: 'lining' | 'tulle' | 'main' | 'lace_overlay' | 'peplum' | 'overskirt'; nameAr: string; area: 'bodice' | 'skirt' | 'sleeve' | 'cape' | 'full' }>;
+        multiPartSummary: string;
+      } | null = null;
       try {
-        const fastRes = await ai.models.generateContent({
-          model,
-          contents: [
-            ...imageParts,
-            `First check if there is a REAL clothing garment (dress, jacket, coat, shirt, blouse, t-shirt, hoodie, pants, skirt, abaya, kaftan, vest, jumpsuit) clearly visible in the photo(s). If it is a UI screenshot, document, landscape, car, empty/blank image, or non-clothing object, set "hasGarment": false. Return ONLY JSON: {"hasGarment": true/false, "reasonAr": "short Arabic reason", "groups": [...]} where each group is one of: "outerwear", "dress", "top", "bottoms", "abaya". Include 2 groups if two-piece or unclear.`,
-          ],
-          config: { responseMimeType: 'application/json', temperature: 0, maxOutputTokens: 512 },
-        });
-        const fastParsed = safeParseJson(fastRes?.text || '');
-        if (fastParsed && fastParsed.hasGarment === false) {
+        const combinedPreCheckPrompt =
+          `Perform ONE fast pre-check on the photo(s) and return ONLY compact valid JSON matching the schema:\n` +
+          `1. "hasGarment": true ONLY if a REAL clothing garment (dress, jacket, coat, shirt, blouse, t-shirt, hoodie, pants, skirt, abaya, kaftan, vest, jumpsuit) is clearly visible; false for UI screenshots, documents, landscapes, cars, empty/non-clothing images.\n` +
+          `2. "reasonAr": short Arabic reason.\n` +
+          `3. "groups": array of matching groups from ["outerwear", "dress", "top", "bottoms", "abaya"] (include 2 if two-piece or unclear).\n` +
+          `4. "isMultiView": true if multiple angles/views (e.g. front+back collage) appear.\n` +
+          `5. "views": detected views ("front"|"back"|"side"|"detail") with short Arabic label and optional box percentages (xPct, yPct, wPct, hPct).\n` +
+          `6. "garmentParts": clearly separate garments/parts (main garment isPrimary=true, detachable cape/bolero/overskirt/jacket/belt isPrimary=false).\n` +
+          `7. "layerBreakdown": visible fabric layers ("lining"|"tulle"|"main"|"lace_overlay"|"peplum"|"overskirt") and area.\n` +
+          `8. "multiPartSummary": one short Arabic sentence summarizing views, parts, and layers.\n` +
+          `Do NOT draft pattern measurements yet.`;
+        const preCheckRes: any = await Promise.race([
+          ai.models.generateContent({
+            model,
+            contents: [...imageParts, combinedPreCheckPrompt],
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: PRECHECK_RESPONSE_SCHEMA,
+              temperature: 0,
+              maxOutputTokens: 1024,
+            },
+          }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Pre-check timeout')), 12000)),
+        ]);
+        const preParsed = safeParseJson(preCheckRes?.text || '');
+        if (preParsed && preParsed.hasGarment === false) {
           res.status(400).json({
             error: 'لم يتم العثور على قطعة ملابس واضحة في هذه الصورة. يرجى رفع صورة واضحة لقطعة ملابس (فستان، جاكيت، قميص، بنطال، عباية...).',
           });
           return;
         }
-        if (Array.isArray(fastParsed?.groups)) {
-          detectedGroups = fastParsed.groups
-            .map((g: unknown) => String(g || '').trim())
-            .filter((g: string): g is ShapeGroupKey => ['outerwear', 'dress', 'top', 'bottoms', 'abaya'].includes(g));
+        if (preParsed && typeof preParsed === 'object') {
+          if (Array.isArray(preParsed.groups)) {
+            detectedGroups = preParsed.groups
+              .map((g: unknown) => String(g || '').trim())
+              .filter((g: string): g is ShapeGroupKey => ['outerwear', 'dress', 'top', 'bottoms', 'abaya'].includes(g));
+          }
+          const allowedViews = ['front', 'back', 'side', 'detail'] as const;
+          const allowedRoles = ['lining', 'tulle', 'main', 'lace_overlay', 'peplum', 'overskirt'] as const;
+          const allowedAreas = ['bodice', 'skirt', 'sleeve', 'cape', 'full'] as const;
+          const views = Array.isArray(preParsed.views)
+            ? preParsed.views
+                .filter((v: any) => v && typeof v === 'object')
+                .slice(0, 6)
+                .map((v: any) => ({
+                  view: (allowedViews as readonly string[]).includes(v.view) ? v.view : 'front',
+                  descriptionAr: sanitizeString(v.descriptionAr, 80, 'منظر أمامي'),
+                  ...(v.xPct !== undefined ? { xPct: Math.round(clampNum(v.xPct, 0, 100, 0)) } : {}),
+                  ...(v.yPct !== undefined ? { yPct: Math.round(clampNum(v.yPct, 0, 100, 0)) } : {}),
+                  ...(v.wPct !== undefined ? { wPct: Math.round(clampNum(v.wPct, 1, 100, 100)) } : {}),
+                  ...(v.hPct !== undefined ? { hPct: Math.round(clampNum(v.hPct, 1, 100, 100)) } : {}),
+                }))
+            : [];
+          const garmentParts = Array.isArray(preParsed.garmentParts)
+            ? preParsed.garmentParts
+                .filter((p: any) => p && typeof p === 'object')
+                .slice(0, 8)
+                .map((p: any, idx: number) => ({
+                  nameAr: sanitizeString(p.nameAr, 60, idx === 0 ? 'القطعة الرئيسية' : 'قطعة إضافية'),
+                  category: sanitizeString(p.category, 30, 'other'),
+                  isPrimary: Boolean(p.isPrimary ?? idx === 0),
+                  isRemovable: Boolean(p.isRemovable),
+                }))
+            : [];
+          const layerBreakdown = Array.isArray(preParsed.layerBreakdown)
+            ? preParsed.layerBreakdown
+                .filter((l: any) => l && typeof l === 'object')
+                .slice(0, 8)
+                .map((l: any) => ({
+                  role: (allowedRoles as readonly string[]).includes(l.role) ? l.role : 'main',
+                  nameAr: sanitizeString(l.nameAr, 60, 'طبقة رئيسية'),
+                  area: (allowedAreas as readonly string[]).includes(l.area) ? l.area : 'full',
+                }))
+            : [];
+          const multiPartSummary = sanitizeString(preParsed.multiPartSummary, 220, '');
+          if (views.length > 0 || garmentParts.length > 0 || layerBreakdown.length > 0 || multiPartSummary) {
+            preScan = {
+              isMultiView: Boolean(preParsed.isMultiView || views.length > 1),
+              views,
+              garmentParts,
+              layerBreakdown,
+              multiPartSummary,
+            };
+          }
         }
-      } catch (fastErr) {
-        console.warn('[extract-pattern] Step A fast classification fallback:', fastErr);
+      } catch (preErr) {
+        console.warn('[extract-pattern] Combined pre-check fallback:', preErr);
+        preScan = null;
       }
 
-      // Step A.5: Optionally merge matching Google Drive training examples & corrections (non-blocking)
+      // Step 1.5: Optionally merge matching Google Drive training examples & corrections (non-blocking)
       let mergedCorrections: string[] = [...learnedCorrections].slice(0, 5);
       let usedCorrectionsCount = mergedCorrections.length;
       let usedCorrectionTopicsAr: string[] = [];
@@ -1305,94 +1672,17 @@ async function createApp() {
         }
       }
 
-      // Step A.2: Fast structure pre-scan (multi-view, multi-part, layer breakdown) with safe timeout fallback
-      let preScan: {
-        isMultiView: boolean;
-        views: Array<{ view: 'front' | 'back' | 'side' | 'detail'; descriptionAr: string; xPct?: number; yPct?: number; wPct?: number; hPct?: number }>;
-        garmentParts: Array<{ nameAr: string; category: string; isPrimary: boolean; isRemovable: boolean }>;
-        layerBreakdown: Array<{ role: 'lining' | 'tulle' | 'main' | 'lace_overlay' | 'peplum' | 'overskirt'; nameAr: string; area: 'bodice' | 'skirt' | 'sleeve' | 'cape' | 'full' }>;
-        multiPartSummary: string;
-      } | null = null;
-      try {
-        const preScanPrompt =
-          `Inspect the photo(s) quickly ONLY for structural layout and return ONLY compact valid JSON with:\n` +
-          `- "isMultiView": boolean (true if a single image is a collage showing multiple angles like front+back, or multiple views are present)\n` +
-          `- "views": array of {"view": "front"|"back"|"side"|"detail", "descriptionAr": "short Arabic label", "xPct": 0-100, "yPct": 0-100, "wPct": 0-100, "hPct": 0-100} (include box percentages when multiple views share one image)\n` +
-          `- "garmentParts": array of clearly separate garments/parts (e.g. main dress, detachable cape, bolero, jacket, overskirt, pants, belt) -> {"nameAr": "Arabic name", "category": "dress|jacket|coat|blazer|top|pants|skirt|abaya|cape|bolero|overskirt|belt|other", "isPrimary": boolean, "isRemovable": boolean}\n` +
-          `- "layerBreakdown": array of visible fabric layers -> {"role": "lining"|"tulle"|"main"|"lace_overlay"|"peplum"|"overskirt", "nameAr": "Arabic name", "area": "bodice"|"skirt"|"sleeve"|"cape"|"full"}\n` +
-          `- "multiPartSummary": one short Arabic sentence summarizing the detected views, parts, and layers.\n` +
-          `Do NOT draft pattern measurements yet.`;
-        const preScanRes: any = await Promise.race([
-          ai.models.generateContent({
-            model,
-            contents: [...imageParts, preScanPrompt],
-            config: { responseMimeType: 'application/json', temperature: 0, maxOutputTokens: 1024 },
-          }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('Pre-scan timeout')), 12000)),
-        ]);
-        const preParsed = safeParseJson(preScanRes?.text || '');
-        if (preParsed && typeof preParsed === 'object') {
-          const allowedViews = ['front', 'back', 'side', 'detail'] as const;
-          const allowedRoles = ['lining', 'tulle', 'main', 'lace_overlay', 'peplum', 'overskirt'] as const;
-          const allowedAreas = ['bodice', 'skirt', 'sleeve', 'cape', 'full'] as const;
-          const views = Array.isArray(preParsed.views)
-            ? preParsed.views
-                .filter((v: any) => v && typeof v === 'object')
-                .slice(0, 6)
-                .map((v: any) => ({
-                  view: (allowedViews as readonly string[]).includes(v.view) ? v.view : 'front',
-                  descriptionAr: sanitizeString(v.descriptionAr, 80, 'منظر أمامي'),
-                  ...(v.xPct !== undefined ? { xPct: Math.round(clampNum(v.xPct, 0, 100, 0)) } : {}),
-                  ...(v.yPct !== undefined ? { yPct: Math.round(clampNum(v.yPct, 0, 100, 0)) } : {}),
-                  ...(v.wPct !== undefined ? { wPct: Math.round(clampNum(v.wPct, 1, 100, 100)) } : {}),
-                  ...(v.hPct !== undefined ? { hPct: Math.round(clampNum(v.hPct, 1, 100, 100)) } : {}),
-                }))
-            : [];
-          const garmentParts = Array.isArray(preParsed.garmentParts)
-            ? preParsed.garmentParts
-                .filter((p: any) => p && typeof p === 'object')
-                .slice(0, 8)
-                .map((p: any, idx: number) => ({
-                  nameAr: sanitizeString(p.nameAr, 60, idx === 0 ? 'القطعة الرئيسية' : 'قطعة إضافية'),
-                  category: sanitizeString(p.category, 30, 'other'),
-                  isPrimary: Boolean(p.isPrimary ?? idx === 0),
-                  isRemovable: Boolean(p.isRemovable),
-                }))
-            : [];
-          const layerBreakdown = Array.isArray(preParsed.layerBreakdown)
-            ? preParsed.layerBreakdown
-                .filter((l: any) => l && typeof l === 'object')
-                .slice(0, 8)
-                .map((l: any) => ({
-                  role: (allowedRoles as readonly string[]).includes(l.role) ? l.role : 'main',
-                  nameAr: sanitizeString(l.nameAr, 60, 'طبقة رئيسية'),
-                  area: (allowedAreas as readonly string[]).includes(l.area) ? l.area : 'full',
-                }))
-            : [];
-          preScan = {
-            isMultiView: Boolean(preParsed.isMultiView || views.length > 1),
-            views,
-            garmentParts,
-            layerBreakdown,
-            multiPartSummary: sanitizeString(preParsed.multiPartSummary, 220, ''),
-          };
-        }
-      } catch (preErr) {
-        console.warn('[extract-pattern] Step A.2 structure pre-scan skipped (fallback to normal analysis):', preErr);
-        preScan = null;
-      }
-
       // Step B: Targeted shape list for the detected garment group(s) (+ safety net if unclear)
       const targetedShapeIds = getShapeIdsForGarment(detectedGroups);
 
       const preScanBlock = preScan
-        ? `STRUCTURE PRE-SCAN RESULT (Step 1 — use this to separate views, parts, and layers cleanly):\n` +
+        ? `STRUCTURE PRE-SCAN RESULT (use this to separate views, parts, and layers cleanly):\n` +
           `${JSON.stringify(preScan)}\n` +
           `PART-BY-PART WORKING RULES:\n` +
           `1. Separate views: Use any detected back view specifically for back neckline, closure (closure, backClosureType), train (backTrainCm), and back seams — NEVER mix front and back details.\n` +
           `2. Separate garment parts: Analyze the primary garment (isPrimary=true) in all main JSON fields. For EVERY additional secondary part (isPrimary=false, e.g. detachable cape, overskirt, jacket, bolero, separate top), populate "detectedComponents" with nameAr, category, isRemovable, fabricSpecific, stretchPercent (follow the Fabric & Stretch Rule), fit, lengthCm, notesAr, needsSeparatePattern, and suggestedShapeIds (ONLY exact IDs from the relevant CAD shape list below).\n` +
           `3. Preserve layers individually: Map every layer from layerBreakdown into "skirtLayers" (for skirts/dresses) or as clear Arabic notes in detectedComponents[].notesAr.\n` +
-          `4. CAD handoff: Pass exact shapeIds to the app's parametric formulas; use customPieces ONLY for unusual shapes not covered by the fixed shapes.\n` +
+          `4. CAD handoff: Pass exact shapeIds and accurate parameters to the app's parametric formulas; leave customPieces empty [] unless there are at most 3 small flat trim pieces (< 35 cm).\n` +
           `Also populate optional "detectedViews" and "multiPartSummary" in your JSON output.\n\n`
         : '';
 
@@ -1416,14 +1706,14 @@ async function createApp() {
         `Step 3 (Sleeves & Cuffs): Identify sleeveType, sleeveStyleDetail, hasCuff, hasFlaredCuff.\n` +
         `Step 4 (Lower Body & Length): Identify skirtStyle, skirtTiers, waistPosition, waistbandWidthCm (2-12), shapingType, pleatCount (0-12), pleatDepthCm (0-8), gatherRatio, slitLengthCm, slitPosition, backTrainCm, pantsFit, pantsStyle, abayaStyle, jacketStyle, lengthCm, hasPeplum, hasHemBand. For bridal/layered evening gowns, populate skirtLayers (lining, tulle, main, lace_overlay — each with style, fabricType in Arabic, and hasTrain).\n` +
         `Step 5 (Closures, Pockets, Trims & Motifs): Identify closure, buttonCount, isDoubleBreasted, hasChestPocket, hasHipPocket, hasPocketFlap, hasKangarooPocket, hasWeltPocket, hasBelt, hasBeltLoops, hasBowTie, hasRuffleCollar, hasOversizedBow. Populate "motifs" for any visible print/logo, 3D flower, embroidery, patch, lace border, or allover fabric pattern with layoutType, offsetTopCm, offsetCenterCm, and widthCm/heightCm scaled to bust=${measurements.bust} cm (needsTemplate=true ONLY for sewn fabric 3D parts, NEVER for print or allover_pattern).\n` +
-        `Step 6 (Targeted CAD Shapes & Bespoke Curves): Pick up to 10 exact matching IDs for "shapeIds" from the curated list below (${targetedShapeIds.length} relevant shapes), plus up to 12 curved "customPieces" for any unique detail not covered.\n\n` +
+        `Step 6 (Targeted CAD Shapes & Parameters): Focus on exact parameters and pick up to 10 exact matching IDs for "shapeIds" from the curated list below (${targetedShapeIds.length} relevant shapes). Do NOT generate main garment blocks in "customPieces" (at most 3 small flat trim pieces under 35 cm, otherwise []).\n\n` +
         preScanBlock +
         `User target body measurements (cm): bust=${measurements.bust}, waist=${measurements.waist}, hip=${measurements.hip}, shoulder=${measurements.shoulder}, backLength=${measurements.backLength}, topLength=${measurements.topLength}, sleeveLength=${measurements.sleeveLength}, dressLength=${measurements.dressLength}, skirtLength=${measurements.skirtLength}, inseam=${measurements.inseam}.\n` +
         (userNotes ? `Additional user tailoring note (HIGH PRIORITY): ${userNotes}\n` : '') +
         markingsBlock +
         correctionsBlock +
         `Relevant CAD shape IDs (${targetedShapeIds.length}):\n${targetedShapeIds.join(', ')}\n` +
-        `Return the structured JSON specification.\nJSON Schema:\n${JSON.stringify(PATTERN_RESPONSE_SCHEMA)}`;
+        `Return ONLY valid JSON conforming to the response schema.`;
 
       const contents: any[] = [...mergedTrainingParts, ...imageParts, promptText];
 
@@ -1433,7 +1723,12 @@ async function createApp() {
           const response = await ai.models.generateContent({
             model,
             contents,
-            config: { systemInstruction, responseMimeType: 'application/json', maxOutputTokens: 8192 },
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              ...(attempt === 1 ? { responseSchema: PATTERN_RESPONSE_SCHEMA } : {}),
+              maxOutputTokens: 8192,
+            },
           });
           parsed = safeParseJson(response?.text || '');
           if (!parsed) console.warn(`[extract-pattern] Pass 1 attempt ${attempt} returned invalid/truncated JSON`);
@@ -1448,183 +1743,68 @@ async function createApp() {
         return;
       }
 
-      try {
-        const auditContents: any[] = contents.slice(0, -1);
-        auditContents.push(
-          `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood/stand/peter_pan/sailor collar, sweetheart/off_shoulder/halter/cowl neckline, mermaid/circle skirtStyle, pantsStyle, abayaStyle, jacketStyle, bishop/tulip/puff/bell/raglan/batwing sleeves, hasCape, hasOversizedBow, hasFlaredCuff, hasCorsetLacing, hasKangarooPocket, hasWeltPocket, hasBeltLoops, hasBib, hasUpperYoke, hasPeplum, hasBowTie, hasRuffleCollar, backTrainCm, zipper/buttons, shapeIds, customPieces). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
-        );
-        const auditRes = await ai.models.generateContent({
-          model,
-          contents: auditContents,
-          config: { systemInstruction, responseMimeType: 'application/json', maxOutputTokens: 8192 },
+      // Unified normalization + quality check BEFORE deciding whether Self-Audit is needed
+      const evaluateDraft = (draft: any) => {
+        const normalizedPlan = normalizeExtractedPlan(draft, {
+          lang,
+          measurements,
+          hasBackPhoto: Boolean(cleanedBackB64),
+          preScan,
         });
-        const audited = safeParseJson(auditRes?.text || '');
-        if (audited) parsed = audited;
-      } catch (auditErr) {
-        console.warn('[extract-pattern] self-audit skipped:', auditErr);
-      }
+        const qc = validateAndNormalizeAnalysis(
+          {
+            ...normalizedPlan,
+            confidence: draft?.confidence,
+            clarifyingQuestionsAr: draft?.clarifyingQuestionsAr,
+            constructionHints: draft?.constructionHints,
+            suggestedSlots: draft?.suggestedSlots,
+          },
+          Boolean(cleanedBackB64),
+          inputMode,
+        );
+        return { normalizedPlan, qc };
+      };
 
-      const warnings: string[] = [];
-      const pickEnum = <T extends string>(val: unknown, allowed: readonly T[], fallback: T, labelAr: string): T => {
-        if (typeof val === 'string' && (allowed as readonly string[]).includes(val)) return val as T;
-        if (val !== undefined && val !== null && String(val).trim() !== '') {
-          warnings.push(`تم تعديل "${labelAr}" (${String(val)}) إلى القيمة القياسية (${fallback}).`);
+      let { normalizedPlan: plan, qc: qualityCheck } = evaluateDraft(parsed);
+
+      const conf = qualityCheck.extras.confidence;
+      const anyNotHighConfidence =
+        conf.overall !== 'high' ||
+        conf.fabric !== 'high' ||
+        conf.closure !== 'high' ||
+        conf.construction !== 'high';
+      const hasWarningsOrContradictions =
+        qualityCheck.extras.qualityWarningsAr.length > 0 ||
+        (Array.isArray(plan.warnings) && plan.warnings.length > 0);
+      const shouldRunSelfAudit = anyNotHighConfidence || hasWarningsOrContradictions;
+
+      if (shouldRunSelfAudit) {
+        try {
+          const auditContents: any[] = contents.slice(0, -1);
+          auditContents.push(
+            `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood/stand/peter_pan/sailor collar, sweetheart/off_shoulder/halter/cowl neckline, mermaid/circle skirtStyle, pantsStyle, abayaStyle, jacketStyle, bishop/tulip/puff/bell/raglan/batwing sleeves, hasCape, hasOversizedBow, hasFlaredCuff, hasCorsetLacing, hasKangarooPocket, hasWeltPocket, hasBeltLoops, hasBib, hasUpperYoke, hasPeplum, hasBowTie, hasRuffleCollar, backTrainCm, zipper/buttons, shapeIds). Keep customPieces empty [] unless max 3 small flat trims (< 35 cm). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
+          );
+          const auditRes = await ai.models.generateContent({
+            model,
+            contents: auditContents,
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema: PATTERN_RESPONSE_SCHEMA,
+              maxOutputTokens: 8192,
+            },
+          });
+          const audited = safeParseJson(auditRes?.text || '');
+          if (audited) {
+            parsed = audited;
+            const reEvaluated = evaluateDraft(parsed);
+            plan = reEvaluated.normalizedPlan;
+            qualityCheck = reEvaluated.qc;
+          }
+        } catch (auditErr) {
+          console.warn('[extract-pattern] conditional self-audit skipped:', auditErr);
         }
-        return fallback;
-      };
-      const rawShapeIds: string[] = Array.isArray(parsed?.shapeIds)
-        ? parsed.shapeIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
-        : [];
-      const validShapeIds = rawShapeIds.filter((id) => VALID_SHAPE_ID_SET.has(id)).slice(0, 10);
-      const invalidShapeIds = rawShapeIds.filter((id) => !VALID_SHAPE_ID_SET.has(id));
-      if (invalidShapeIds.length > 0) {
-        warnings.push(`تم تجاهل ${invalidShapeIds.length} شكل غير معروف من الذكاء الاصطناعي وتم استبداله بالأشكال المعتمدة.`);
       }
-      if (!cleanedBackB64 && ['jacket', 'coat', 'blazer', 'dress', 'abaya'].includes(String(parsed?.category || ''))) {
-        warnings.push('لم يتم رفع صورة للظهر — تم تقدير تفاصيل الخلف تلقائياً (يمكنك إضافة صورة خلفية لدقة أعلى).');
-      }
-
-      const plan = {
-        ...sanitizePlan(parsed, lang, measurements),
-        fabricSpecific: sanitizeString(parsed?.fabricSpecific, 40, ''),
-        stretchPercent: Math.round(clampNum(parsed?.stretchPercent, 0, 50, parsed?.fabric === 'rib_stretch' ? 40 : parsed?.fabric === 'jersey' ? 25 : parsed?.fabric === 'woven_stretch' ? 8 : 0)),
-        neckline: pickEnum(parsed?.neckline, ['crew', 'vneck', 'boat', 'square', 'sweetheart', 'off_shoulder', 'halter', 'one_shoulder', 'cowl'] as const, 'crew', 'فتحة الرقبة'),
-        collarType: pickEnum(parsed?.collarType, ['none', 'lapel', 'shirt', 'stand', 'hood', 'shawl', 'peter_pan', 'sailor'] as const, 'none', 'الياقة'),
-        skirtStyle: pickEnum(parsed?.skirtStyle, ['aline', 'pencil', 'flared', 'straight', 'mermaid', 'circle', 'pleated', 'gathered'] as const, 'aline', 'قصة التنورة'),
-        pantsStyle: pickEnum(parsed?.pantsStyle, ['standard', 'palazzo', 'culotte', 'cargo', 'pleated_pants', 'jogger'] as const, 'standard', 'قصة البنطال'),
-        abayaStyle: pickEnum(parsed?.abayaStyle, ['standard', 'bisht', 'cloche', 'kaftan'] as const, 'standard', 'قصة العباية'),
-        jacketStyle: pickEnum(parsed?.jacketStyle, ['standard', 'trench', 'bomber', 'blazer', 'cape'] as const, 'standard', 'قصة الجاكيت'),
-        necklineDepthCm: clampNum(parsed?.necklineDepthCm, 4, 32, parsed?.neckline === 'vneck' ? 18 : parsed?.neckline === 'sweetheart' ? 16 : parsed?.neckline === 'square' ? 12 : 8.5),
-        necklineWidthCm: parsed?.necklineWidthCm !== undefined ? clampNum(parsed?.necklineWidthCm, 10, 32, 18) : undefined,
-        backNeckDepthCm: clampNum(parsed?.backNeckDepthCm, 2, 30, 2.8),
-        strapWidthCm: parsed?.strapWidthCm !== undefined ? clampNum(parsed?.strapWidthCm, 1, 10, 3.5) : undefined,
-        waistbandWidthCm: parsed?.waistbandWidthCm !== undefined ? clampNum(parsed?.waistbandWidthCm, 2, 12, 4) : undefined,
-        waistPosition: pickEnum(parsed?.waistPosition, ['empire', 'high', 'natural', 'low'] as const, 'natural', 'موضع الخصر'),
-        gatherRatio: clampNum(parsed?.gatherRatio, 1.0, 2.4, 1.0),
-        shapingType: pickEnum(parsed?.shapingType, ['darts', 'pleats', 'gathers', 'none'] as const, 'darts', 'تشكيل الخصر'),
-        pleatCount: Math.round(clampNum(parsed?.pleatCount, 0, 12, 0)),
-        pleatDepthCm: clampNum(parsed?.pleatDepthCm, 0, 8, 0),
-        slitLengthCm: clampNum(parsed?.slitLengthCm, 0, 55, 0),
-        slitPosition: pickEnum(parsed?.slitPosition, ['back', 'side', 'front'] as const, 'back', 'موضع الفتحة'),
-        backTrainCm: clampNum(parsed?.backTrainCm, 0, 85, 0),
-        hasUpperYoke: Boolean(parsed?.hasUpperYoke),
-        hasPeplum: Boolean(parsed?.hasPeplum),
-        hasBowTie: Boolean(parsed?.hasBowTie),
-        hasRuffleCollar: Boolean(parsed?.hasRuffleCollar),
-        hasCape: Boolean(parsed?.hasCape),
-        hasOversizedBow: Boolean(parsed?.hasOversizedBow),
-        hasFlaredCuff: Boolean(parsed?.hasFlaredCuff),
-        hasCorsetLacing: Boolean(parsed?.hasCorsetLacing),
-        hasKangarooPocket: Boolean(parsed?.hasKangarooPocket),
-        hasWeltPocket: Boolean(parsed?.hasWeltPocket),
-        hasBeltLoops: Boolean(parsed?.hasBeltLoops),
-        hasBib: Boolean(parsed?.hasBib),
-        bodiceStyle: pickEnum(parsed?.bodiceStyle, ['standard', 'wrap', 'corset', 'draped'] as const, 'standard', 'قصة الصدر'),
-        sleeveStyleDetail: pickEnum(parsed?.sleeveStyleDetail, ['standard', 'puff', 'bell', 'raglan', 'flutter', 'batwing', 'bishop', 'tulip'] as const, 'standard', 'تفصيل الكم'),
-        skirtTiers: Math.round(clampNum(parsed?.skirtTiers, 1, 4, 1)),
-        isCorsetGown: Boolean(parsed?.isCorsetGown || parsed?.bodiceStyle === 'corset' || parsed?.hasCorsetLacing),
-        corsetPanels: [6, 8, 10].includes(Number(parsed?.corsetPanels)) ? Number(parsed.corsetPanels) : 8,
-        hasBoningChannels: Boolean(parsed?.hasBoningChannels ?? (parsed?.isCorsetGown || parsed?.bodiceStyle === 'corset')),
-        backClosureType: pickEnum(
-          parsed?.backClosureType,
-          ['lacing', 'invisible_zipper', 'button_loops'] as const,
-          parsed?.hasCorsetLacing ? 'lacing' : 'invisible_zipper',
-          'إغلاق الظهر',
-        ),
-        skirtLayers: Array.isArray(parsed?.skirtLayers)
-          ? parsed.skirtLayers
-              .filter((l: any) => l && typeof l === 'object')
-              .slice(0, 6)
-              .map((l: any) => ({
-                role: ['lining', 'tulle', 'main', 'lace_overlay'].includes(l.role) ? l.role : 'main',
-                style: ['aline', 'circle', 'mermaid', 'gathered'].includes(l.style) ? l.style : 'aline',
-                fabricType: typeof l.fabricType === 'string' && l.fabricType.trim() ? l.fabricType.trim().slice(0, 40) : 'ساتان / قماش رئيسي',
-                hasTrain: Boolean(l.hasTrain),
-              }))
-          : [],
-        motifs: Array.isArray(parsed?.motifs)
-          ? parsed.motifs
-              .filter((mt: any) => mt && typeof mt === 'object')
-              .slice(0, 8)
-              .map((mt: any, idx: number) => {
-                const kind = ['print', 'applique', 'embroidery', 'flower_3d', 'lace_trim', 'patch', 'beading'].includes(mt.kind) ? mt.kind : 'print';
-                const layoutType = ['single', 'mirrored_pair', 'border_edge', 'allover_pattern'].includes(mt.layoutType) ? mt.layoutType : 'single';
-                const targetPiece = ['front', 'back', 'sleeve', 'skirt', 'collar'].includes(mt.targetPiece) ? mt.targetPiece : 'front';
-                const sizeScale = Math.max(0.75, Math.min(1.3, (measurements.bust || 94) / 94));
-                return {
-                  id: `motif_${idx + 1}`,
-                  enabled: true,
-                  nameAr: typeof mt.nameAr === 'string' && mt.nameAr.trim() ? mt.nameAr.trim().slice(0, 50) : 'تطريز / طباعة',
-                  kind,
-                  layoutType,
-                  targetPiece,
-                  offsetTopCm: Math.round(clampNum(mt.offsetTopCm, 2, 120, 14) * 10) / 10,
-                  offsetCenterCm: Math.round(clampNum(mt.offsetCenterCm, 0, 35, 0) * 10) / 10,
-                  widthCm: Math.round(clampNum(mt.widthCm, 2, 45, 12) * sizeScale * 10) / 10,
-                  heightCm: Math.round(clampNum(mt.heightCm, 2, 55, 12) * sizeScale * 10) / 10,
-                  needsTemplate: layoutType !== 'allover_pattern' && Boolean(mt.needsTemplate) && ['flower_3d', 'applique', 'patch', 'lace_trim'].includes(kind),
-                };
-              })
-          : [],
-        shapeIds: validShapeIds,
-        warnings,
-        ...(() => {
-          const allowedViews = ['front', 'back', 'side', 'detail'] as const;
-          const rawViews = Array.isArray(parsed?.detectedViews) && parsed.detectedViews.length > 0
-            ? parsed.detectedViews
-            : (preScan?.views || []);
-          const detectedViews = rawViews
-            .filter((v: any) => v && typeof v === 'object')
-            .slice(0, 6)
-            .map((v: any) => ({
-              view: (allowedViews as readonly string[]).includes(v.view) ? v.view : 'front',
-              descriptionAr: sanitizeString(v.descriptionAr, 80, 'منظر أمامي'),
-              ...(v.xPct !== undefined ? { xPct: Math.round(clampNum(v.xPct, 0, 100, 0)) } : {}),
-              ...(v.yPct !== undefined ? { yPct: Math.round(clampNum(v.yPct, 0, 100, 0)) } : {}),
-              ...(v.wPct !== undefined ? { wPct: Math.round(clampNum(v.wPct, 1, 100, 100)) } : {}),
-              ...(v.hPct !== undefined ? { hPct: Math.round(clampNum(v.hPct, 1, 100, 100)) } : {}),
-            }));
-          const rawComponents = Array.isArray(parsed?.detectedComponents) ? parsed.detectedComponents : [];
-          const detectedComponents = rawComponents
-            .filter((c: any) => c && typeof c === 'object' && typeof c.nameAr === 'string' && c.nameAr.trim())
-            .slice(0, 8)
-            .map((c: any) => ({
-              nameAr: sanitizeString(c.nameAr, 60, 'قطعة إضافية'),
-              category: sanitizeString(c.category, 30, 'other'),
-              isRemovable: Boolean(c.isRemovable),
-              fabricSpecific: sanitizeString(c.fabricSpecific, 40, ''),
-              stretchPercent: Math.round(clampNum(c.stretchPercent, 0, 50, 0)),
-              fit: sanitizeString(c.fit, 24, 'regular'),
-              ...(c.lengthCm !== undefined ? { lengthCm: Math.round(clampNum(c.lengthCm, 15, 220, 60)) } : {}),
-              notesAr: sanitizeString(c.notesAr, 200, ''),
-              needsSeparatePattern: Boolean(c.needsSeparatePattern),
-              suggestedShapeIds: Array.isArray(c.suggestedShapeIds)
-                ? c.suggestedShapeIds
-                    .map((id: unknown) => String(id || '').trim())
-                    .filter((id: string) => VALID_SHAPE_ID_SET.has(id))
-                    .slice(0, 6)
-                : [],
-            }));
-          const multiPartSummary = sanitizeString(parsed?.multiPartSummary || preScan?.multiPartSummary, 220, '');
-          return {
-            ...(detectedViews.length > 0 ? { detectedViews } : {}),
-            ...(detectedComponents.length > 0 ? { detectedComponents } : {}),
-            ...(multiPartSummary ? { multiPartSummary } : {}),
-          };
-        })(),
-      };
-
-      const qualityCheck = validateAndNormalizeAnalysis(
-        {
-          ...plan,
-          confidence: parsed?.confidence,
-          clarifyingQuestionsAr: parsed?.clarifyingQuestionsAr,
-          constructionHints: parsed?.constructionHints,
-          suggestedSlots: parsed?.suggestedSlots,
-        },
-        Boolean(cleanedBackB64),
-        inputMode,
-      );
 
       let finalPlan: Record<string, any> = {
         ...plan,
