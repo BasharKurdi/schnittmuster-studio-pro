@@ -247,16 +247,6 @@ export default function App() {
           >
             {lang === 'de' ? 'Baukasten' : 'مُجمّع الباترون'}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAssemblerOpen(false);
-              setWorkspaceOpen(true);
-            }}
-            className="lg:hidden h-9 px-2.5 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--secondary)] text-[var(--foreground)] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {lang === 'de' ? 'Archiv' : 'الأرشيف'}
-          </button>
           {/* Export & Beamer Popover Trigger */}
           <div className="relative" ref={exportWrapRef}>
             <button
