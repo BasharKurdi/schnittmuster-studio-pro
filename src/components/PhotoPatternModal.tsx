@@ -16,6 +16,11 @@ import {
   diffPlanCorrections,
   resizeImageDataUrl,
 } from '../studio/trainingStore';
+import {
+  buildDetectedPartCandidates,
+  saveSelectedCandidates,
+  type DetectedPartCandidate,
+} from '../utils/extractedPartsBuilder';
 
 interface PhotoPatternModalProps {
   open: boolean;
@@ -24,6 +29,7 @@ interface PhotoPatternModalProps {
   activeSize: string;
   onClose: () => void;
   onApplyPlan: (plan: ExtractedPatternPlan) => void;
+  onOpenAssembler?: () => void;
 }
 
 const COPY = {
@@ -111,6 +117,7 @@ export function PhotoPatternModal({
   activeSize,
   onClose,
   onApplyPlan,
+  onOpenAssembler,
 }: PhotoPatternModalProps) {
   const t = COPY[lang];
   const fileRef = useRef<HTMLInputElement>(null);
@@ -145,6 +152,20 @@ export function PhotoPatternModal({
   const [flatSketchLoading, setFlatSketchLoading] = useState<boolean>(false);
   const [flatSketchError, setFlatSketchError] = useState<string>('');
   const [analyzedFromSketch, setAnalyzedFromSketch] = useState<boolean>(false);
+  const [flowStage, setFlowStage] = useState<'idle' | 'step1' | 'step2'>('idle');
+  const [partCandidates, setPartCandidates] = useState<DetectedPartCandidate[]>([]);
+  const [syncToDrive, setSyncToDrive] = useState<boolean>(false);
+  const [partsSaving, setPartsSaving] = useState<boolean>(false);
+  const [partsSaveMsg, setPartsSaveMsg] = useState<string>('');
+  const [partsSaveError, setPartsSaveError] = useState<string>('');
+  const [partsSavedDone, setPartsSavedDone] = useState<boolean>(false);
+
+  const clearStep3Parts = () => {
+    setPartCandidates([]);
+    setPartsSaveMsg('');
+    setPartsSaveError('');
+    setPartsSavedDone(false);
+  };
 
   const clearFlatSketch = () => {
     setFlatSketchUrl('');
@@ -156,6 +177,8 @@ export function PhotoPatternModal({
   useEffect(() => {
     if (!open) {
       clearFlatSketch();
+      clearStep3Parts();
+      setFlowStage('idle');
       return;
     }
     let cancelled = false;
@@ -186,6 +209,7 @@ export function PhotoPatternModal({
     setAnnotateMode(false);
     setSavedExampleMsg('');
     clearFlatSketch();
+    clearStep3Parts();
     try {
       const prepared = await compressImageToJpeg(file);
       setPreviewUrl(prepared.dataUrl);
@@ -200,6 +224,7 @@ export function PhotoPatternModal({
     if (!file) return;
     setError('');
     setPlan(null);
+    clearStep3Parts();
     try {
       const prepared = await compressImageToJpeg(file);
       setBackPreviewUrl(prepared.dataUrl);
@@ -214,6 +239,7 @@ export function PhotoPatternModal({
     if (!file) return;
     setError('');
     setPlan(null);
+    clearStep3Parts();
     try {
       const prepared = await compressImageToJpeg(file);
       setDetailPreviewUrl(prepared.dataUrl);
@@ -224,8 +250,8 @@ export function PhotoPatternModal({
     }
   };
 
-  const handleGenerateFlatSketch = async () => {
-    if (!imageB64 || flatSketchLoading || loading) return;
+  const handleGenerateFlatSketch = async (): Promise<string | null> => {
+    if (!imageB64 || flatSketchLoading || loading) return null;
     setFlatSketchLoading(true);
     setFlatSketchError('');
     try {
@@ -241,12 +267,14 @@ export function PhotoPatternModal({
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok || typeof data.sketchDataUrl !== 'string' || !data.sketchDataUrl.startsWith('data:image/')) {
         setFlatSketchError(data.error || 'تعذر إنشاء رسم الاسكتش حالياً.');
-        return;
+        return null;
       }
       setFlatSketchUrl(data.sketchDataUrl);
       setFlatSketchBackEstimated(Boolean(data.backEstimated));
+      return data.sketchDataUrl;
     } catch {
       setFlatSketchError('تعذر الاتصال بالخادم لإنشاء رسم الاسكتش. يرجى المحاولة مرة أخرى.');
+      return null;
     } finally {
       setFlatSketchLoading(false);
     }
@@ -264,12 +292,21 @@ export function PhotoPatternModal({
     link.remove();
   };
 
-  const handleAnalyze = async (options?: { useFlatSketch?: boolean }) => {
-    const useSketch = Boolean(options?.useFlatSketch && flatSketchUrl);
-    if ((!imageB64 && !useSketch) || loading || flatSketchLoading) return;
+  const handleAnalyze = async (options?: { useFlatSketch?: boolean; sketchDataUrlOverride?: string | null }) => {
+    if (!imageB64 || loading || flatSketchLoading) return;
+    const activeSketchUrl =
+      options?.sketchDataUrlOverride !== undefined
+        ? options.sketchDataUrlOverride || ''
+        : options?.useFlatSketch
+          ? flatSketchUrl
+          : '';
+    const useSketch = Boolean(activeSketchUrl);
+
     setLoading(true);
+    setFlowStage('step2');
     setError('');
     setSavedExampleMsg('');
+    clearStep3Parts();
     try {
       const [allExamples, allCorrections] = await Promise.all([
         listTrainingExamples().catch(() => []),
@@ -291,26 +328,21 @@ export function PhotoPatternModal({
 
       const learnedCorrections = allCorrections.slice(0, 10).map((c) => c.rule);
 
-      const formattedMarkings = useSketch
-        ? []
-        : userMarkings.slice(0, 15).map((m) => ({
-            label: m.label,
-            xPct: m.xPct,
-            yPct: m.yPct,
-            wPct: m.wPct,
-            hPct: m.hPct,
-          }));
+      const formattedMarkings = userMarkings.slice(0, 15).map((m) => ({
+        label: m.label,
+        xPct: m.xPct,
+        yPct: m.yPct,
+        wPct: m.wPct,
+        hPct: m.hPct,
+      }));
 
-      let payloadImageB64 = imageB64;
-      let payloadMime = mimeType;
-      let payloadInputMode: 'photo' | 'sketch' = inputMode;
-
+      let sketchImageBase64 = '';
+      let sketchMimeType = 'image/png';
       if (useSketch) {
-        const match = flatSketchUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/);
+        const match = activeSketchUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/);
         if (match) {
-          payloadMime = match[1];
-          payloadImageB64 = match[2];
-          payloadInputMode = 'sketch';
+          sketchMimeType = match[1];
+          sketchImageBase64 = match[2];
         }
       }
 
@@ -318,10 +350,11 @@ export function PhotoPatternModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          imageBase64: payloadImageB64,
-          mimeType: payloadMime,
-          inputMode: payloadInputMode,
-          ...(!useSketch && backImageB64 ? { backImageBase64: backImageB64, backMimeType } : {}),
+          imageBase64: imageB64,
+          mimeType,
+          inputMode,
+          ...(sketchImageBase64 ? { sketchImageBase64, sketchMimeType } : {}),
+          ...(backImageB64 ? { backImageBase64: backImageB64, backMimeType } : {}),
           ...(detailImageB64 ? { detailImageBase64: detailImageB64, detailMimeType } : {}),
           lang,
           measurements,
@@ -337,14 +370,81 @@ export function PhotoPatternModal({
         return;
       }
       const extracted = data.plan as ExtractedPatternPlan;
-      setAnalyzedFromSketch(useSketch);
+      setAnalyzedFromSketch(Boolean(sketchImageBase64));
       setPlan(extracted);
       setOriginalPlan(JSON.parse(JSON.stringify(extracted)));
+      setPartCandidates(buildDetectedPartCandidates(extracted, measurements));
     } catch {
       setError('تعذر الاتصال بالخادم. يرجى المحاولة مرة أخرى.');
     } finally {
       setLoading(false);
+      setFlowStage('idle');
     }
+  };
+
+  const handleStartFull3StepFlow = async () => {
+    if (!imageB64 || loading || flatSketchLoading) return;
+    let sketchToUse: string | null = flatSketchUrl || null;
+    if (!sketchToUse) {
+      setFlowStage('step1');
+      sketchToUse = await handleGenerateFlatSketch();
+    }
+    // Even if Step 1 fails (e.g. missing image permission or quota), gracefully proceed with Step 2 using original photo
+    await handleAnalyze({
+      useFlatSketch: Boolean(sketchToUse),
+      sketchDataUrlOverride: sketchToUse,
+    });
+  };
+
+  const handleToggleCandidate = (key: string) => {
+    setPartCandidates((prev) =>
+      prev.map((item) => (item.key === key ? { ...item, selected: !item.selected } : item)),
+    );
+    setPartsSaveMsg('');
+    setPartsSaveError('');
+  };
+
+  const handleSaveSelectedParts = async (): Promise<boolean> => {
+    const selectedCount = partCandidates.filter((c) => c.selected).length;
+    if (selectedCount === 0 || partsSaving) return false;
+    setPartsSaving(true);
+    setPartsSaveMsg('');
+    setPartsSaveError('');
+    try {
+      const shouldSyncDrive = syncToDrive && driveStatus.connected;
+      const result = await saveSelectedCandidates(partCandidates, {
+        syncToDrive: shouldSyncDrive,
+      });
+      const summaryParts: string[] = [];
+      if (result.savedLocalCount > 0) summaryParts.push(`تم حفظ ${result.savedLocalCount} أجزاء جديدة`);
+      if (result.updatedLocalCount > 0) summaryParts.push(`تحديث ${result.updatedLocalCount} أجزاء بدون تكرار`);
+      if (shouldSyncDrive && result.savedDriveCount > 0) {
+        summaryParts.push(`ورفع ${result.savedDriveCount} إلى Google Drive`);
+      }
+      setPartsSaveMsg(`${summaryParts.join(' · ')} في أجزائي المحفوظة ✓`);
+      setPartsSavedDone(true);
+
+      if (syncToDrive && !driveStatus.connected) {
+        setPartsSaveError('تم الحفظ محلياً بنجاح، لكن Google Drive غير متصل حالياً على الخادم.');
+      } else if (result.driveErrors.length > 0) {
+        setPartsSaveError(`تم الحفظ محلياً، وتعذر رفع بعض الأجزاء إلى Drive: ${result.driveErrors[0]}`);
+      }
+      return true;
+    } catch (err) {
+      setPartsSaveError(err instanceof Error ? err.message : 'تعذر حفظ الأجزاء المختارة.');
+      return false;
+    } finally {
+      setPartsSaving(false);
+    }
+  };
+
+  const handleOpenInAssembler = async () => {
+    const hasSelected = partCandidates.some((c) => c.selected);
+    if (hasSelected && !partsSavedDone) {
+      await handleSaveSelectedParts();
+    }
+    onClose();
+    onOpenAssembler?.();
   };
 
   const handleSaveAsExample = async () => {
@@ -421,6 +521,8 @@ export function PhotoPatternModal({
     setAnnotateMode(false);
     setSavedExampleMsg('');
     clearFlatSketch();
+    clearStep3Parts();
+    setFlowStage('idle');
     if (fileRef.current) fileRef.current.value = '';
     if (backFileRef.current) backFileRef.current.value = '';
     if (detailFileRef.current) detailFileRef.current.value = '';
@@ -506,11 +608,53 @@ export function PhotoPatternModal({
             <button
               type="button"
               onClick={() => setTrainingOpen(true)}
-              disabled={loading}
+              disabled={loading || flatSketchLoading}
               className="px-2.5 py-1.5 rounded-lg border border-[var(--primary)]/35 bg-[var(--primary)]/10 text-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40"
             >
               تدريب الذكاء الاصطناعي
             </button>
+          </div>
+        </div>
+
+        {/* Guided 3-Step Bar */}
+        <div className="px-4 sm:px-5 py-2 border-b border-[var(--border)] bg-[var(--surface-subtle)]/40 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {[
+              {
+                num: 1,
+                label: '1. رسم تقني',
+                active: flowStage === 'step1' || (!plan && Boolean(previewUrl) && !flatSketchUrl),
+                done: Boolean(flatSketchUrl),
+              },
+              {
+                num: 2,
+                label: '2. تحليل النموذج',
+                active: flowStage === 'step2' || (Boolean(flatSketchUrl) && !plan),
+                done: Boolean(plan),
+              },
+              {
+                num: 3,
+                label: '3. تقسيم وحفظ الأجزاء',
+                active: Boolean(plan) && !partsSavedDone,
+                done: Boolean(plan) && partsSavedDone,
+              },
+            ].map((step, idx) => (
+              <React.Fragment key={step.num}>
+                <span
+                  className={`px-2 py-0.5 rounded-md font-medium whitespace-nowrap ${
+                    step.done
+                      ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25'
+                      : step.active
+                        ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+                        : 'text-[var(--muted-foreground)] bg-[var(--background)] border border-[var(--border)]'
+                  }`}
+                >
+                  {step.done ? '✓ ' : ''}
+                  {step.label}
+                </span>
+                {idx < 2 && <span className="text-[var(--muted-foreground)]/60 select-none">←</span>}
+              </React.Fragment>
+            ))}
           </div>
         </div>
 
@@ -651,6 +795,7 @@ export function PhotoPatternModal({
                       setUserMarkings([]);
                       setPlan(null);
                       clearFlatSketch();
+                      clearStep3Parts();
                     }}
                   />
                   <div className="space-y-1">
@@ -688,7 +833,7 @@ export function PhotoPatternModal({
                         <div className="text-[11px] text-sky-700 dark:text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2.5 py-1">
                           ✅ تم التحليل من:{' '}
                           {analyzedFromSketch
-                            ? ['الاسكتش التقني النظيف', detailImageB64 ? 'تفصيل القماش' : ''].filter(Boolean).join(' + ')
+                            ? ['الصورة الأصلية + الرسم التقني', backImageB64 ? 'الظهر' : '', detailImageB64 ? 'تفصيل القماش' : ''].filter(Boolean).join(' + ')
                             : ['الأمام', backImageB64 ? 'الظهر' : '', detailImageB64 ? 'تفصيل القماش' : ''].filter(Boolean).join(' + ')}
                         </div>
                         {(plan as any).secondPassRan && (
@@ -897,14 +1042,27 @@ export function PhotoPatternModal({
                 </div>
               )}
 
-              {loading && (
+              {(loading || flowStage !== 'idle') && (
                 <div className="min-h-[240px] rounded-xl border border-[var(--border)] bg-[var(--background)] p-6 flex flex-col items-center justify-center text-center gap-3">
                   <div className="w-8 h-8 rounded-full border-2 border-[var(--primary)] border-t-transparent animate-spin" />
-                  <div className="text-xs font-medium text-[var(--foreground)]">{t.analyzing}</div>
+                  <div className="text-xs font-semibold text-[var(--foreground)]">
+                    {flowStage === 'step1'
+                      ? 'جاري الخطوة 1 من 3: رسم الاسكتش التقني...'
+                      : flowStage === 'step2'
+                        ? flatSketchUrl
+                          ? 'جاري الخطوة 2 من 3: تحليل الرسم والصورة معاً...'
+                          : 'جاري الخطوة 2 من 3: تحليل الصورة الأصلية...'
+                        : t.analyzing}
+                  </div>
+                  <div className="text-[11px] text-[var(--muted-foreground)]">
+                    {flowStage === 'step1'
+                      ? 'تُجهّز الآن رسمة مسطّحة نظيفة (أمام وخلف) على خلفية بيضاء.'
+                      : 'تُقرأ القصّات والأكمام والياقة والقماش بدقة حسب مقاساتك الحالية.'}
+                  </div>
                 </div>
               )}
 
-              {!loading && !plan && (
+              {!loading && flowStage === 'idle' && !plan && (
                 <div className="min-h-[240px] rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-5 flex flex-col justify-between gap-4">
                   <div className="space-y-2.5 text-xs text-[var(--muted-foreground)] leading-relaxed">
                     <p className="text-sm font-medium text-[var(--foreground)]">
@@ -915,18 +1073,18 @@ export function PhotoPatternModal({
                     <ol className="space-y-1.5 list-decimal list-inside">
                       <li>
                         {lang === 'ar'
-                          ? 'ارفع صورة واضحة لجاكيت أو معطف أو فستان أو أي قطعة ملابس.'
-                          : 'Lade ein klares Foto deiner Jacke, deines Mantels oder Kleidungsstücks hoch.'}
+                          ? 'رسم تقني نظيف (أمام وخلف) للموديل على خلفية بيضاء للمقارنة الواضحة.'
+                          : 'Saubere technische Flachskizze (Vorne & Hinten) auf weißem Hintergrund.'}
                       </li>
                       <li>
                         {lang === 'ar'
-                          ? 'يحلل النظام القصّات (برنسيس، ياقة ريفير، كم من قطعتين، جيوب، أزرار، مرونة القماش).'
-                          : 'Die KI erkennt Schnittführung, Revers/Kragen, 2-teilige Ärmel, Taschen, Knöpfe & Stoffart.'}
+                          ? 'تحليل الرسم مع الصورة الأصلية لاستخراج القصّات والياقة والأكمام ونوع القماش.'
+                          : 'Kombinierte Analyse aus Zeichnung + Originalfoto für Schnittführung, Kragen, Ärmel & Stoff.'}
                       </li>
                       <li>
                         {lang === 'ar'
-                          ? 'تُنشأ قطع الباترون 1:1 مباشرة على اللوحة ويمكنك تعديلها وتصديرها PDF وDXF فوراً.'
-                          : 'Alle 1:1-Schnittteile landen direkt auf deinem 2D-Bogen — sofort editierbar & als PDF/DXF exportierbar.'}
+                          ? 'تقسيم الموديل إلى أجزاء رئيسية وإضافية وحفظها مباشرة لمُجمّع الباترون.'
+                          : 'Aufteilung in Haupt- & Zusatzteile mit Speicherung für den Schnittmuster-Baukasten.'}
                       </li>
                     </ol>
                   </div>
@@ -936,19 +1094,131 @@ export function PhotoPatternModal({
                       💡 نصيحة: للفساتين والجاكيتات المعقدة، إضافة صورة للظهر (اختياري) ترفع دقة استخراج تفاصيل الخلف والذيل.
                     </div>
                   )}
-                  <button
-                    type="button"
-                    disabled={!imageB64 || loading || flatSketchLoading}
-                    onClick={() => handleAnalyze()}
-                    className="w-full py-2.5 px-4 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-92 transition-opacity disabled:opacity-40 cursor-pointer"
-                  >
-                    {t.analyzeBtn}
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      disabled={!imageB64 || loading || flatSketchLoading}
+                      onClick={handleStartFull3StepFlow}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-92 transition-opacity disabled:opacity-40 cursor-pointer"
+                    >
+                      بدء التحليل الكامل (3 خطوات)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!imageB64 || loading || flatSketchLoading}
+                      onClick={() => handleAnalyze({ useFlatSketch: false })}
+                      className="w-full py-2 px-4 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] transition-colors disabled:opacity-40 cursor-pointer"
+                    >
+                      تحليل سريع بدون رسم
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {!loading && plan && (
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--background)] p-4 space-y-3.5 text-xs">
+              {!loading && flowStage === 'idle' && plan && (
+                <>
+                  {/* Step 3: Structured Parts Breakdown, Review & Save */}
+                  {partCandidates.length > 0 && (
+                    <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 sm:p-4 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+                        <div>
+                          <div className="text-xs sm:text-sm font-semibold text-[var(--foreground)]">
+                            3. تقسيم وحفظ الأجزاء ({partCandidates.filter((c) => c.selected).length} / {partCandidates.length} مختار)
+                          </div>
+                          <p className="text-[11px] text-[var(--muted-foreground)] mt-0.5">
+                            اختر الأجزاء التي تريد حفظها في مكتبتك المحلية لاستخدامها في مُجمّع الباترون.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 max-h-[260px] overflow-y-auto custom-scroll pe-1">
+                        {partCandidates.map((cand) => (
+                          <label
+                            key={cand.key}
+                            className={`flex items-start gap-2.5 p-2 rounded-lg border transition-colors cursor-pointer ${
+                              cand.selected
+                                ? 'border-[var(--primary)]/35 bg-[var(--primary)]/5'
+                                : 'border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)]/40'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={cand.selected}
+                              onChange={() => handleToggleCandidate(cand.key)}
+                              className="mt-0.5 accent-[var(--primary)] shrink-0 cursor-pointer"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-[var(--foreground)]">{cand.nameAr}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--foreground)]/80 text-[10px] font-medium">
+                                  {cand.slotLabelAr}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                    cand.status === 'ready'
+                                      ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25'
+                                      : 'bg-amber-500/12 text-amber-800 dark:text-amber-300 border border-amber-500/25'
+                                  }`}
+                                >
+                                  {cand.status === 'ready' ? 'جاهز / مولّد' : 'جزء إضافي / يحتاج مراجعة'}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[var(--muted-foreground)] leading-snug">
+                                {cand.statusReasonAr}
+                              </div>
+                            </div>
+                          </label>
+                        ))}
+                      </div>
+
+                      <label className="flex items-center gap-2 text-[11px] text-[var(--muted-foreground)] cursor-pointer select-none pt-1">
+                        <input
+                          type="checkbox"
+                          checked={syncToDrive}
+                          onChange={(e) => setSyncToDrive(e.target.checked)}
+                          className="accent-[var(--primary)] cursor-pointer"
+                        />
+                        <span>
+                          رفع النسخ إلى Google Drive أيضاً
+                          {!driveStatus.connected ? ' (Drive غير متصل حالياً)' : ''}
+                        </span>
+                      </label>
+
+                      {partsSaveMsg && (
+                        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                          {partsSaveMsg}
+                        </div>
+                      )}
+                      {partsSaveError && (
+                        <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                          {partsSaveError}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          disabled={partsSaving || partCandidates.every((c) => !c.selected)}
+                          onClick={() => void handleSaveSelectedParts()}
+                          className="px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-92 transition-opacity disabled:opacity-40 cursor-pointer"
+                        >
+                          {partsSaving ? 'جاري حفظ الأجزاء...' : 'حفظ الأجزاء المختارة'}
+                        </button>
+                        {onOpenAssembler && (
+                          <button
+                            type="button"
+                            disabled={partsSaving}
+                            onClick={() => void handleOpenInAssembler()}
+                            className="px-3.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] transition-colors disabled:opacity-40 cursor-pointer"
+                          >
+                            فتح في مُجمّع الباترون
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="rounded-xl border border-[var(--border)] bg-[var(--background)] p-4 space-y-3.5 text-xs">
                   <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
                     <div>
                       <div className="text-sm font-semibold text-[var(--foreground)]">{plan.garmentTitle}</div>
@@ -1332,7 +1602,8 @@ export function PhotoPatternModal({
                       </ul>
                     </div>
                   )}
-                </div>
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -1382,19 +1653,29 @@ export function PhotoPatternModal({
               <button
                 type="button"
                 onClick={onClose}
-                disabled={loading}
+                disabled={loading || flatSketchLoading}
                 className="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] cursor-pointer disabled:opacity-40"
               >
                 {t.close}
               </button>
-              <button
-                type="button"
-                disabled={!imageB64 || loading || flatSketchLoading}
-                onClick={() => handleAnalyze()}
-                className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-92 transition-opacity disabled:opacity-40 cursor-pointer"
-              >
-                {t.analyzeBtn}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!imageB64 || loading || flatSketchLoading}
+                  onClick={() => handleAnalyze({ useFlatSketch: false })}
+                  className="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] transition-colors disabled:opacity-40 cursor-pointer"
+                >
+                  تحليل سريع بدون رسم
+                </button>
+                <button
+                  type="button"
+                  disabled={!imageB64 || loading || flatSketchLoading}
+                  onClick={handleStartFull3StepFlow}
+                  className="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-92 transition-opacity disabled:opacity-40 cursor-pointer"
+                >
+                  بدء التحليل الكامل (3 خطوات)
+                </button>
+              </div>
             </>
           )}
         </div>

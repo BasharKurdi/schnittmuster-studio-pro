@@ -942,6 +942,29 @@ async function createApp() {
         if (c && /^[A-Za-z0-9+/=]+$/.test(c) && Math.floor((c.length * 3) / 4) <= MAX_IMAGE_BYTES) cleanedDetailB64 = c;
       }
 
+      let sketchMimeType =
+        typeof body.sketchMimeType === 'string' && ALLOWED_MIMES.has(body.sketchMimeType.toLowerCase().trim())
+          ? body.sketchMimeType.toLowerCase().trim()
+          : 'image/png';
+      const rawSketchB64 = typeof body.sketchImageBase64 === 'string' ? body.sketchImageBase64.trim() : '';
+      let cleanedSketchB64 = '';
+      if (rawSketchB64) {
+        const dataUrlMatch = rawSketchB64.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/i);
+        if (dataUrlMatch) {
+          sketchMimeType = dataUrlMatch[1].toLowerCase();
+        }
+        const c = (dataUrlMatch ? dataUrlMatch[2] : rawSketchB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')).replace(/\s+/g, '');
+        if (!c || c.length < 100 || !/^[A-Za-z0-9+/=]+$/.test(c)) {
+          res.status(400).json({ error: 'بيانات الرسم التقني (الاسكتش) غير صالحة.' });
+          return;
+        }
+        if (Math.floor((c.length * 3) / 4) > MAX_IMAGE_BYTES) {
+          res.status(413).json({ error: 'حجم الرسم التقني كبير جداً (الحد الأقصى 6 ميجابايت).' });
+          return;
+        }
+        cleanedSketchB64 = c;
+      }
+
       if (body.extraImages !== undefined) {
         if (!Array.isArray(body.extraImages) || body.extraImages.length > 2) {
           res.status(400).json({ error: 'يُسمح بصورتين إضافيتين كحد أقصى (الظهر وتفصيل القماش).' });
@@ -994,6 +1017,7 @@ async function createApp() {
 
       const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
       const analyzedViews: string[] = ['الأمام'];
+      if (cleanedSketchB64) analyzedViews.push('الرسم التقني');
       if (cleanedBackB64) analyzedViews.push('الظهر');
       if (cleanedDetailB64) analyzedViews.push('تفصيل القماش');
 
@@ -1005,8 +1029,11 @@ async function createApp() {
             : cleanedDetailB64
               ? 'You are given TWO labeled photos of the SAME garment: Image 1 = FRONT (الأمام) and Image 2 = FABRIC / DETAIL CLOSE-UP (تفصيل القماش).'
               : '',
+        cleanedSketchB64
+          ? 'COMBINED SKETCH + PHOTO MODE: You are ALSO given a clean Front & Back technical flat sketch derived from this garment. Use the CLEAN FLAT SKETCH to read silhouette, collar/lapels, sleeve shape, garment length, seams, darts, and structural panels clearly without background distractions; use the ORIGINAL PHOTO(S) (plus any back/fabric close-up) to judge real fabric type, drape, stretchPercent, sheen, lace/embroidery, and authentic details. If the sketch and original photo disagree on a real detail, trust the ORIGINAL PHOTO.'
+          : '',
         cleanedBackB64
-          ? 'Because the BACK photo is provided, read the real back closure (zipper/lacing/buttons/open), back neckline, and train directly from Image 2 instead of guessing, and do NOT ask about the back in clarifyingQuestionsAr.'
+          ? 'Because the BACK photo is provided, read the real back closure (zipper/lacing/buttons/open), back neckline, and train directly from the BACK photo instead of guessing, and do NOT ask about the back in clarifyingQuestionsAr.'
           : '',
         cleanedDetailB64
           ? 'Because the FABRIC close-up is provided, inspect weave/sheen/transparency (isSheerOrLace, fabricSpecific) directly from the close-up and do NOT ask redundant fabric questions in clarifyingQuestionsAr if clearly visible.'
@@ -1133,15 +1160,21 @@ async function createApp() {
       }
 
       const imageParts: any[] = [
-        'صورة 1: الأمام (Front View)',
+        'صورة 1: الصورة الأصلية للأمام (Original Front Photo — use for real fabric, drape, stretch, embroidery & authentic details)',
         { inlineData: { mimeType, data: cleanedB64 } },
       ];
+      if (cleanedSketchB64) {
+        imageParts.push(
+          'الرسم التقني المسطّح (Clean Front & Back Technical Flat Sketch — use for clear silhouette, collar/lapels, sleeves, length, seams & panels)',
+          { inlineData: { mimeType: sketchMimeType, data: cleanedSketchB64 } },
+        );
+      }
       if (cleanedBackB64) {
-        imageParts.push('صورة 2: الظهر (Back View)', { inlineData: { mimeType: backMimeType, data: cleanedBackB64 } });
+        imageParts.push('صورة إضافية: الظهر (Original Back View)', { inlineData: { mimeType: backMimeType, data: cleanedBackB64 } });
       }
       if (cleanedDetailB64) {
         imageParts.push(
-          cleanedBackB64 ? 'صورة 3: تفصيل القماش (Fabric / Detail Close-up)' : 'صورة 2: تفصيل القماش (Fabric / Detail Close-up)',
+          'صورة إضافية: تفصيل القماش (Fabric / Detail Close-up)',
           { inlineData: { mimeType: detailMimeType, data: cleanedDetailB64 } },
         );
       }

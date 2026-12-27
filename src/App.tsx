@@ -2006,6 +2006,10 @@ export default function App() {
         onApplyPlan={(plan: ExtractedPatternPlan) => {
           window.dispatchEvent(new CustomEvent('studio:apply-extracted-pattern', { detail: plan }));
         }}
+        onOpenAssembler={() => {
+          setWorkspaceOpen(false);
+          setAssemblerOpen(true);
+        }}
       />
       {/* Modular Pattern Assembler ("مُجمّع الباترون") */}
       {assemblerOpen && (
