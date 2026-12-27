@@ -6,7 +6,7 @@ import { ImageCheckBanner } from './ImageCheckBanner';
 import { ClarifyingQuestionsPanel } from './ClarifyingQuestionsPanel';
 import { recheckAfterAnswers } from '../utils/analysisQualityCheck';
 import { consumeTrainerHandoff } from '../utils/trainerHandoff';
-import { getSlotLabelAr, mapLabelToPatternSlot, type SavedPatternPart } from '../types/patternPart';
+import { PATTERN_SLOT_META, getSlotLabelAr, mapLabelToPatternSlot, type SavedPatternPart } from '../types/patternPart';
 import { resizeImageDataUrl, type PhotoMarking } from '../studio/trainingStore';
 import type { ExtractedPatternPlan } from '../studio/photoPattern';
 
@@ -181,6 +181,7 @@ const FITS = [
 
 const SKIRT_STYLES = [
   { value: 'aline', label: 'A-Line' },
+  { value: 'straight', label: 'مستقيم (Straight)' },
   { value: 'pencil', label: 'قلم (ضيق)' },
   { value: 'flared', label: 'كلوش / واسع' },
   { value: 'gathered', label: 'مزموم / كشكش' },
@@ -805,9 +806,15 @@ export const TrainerApp: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
 
   // Library tab filters & inline edit
+  const [librarySubTab, setLibrarySubTab] = useState<'examples' | 'parts'>('examples');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCat, setFilterCat] = useState('all');
   const [editingDriveItem, setEditingDriveItem] = useState<DriveTrainingItem | null>(null);
+  const [driveParts, setDriveParts] = useState<SavedPatternPart[]>([]);
+  const [loadingParts, setLoadingParts] = useState(false);
+  const [partsError, setPartsError] = useState<string | null>(null);
+  const [partsSlotFilter, setPartsSlotFilter] = useState<string>('all');
+  const [partsSearch, setPartsSearch] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const processingRef = useRef(false);
@@ -820,6 +827,73 @@ export const TrainerApp: React.FC = () => {
       setToast((cur) => (cur === msg ? null : cur));
     }, 3500);
   }, []);
+
+  const fetchDriveParts = useCallback(async () => {
+    setLoadingParts(true);
+    setPartsError(null);
+    let local: SavedPatternPart[] = [];
+    try {
+      const raw = localStorage.getItem('alkurdi_pattern_parts_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) local = parsed as SavedPatternPart[];
+    } catch (err) {
+      console.warn('[TrainerApp] failed reading local CAD parts:', err);
+    }
+    try {
+      const res = await fetch('/api/pattern-parts/list');
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && Array.isArray(data.items)) {
+        const merged: SavedPatternPart[] = [...data.items];
+        for (const lp of local) {
+          if (!merged.some((p) => p.id === lp.id)) merged.push(lp);
+        }
+        setDriveParts(merged);
+      } else {
+        setDriveParts(local);
+        if (data?.error && data?.configured) {
+          setPartsError(String(data.error));
+        }
+      }
+    } catch (err) {
+      console.warn('[TrainerApp] fetchDriveParts failed:', err);
+      setDriveParts(local);
+      setPartsError('تعذر جلب الأجزاء من Google Drive — يتم عرض الأجزاء المحفوظة محلياً.');
+    } finally {
+      setLoadingParts(false);
+    }
+  }, []);
+
+  const handleDeleteDrivePart = useCallback(
+    async (id: string) => {
+      try {
+        const raw = localStorage.getItem('alkurdi_pattern_parts_v1');
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) {
+          localStorage.setItem(
+            'alkurdi_pattern_parts_v1',
+            JSON.stringify(parsed.filter((p: any) => p?.id !== id)),
+          );
+        }
+      } catch (err) {
+        console.warn('[TrainerApp] failed updating local CAD parts on delete:', err);
+      }
+      setDriveParts((prev) => prev.filter((p) => p.id !== id));
+      if (driveConnected) {
+        try {
+          const res = await fetch(`/api/pattern-parts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData?.error || 'تعذر الحذف من Google Drive');
+          }
+        } catch (err: any) {
+          showToast(err?.message || 'تم الحذف محلياً، لكن تعذر الحذف من Google Drive');
+          return;
+        }
+      }
+      showToast('تم حذف قطعة CAD من المكتبة');
+    },
+    [driveConnected, showToast],
+  );
 
   const fetchDriveList = useCallback(async () => {
     setLoadingDrive(true);
@@ -851,6 +925,12 @@ export const TrainerApp: React.FC = () => {
       setLoadingDrive(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (tab === 'library') {
+      fetchDriveParts();
+    }
+  }, [tab, fetchDriveParts]);
 
   useEffect(() => {
     fetchDriveList();
@@ -2468,8 +2548,181 @@ export const TrainerApp: React.FC = () => {
         </main>
       ) : (
         /* Collection Manager Tab (Google Drive Library) */
-        <main className="flex-1 p-4 flex flex-col gap-4 max-w-[1600px] w-full mx-auto">
-          <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+        <main className="flex-1 p-3 sm:p-4 flex flex-col gap-3 sm:gap-4 max-w-[1600px] w-full mx-auto">
+          {/* Sub-tabs: Training Examples vs Saved CAD Parts (bausteine) */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setLibrarySubTab('examples')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  librarySubTab === 'examples'
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                📸 أمثلة التدريب ({driveItems.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLibrarySubTab('parts');
+                  fetchDriveParts();
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  librarySubTab === 'parts'
+                    ? 'bg-indigo-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                🧩 مكتبة الأجزاء CAD ({driveParts.length})
+              </button>
+            </div>
+          </div>
+
+          {librarySubTab === 'parts' ? (
+            <>
+              <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap flex-1">
+                  <input
+                    type="text"
+                    value={partsSearch}
+                    onChange={(e) => setPartsSearch(e.target.value)}
+                    placeholder="بحث باسم القطعة أو الموديل..."
+                    className="w-full sm:w-64 rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                  />
+                  <select
+                    value={partsSlotFilter}
+                    onChange={(e) => setPartsSlotFilter(e.target.value)}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
+                  >
+                    <option value="all">جميع الأجزاء ({driveParts.length})</option>
+                    {PATTERN_SLOT_META.map((m) => {
+                      const cnt = driveParts.filter((p) => p.slot === m.slot).length;
+                      return (
+                        <option key={m.slot} value={m.slot}>
+                          {m.labelAr} ({cnt})
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={fetchDriveParts}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+                  >
+                    تحديث الأجزاء
+                  </button>
+                </div>
+              </div>
+
+              {partsError && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  {partsError}
+                </div>
+              )}
+
+              {loadingParts ? (
+                <div className="text-center py-16 text-sm text-slate-500">جاري تحميل مكتبة الأجزاء (CAD)...</div>
+              ) : (() => {
+                const q = partsSearch.trim().toLowerCase();
+                const filteredParts = driveParts.filter((p) => {
+                  if (partsSlotFilter !== 'all' && p.slot !== partsSlotFilter) return false;
+                  if (!q) return true;
+                  return (
+                    String(p.nameAr || '').toLowerCase().includes(q) ||
+                    String(p.sourceTitle || '').toLowerCase().includes(q) ||
+                    String(getSlotLabelAr(p.slot)).toLowerCase().includes(q)
+                  );
+                });
+                if (filteredParts.length === 0) {
+                  return (
+                    <div className="text-center py-16 text-sm text-slate-400">
+                      لا توجد أجزاء CAD محفوظة حالياً — احفظ الأجزاء من تبويب «قطعة CAD» في ورشة التدريب.
+                    </div>
+                  );
+                }
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+                    {filteredParts.map((part) => (
+                      <div
+                        key={part.id}
+                        className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col shadow-2xs"
+                      >
+                        <div className="aspect-[4/3] bg-slate-50 relative flex items-center justify-center p-3 border-b border-slate-100">
+                          {part.geometry?.svgPath ? (
+                            <svg
+                              viewBox={`0 0 ${Math.max(10, (part.geometry.widthCm || 20) + 4)} ${Math.max(10, (part.geometry.heightCm || 20) + 4)}`}
+                              className="w-full h-full max-h-36"
+                            >
+                              <g transform="translate(2,2)">
+                                <path
+                                  d={part.geometry.svgPath}
+                                  fill={`${part.color || '#0284c7'}22`}
+                                  stroke={part.color || '#0284c7'}
+                                  strokeWidth="0.7"
+                                />
+                              </g>
+                            </svg>
+                          ) : (
+                            <span className="text-xs text-slate-400">معاينة CAD</span>
+                          )}
+                          <span
+                            className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-bold text-white"
+                            style={{ backgroundColor: part.color || '#0284c7' }}
+                          >
+                            {getSlotLabelAr(part.slot)}
+                          </span>
+                          <span
+                            className={`absolute top-2 left-2 px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                              part.verified
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {part.verified ? 'مُراجعة ✓' : 'مسودة'}
+                          </span>
+                        </div>
+                        <div className="p-2.5 flex flex-col gap-1 flex-1">
+                          <div className="text-xs font-bold text-slate-800 truncate">{part.nameAr}</div>
+                          {part.sourceTitle && (
+                            <div className="text-[11px] text-slate-500 truncate">من: {part.sourceTitle}</div>
+                          )}
+                          <div className="text-[10px] text-slate-500 flex flex-wrap gap-1.5 mt-0.5">
+                            <span className="font-mono" dir="ltr">
+                              {part.geometry?.widthCm || 0} × {part.geometry?.heightCm || 0} cm
+                            </span>
+                            {part.fabricBadge?.fabricNameAr && (
+                              <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
+                                {part.fabricBadge.fabricNameAr}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-slate-100">
+                            <a
+                              href="/"
+                              className="text-[11px] font-semibold text-indigo-600 hover:underline"
+                            >
+                              استخدام في المُجمّع
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteDrivePart(part.id)}
+                              className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                            >
+                              حذف
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </>
+          ) : (
+            <>
+              <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 flex-wrap flex-1">
               <input
                 type="text"
@@ -2635,6 +2888,8 @@ export const TrainerApp: React.FC = () => {
                 );
               })}
             </div>
+          )}
+            </>
           )}
 
           {/* Quick Edit Modal for Drive Item — loads clean ORIGINAL image into PhotoAnnotator */}
