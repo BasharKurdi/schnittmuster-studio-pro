@@ -47,6 +47,64 @@ function getAiClient() {
   });
 }
 
+const FREE_MODEL_FALLBACK_CHAIN = [
+  'gemini-helium',
+  'gemini-3.8-flash',
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+];
+
+function getModelFallbackChain(primaryModel: string): string[] {
+  return Array.from(
+    new Set([primaryModel, ...FREE_MODEL_FALLBACK_CHAIN].map((m) => m.trim()).filter(Boolean)),
+  );
+}
+
+function isRetryableModelError(err: any): boolean {
+  const status = Number(err?.status || err?.statusCode || 0);
+  const msg = String(err?.message || '').toUpperCase();
+  return (
+    status === 429 ||
+    status === 404 ||
+    status === 503 ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('QUOTA') ||
+    msg.includes('NOT_FOUND') ||
+    msg.includes('OVERLOADED') ||
+    msg.includes('UNAVAILABLE')
+  );
+}
+
+async function generateContentWithFallback(
+  ai: GoogleGenAI,
+  primaryModel: string,
+  params: { contents: any; config?: any },
+  onModelSelected?: (usedModel: string) => void,
+) {
+  const chain = getModelFallbackChain(primaryModel);
+  let lastErr: any = null;
+  for (let i = 0; i < chain.length; i++) {
+    const candidate = chain[i];
+    try {
+      const res = await ai.models.generateContent({
+        model: candidate,
+        contents: params.contents,
+        ...(params.config ? { config: params.config } : {}),
+      });
+      if (onModelSelected) onModelSelected(candidate);
+      return res;
+    } catch (err: any) {
+      lastErr = err;
+      if (i < chain.length - 1 && isRetryableModelError(err)) {
+        console.warn(`[gemini-fallback] ${candidate} failed (${err?.status || err?.message || 'error'}), trying ${chain[i + 1]}`);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 const DRIVE_CACHE_TTL_MS = 30_000;
 let driveListCache: { ts: number; items: any[] } | null = null;
 let driveCorrectionsCache: { ts: number; corrections: any[] } | null = null;
@@ -1309,7 +1367,7 @@ async function createApp() {
         return;
       }
 
-      const model = (process.env.GEMINI_MODEL || 'gemini-helium').trim();
+      let activeModel = (process.env.GEMINI_MODEL || 'gemini-helium').trim();
       const analyzedViews: string[] = ['الأمام'];
       if (cleanedSketchB64) analyzedViews.push('الرسم التقني');
       if (cleanedBackB64) analyzedViews.push('الظهر');
@@ -1513,16 +1571,22 @@ async function createApp() {
           `8. "multiPartSummary": one short Arabic sentence summarizing views, parts, and layers.\n` +
           `Do NOT draft pattern measurements yet.`;
         const preCheckRes: any = await Promise.race([
-          ai.models.generateContent({
-            model,
-            contents: [...imageParts, combinedPreCheckPrompt],
-            config: {
-              responseMimeType: 'application/json',
-              responseSchema: PRECHECK_RESPONSE_SCHEMA,
-              temperature: 0,
-              maxOutputTokens: 1024,
+          generateContentWithFallback(
+            ai,
+            activeModel,
+            {
+              contents: [...imageParts, combinedPreCheckPrompt],
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: PRECHECK_RESPONSE_SCHEMA,
+                temperature: 0,
+                maxOutputTokens: 1024,
+              },
             },
-          }),
+            (used) => {
+              activeModel = used;
+            },
+          ),
           new Promise((_, reject) => setTimeout(() => reject(new Error('Pre-check timeout')), 12000)),
         ]);
         const preParsed = safeParseJson(preCheckRes?.text || '');
@@ -1720,16 +1784,22 @@ async function createApp() {
       let parsed: any = null;
       for (let attempt = 1; attempt <= 2 && !parsed; attempt++) {
         try {
-          const response = await ai.models.generateContent({
-            model,
-            contents,
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              ...(attempt === 1 ? { responseSchema: PATTERN_RESPONSE_SCHEMA } : {}),
-              maxOutputTokens: 8192,
+          const response = await generateContentWithFallback(
+            ai,
+            activeModel,
+            {
+              contents,
+              config: {
+                systemInstruction,
+                responseMimeType: 'application/json',
+                ...(attempt === 1 ? { responseSchema: PATTERN_RESPONSE_SCHEMA } : {}),
+                maxOutputTokens: 8192,
+              },
             },
-          });
+            (used) => {
+              activeModel = used;
+            },
+          );
           parsed = safeParseJson(response?.text || '');
           if (!parsed) console.warn(`[extract-pattern] Pass 1 attempt ${attempt} returned invalid/truncated JSON`);
         } catch (err) {
@@ -1784,16 +1854,22 @@ async function createApp() {
           auditContents.push(
             `Audit this extracted 2D sewing-pattern JSON against the original garment photo(s). Fix ANY missed or wrong detail (hood/stand/peter_pan/sailor collar, sweetheart/off_shoulder/halter/cowl neckline, mermaid/circle skirtStyle, pantsStyle, abayaStyle, jacketStyle, bishop/tulip/puff/bell/raglan/batwing sleeves, hasCape, hasOversizedBow, hasFlaredCuff, hasCorsetLacing, hasKangarooPocket, hasWeltPocket, hasBeltLoops, hasBib, hasUpperYoke, hasPeplum, hasBowTie, hasRuffleCollar, backTrainCm, zipper/buttons, shapeIds). Keep customPieces empty [] unless max 3 small flat trims (< 35 cm). Return ONLY the complete corrected JSON.\nDraft JSON:\n${JSON.stringify(parsed)}`,
           );
-          const auditRes = await ai.models.generateContent({
-            model,
-            contents: auditContents,
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              responseSchema: PATTERN_RESPONSE_SCHEMA,
-              maxOutputTokens: 8192,
+          const auditRes = await generateContentWithFallback(
+            ai,
+            activeModel,
+            {
+              contents: auditContents,
+              config: {
+                systemInstruction,
+                responseMimeType: 'application/json',
+                responseSchema: PATTERN_RESPONSE_SCHEMA,
+                maxOutputTokens: 8192,
+              },
             },
-          });
+            (used) => {
+              activeModel = used;
+            },
+          );
           const audited = safeParseJson(auditRes?.text || '');
           if (audited) {
             parsed = audited;
@@ -1849,8 +1925,7 @@ async function createApp() {
 
           const timeoutMs = 11000;
           const secondResp = await Promise.race([
-            ai.models.generateContent({
-              model,
+            generateContentWithFallback(ai, activeModel, {
               contents: [...imageParts, secondPassPrompt],
               config: { responseMimeType: 'application/json', maxOutputTokens: 512 },
             }),
@@ -2108,8 +2183,7 @@ async function createApp() {
           ? `Analyze this flat-lay garment photo. Look for an A4 paper sheet (21.0 × 29.7 cm) or credit card (8.56 × 5.4 cm) or ruler as a scale reference if visible, and estimate the full body/garment tailoring measurements in cm. Return ONLY valid JSON with keys: bust, waist, hip, shoulder, backLength, topLength, sleeveLength, dressLength, skirtLength, inseam (all numbers in cm), confidence (0-100), noteAr (short Arabic note explaining the scale reference used).`
           : `Analyze this full-body photo of a person whose height is ${heightCm} cm. Using human anthropometric proportions calibrated to ${heightCm} cm height, estimate realistic tailoring body measurements in cm. Return ONLY valid JSON with keys: bust, waist, hip, shoulder, backLength, topLength, sleeveLength, dressLength, skirtLength, inseam (all numbers in cm), confidence (0-100), noteAr (short Arabic note explaining the estimation).`;
 
-      const response = await ai.models.generateContent({
-        model,
+      const response = await generateContentWithFallback(ai, model, {
         contents: [{ inlineData: { mimeType, data: cleanedB64 } }, prompt],
         config: { responseMimeType: 'application/json', temperature: 0.1 },
       });
@@ -2204,8 +2278,7 @@ async function createApp() {
         `\nسؤال المستخدم الآن:\n${question}`;
 
       const model = process.env.GEMINI_MODEL || 'gemini-helium';
-      const response = await ai.models.generateContent({
-        model,
+      const response = await generateContentWithFallback(ai, model, {
         contents: prompt,
         config: { systemInstruction, maxOutputTokens: 1024 },
       });
@@ -2286,8 +2359,7 @@ async function createApp() {
         `If the user asks for something not supported by these actions (e.g. a 3D view, a brand-new garment type, or a missing slot), explain honestly in Arabic inside "unsupportedAr" instead of inventing actions.`;
 
       const model = process.env.GEMINI_MODEL || 'gemini-helium';
-      const response = await ai.models.generateContent({
-        model,
+      const response = await generateContentWithFallback(ai, model, {
         contents: `Current anonymized pattern state:\n${JSON.stringify(safeContext)}\n\nUser instruction:\n${instruction}`,
         config: { systemInstruction, responseMimeType: 'application/json', maxOutputTokens: 1024 },
       });
@@ -2397,8 +2469,7 @@ async function createApp() {
         `{"mode":"replace_all"|"add_or_replace_parts","selectedTemplateId":"optional","partsToUse":[{"source":"drive"|"catalog"|"generated_slot","id":"exact_id","slot":"PatternSlot","titleAr":"...","reasonAr":"...","replaceExistingSlot":false}],"options":{"seamAllowanceCm":1.5,"splitCorsetPanels":false,"includeDarts":true,"includeBoning":false,"corsetPanels":3,"includeLining":false,"fabricNameAr":"","isSheerOrLace":false,"stretchPercent":0},"summaryAr":"...","missingOrUnsupportedAr":"...","warningsAr":[]}`;
 
       const model = process.env.GEMINI_MODEL || 'gemini-helium';
-      const response = await ai.models.generateContent({
-        model,
+      const response = await generateContentWithFallback(ai, model, {
         contents: JSON.stringify({
           instruction,
           availableDriveParts: safeDriveParts,
